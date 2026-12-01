@@ -319,6 +319,7 @@ function patientHistory(p: Patient): HistoryItem[] {
   for (const a of (p.appointments ?? []) as AppointmentRow[]) {
     const status: Status = a.status === "COMPLETED" ? { label: "Completed", tone: "done" }
       : a.status === "CANCELLED" ? { label: "Cancelled", tone: "cancelled" }
+      : a.status === "CHECKED_IN" ? { label: "Checked in", tone: "open" }
       : +new Date(a.appointment_at) > now ? { label: "Upcoming", tone: "upcoming" }
       : { label: "Not completed", tone: "open" };
     items.push({ key: `a${a.appointment_id}`, at: a.appointment_at, title: `Appointment${a.type ? ` · ${titleCase(a.type)}` : ""}`, detail: a.reason, status, href: "/appointments" });
