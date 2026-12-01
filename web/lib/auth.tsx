@@ -1,5 +1,6 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { setBillingCurrency } from "./format";
 import { api, EXPIRED_KEY, session, UNAUTHORIZED_EVENT } from "./api";
 import type { LoginResponse, Perm, SessionUser } from "./types";
 
@@ -51,6 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (username: string, password: string) => {
     const d = await api<LoginResponse>("/api/auth/login", { body: { username, password } });
+    setBillingCurrency((d.user as SessionUser & {currency?:string}).currency || "EUR");
     session.save(d.token, d.user);
     return d.user;
   }, []);

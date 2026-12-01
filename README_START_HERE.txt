@@ -129,7 +129,7 @@ The EPR is NOT registered for fiscalization (EFI, Poreska uprava), so it issues 
 "Fiscal codes" to record the fiscal number, IKOF and JIKR (searchable, printed at the bottom for reference).
 Lines have unit (JM), discount % and PDV (Oslobođeno / 0 / 7 / 15 / 21 %). Bill the patient or a company (PIB, PDV).
 Seller details (company name, PIB, bank account, payment term) are under Billing > Invoice settings (Super Admin);
-each invoice keeps the seller details it was issued with. Amounts are in euro (NEXT_PUBLIC_CURRENCY to change).
+each invoice keeps the seller details it was issued with. The clinic billing currency defaults to EUR and can be changed in Waflo integration before the first invoice.
 
 DISPENSING
 Choose batches and quantities for every medicine before confirming dispensing. Quantities are in each stock batch's unit;

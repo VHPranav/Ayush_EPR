@@ -90,3 +90,11 @@ See `PRODUCTION_READINESS.md` for the release gates and UAT script.
 - `DOMAIN` must be in `.env` for the HTTPS overlay (compose refuses to start the overlay without it).
 - If ports 3000, 80 or 443 are already used on the server, change them in `docker-compose.yml` (or an override file) before starting.
 - `restore.sh` needs the stack running (it restores into the running database). Stop staff from using the system while it runs.
+
+## Waflo CRM
+
+Run `npm run install:all` and `npm run dev` locally. The API applies migration 010 on startup. In deployment, expose the EPR through public HTTPS and route `/api/integration/v1` to Express. Keep database and API process ports private. Provide a persistent `INTEGRATION_ENCRYPTION_KEY` in the API environment (32 random bytes encoded as base64). Back it up with the deployment secrets.
+
+In **Waflo integration**, a manager or super admin selects a doctor and saves weekly hours, breaks, leave, timezone and the consultation fee in minor units. Super admins choose the clinic currency before issuing any invoice. EUR is the default. Currency precision comes from the fixed ISO 4217 maintenance table published 2026-09-17. JPY fees are whole yen.
+
+A super admin creates a connector key and copies it into Waflo, generates the webhook secret and copies it into the connector, enters the CRM HTTPS webhook URL and enables delivery. Use **Send test event** with a configured doctor and inspect the delivery log. During rotation, install the replacement key before revoking the old one. Coordinate webhook secret rotation with Waflo. Failed deliveries retry up to eight attempts with exponential delays, then appear as dead in the log. Polling reads the same stored events. Waflo should deduplicate by event_id.

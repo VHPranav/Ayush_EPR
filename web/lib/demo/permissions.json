@@ -30,6 +30,7 @@
     "treatments.delete",
     "products.read",
     "products.write",
+    "integration.manage",
     "users.manage",
     "audit.read"
   ],
@@ -244,6 +245,7 @@
     "pharmacy.read",
     "treatments.read",
     "products.read",
+    "integration.manage",
     "audit.read"
   ],
   "AUDITOR": [

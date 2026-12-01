@@ -13,6 +13,8 @@ import { transactional } from './transaction.js';
 import { registerChartSafety, visitForWrite, checkPrescriptionLine } from './chart-safety.js';
 import { validateUpload } from './uploads.js';
 import { registerIntake } from './intake.js';
+import { registerWafloAdmin } from './waflo-admin.js';
+import { registerWaflo } from './waflo.js';
 import { registerInvoices } from './invoices.js';
 import { registerPrescriptionSettings } from './prescription-settings.js';
 import { registerShipping } from './shipping.js';
@@ -48,7 +50,8 @@ const upload = multer({
 });
 
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: '4mb' }));
+const parseClinicalBody = express.json({ limit: '4mb' });
+app.use((req,res,next)=> /^\/api\/integration\/v1(?:\/|$)/i.test(req.path) ? next() : parseClinicalBody(req,res,next));
 // API responses carry patient data: never let a browser or proxy cache them.
 app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
@@ -130,7 +133,7 @@ async function auth(req, res, next) {
   const raw = req.get('authorization')?.replace(/^Bearer\s+/i, '');
   if (!raw) return res.status(401).json({ error: 'Authentication required' });
   const { rows } = await pool.query(
-    `SELECT s.session_id,s.user_id,u.username,u.display_name,array_agg(r.name) roles
+    `SELECT s.session_id,s.user_id,u.username,u.display_name,(SELECT billing_currency FROM integration_settings) AS billing_currency,array_agg(r.name) roles
      FROM sessions s
      JOIN users u ON u.user_id=s.user_id
      LEFT JOIN user_roles ur ON ur.user_id=u.user_id
@@ -140,6 +143,7 @@ async function auth(req, res, next) {
     [sha256(raw)]
   );
   if (!rows[0]) return res.status(401).json({ error: 'Session expired or invalid' });
+  res.set('X-Clinic-Currency',rows[0].billing_currency);
   const roles = rows[0].roles.filter(Boolean);
   req.auth = { ...rows[0], roles, permissions: permissionsFor(roles) };
   next();
@@ -190,7 +194,7 @@ app.post('/api/auth/login', transactional(pool, async (req, res, c) => {
     [u.user_id, sha256(raw), exp, req.ip, req.get('user-agent')]
   );
   await audit(c, { userId: u.user_id, sessionId: s.rows[0].session_id, action: 'SESSION_CREATED', tableName: 'sessions', recordId: s.rows[0].session_id, req });
-  res.json({ token: raw, expiresAt: exp, user: { id: u.user_id, username: u.username, name: u.display_name, roles: u.roles, permissions: permissionsFor(u.roles) } });
+  res.json({ token: raw, expiresAt: exp, user: { currency:(await c.query("SELECT billing_currency FROM integration_settings")).rows[0].billing_currency, id: u.user_id, username: u.username, name: u.display_name, roles: u.roles, permissions: permissionsFor(u.roles) } });
 }));
 
 app.post('/api/auth/logout', auth, transactional(pool, async (req, res, c) => {
@@ -359,6 +363,8 @@ app.put('/api/settings/patient-number', auth, requirePerm('users.manage'), trans
 
 registerChartSafety({ app, pool, auth, audit });
 registerIntake({ app, pool, auth, audit, storageDir: STORAGE_DIR });
+registerWafloAdmin({app,pool,auth});
+registerWaflo({app,pool,auth});
 registerInvoices({ app, pool, auth, audit });
 registerPrescriptionSettings({ app, pool, auth, audit });
 registerShipping({ app, pool, auth, audit, storageDir: STORAGE_DIR });
@@ -624,8 +630,8 @@ app.post('/api/patients/:id/discharge-summaries', auth, requirePerm('discharge.w
 }));
 
 // A scheduled appointment for the same doctor that overlaps [start, start+minutes). `ignoreId` excludes the appointment being moved.
-async function findClash(providerId, start, minutes, ignoreId) {
-  const { rows } = await pool.query(
+async function findClash(c, providerId, start, minutes, ignoreId) {
+  const { rows } = await c.query(
     `SELECT a.appointment_at, p.name, u.display_name AS provider_name FROM appointments a
      JOIN patients p ON p.patient_id=a.patient_id LEFT JOIN users u ON u.user_id=a.provider_user
      WHERE a.provider_user=$1 AND a.status='SCHEDULED' AND ($4::uuid IS NULL OR a.appointment_id<>$4::uuid)
@@ -641,8 +647,9 @@ app.post('/api/patients/:id/appointments', auth, requirePerm('appointments.write
   if (when.getTime() < Date.now() - 5 * 60e3) return res.status(400).json({ error: 'The appointment cannot be in the past' });
   const minutes = b.durationMinutes === undefined ? 30 : Number(b.durationMinutes);
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 480) return res.status(400).json({ error: 'Appointment length must be between 5 and 480 minutes' });
+  if (b.providerUser) await c.query('SELECT doctor_id FROM doctor_availability WHERE doctor_id=$1 FOR UPDATE',[b.providerUser]);
   if (b.providerUser && !b.confirmClash) {
-    const clash = await findClash(b.providerUser, when, minutes, null);
+    const clash = await findClash(c, b.providerUser, when, minutes, null);
     if (clash) return res.status(409).json({ error: `${clash.provider_name || 'That doctor'} already has ${clash.name} booked at that time. Book anyway?`, clash: true });
   }
   const { rows } = await c.query(
@@ -665,7 +672,7 @@ app.put('/api/appointments/:id', auth, requirePerm('appointments.write'), transa
   const cur = await c.query('SELECT * FROM appointments WHERE appointment_id=$1', [req.params.id]);
   if (!cur.rows[0]) return res.status(404).json({ error: 'Appointment not found' });
   const a = cur.rows[0];
-  if (b.status !== undefined && !['SCHEDULED', 'COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(b.status)) return res.status(400).json({ error: 'Invalid status' });
+  if (b.status !== undefined && !['SCHEDULED', 'CHECKED_IN', 'COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(b.status)) return res.status(400).json({ error: 'Invalid status' });
   let when = new Date(a.appointment_at);
   if (b.appointmentAt !== undefined) {
     when = new Date(b.appointmentAt);
@@ -676,8 +683,9 @@ app.put('/api/appointments/:id', auth, requirePerm('appointments.write'), transa
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 480) return res.status(400).json({ error: 'Appointment length must be between 5 and 480 minutes' });
   const provider = b.providerUser === undefined ? a.provider_user : (b.providerUser || null);
   const moved = b.appointmentAt !== undefined || b.providerUser !== undefined || b.durationMinutes !== undefined;
+  if (provider) await c.query('SELECT doctor_id FROM doctor_availability WHERE doctor_id=$1 FOR UPDATE',[provider]);
   if (moved && provider && !b.confirmClash && (b.status ?? a.status) === 'SCHEDULED') {
-    const clash = await findClash(provider, when, minutes, a.appointment_id);
+    const clash = await findClash(c, provider, when, minutes, a.appointment_id);
     if (clash) return res.status(409).json({ error: `${clash.provider_name || 'That doctor'} already has ${clash.name} booked at that time. Book anyway?`, clash: true });
   }
   const { rows } = await c.query(

@@ -55,3 +55,7 @@ test('multiple roles combine; unknown/empty roles grant nothing', () => {
   assert.equal(permissionsFor(['NURSE', 'FINANCE']).includes('billing.read'), true);
   assert.deepEqual(permissionsFor([null, 'NOPE']), []);
 });
+
+test('only managers and super admins manage integration schedules', () => {
+  for (const role of ALL_ROLES) assert.equal(has(role,'integration.manage'), ['MANAGER','SUPER_ADMIN'].includes(role));
+});

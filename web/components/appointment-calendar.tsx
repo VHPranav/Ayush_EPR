@@ -406,7 +406,8 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
       footer={<>
         {can("patients.view") && <Button onClick={openPatient}>Open patient</Button>}
         {canWrite && !editing && <Button onClick={() => setEditing(true)}>Reschedule</Button>}
-        {canWrite && <Button onClick={() => put({ status: "COMPLETED" }, "Marked as completed")}>Complete</Button>}
+        {canWrite && <Button onClick={() => put({ status: "CHECKED_IN" }, "Checked in")}>Check in</Button>}
+        {(canWrite || (can("appointments.write") && appt.status === "CHECKED_IN")) && <Button onClick={() => put({ status: "COMPLETED" }, "Marked as completed")}>Complete</Button>}
         {canWrite && <Button variant="danger" onClick={() => { if (window.confirm(`Cancel the appointment for ${appt.name}?`)) put({ status: "CANCELLED" }, "Appointment cancelled"); }}>Cancel appointment</Button>}
       </>}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
