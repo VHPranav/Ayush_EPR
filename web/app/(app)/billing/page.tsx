@@ -12,7 +12,7 @@ import type { Billable, BillingAccount, BillingCatalog, BillingItem, CatalogItem
 import { useFetch } from "@/lib/use-fetch";
 import { usePatient } from "@/lib/patient";
 import { printInvoice } from "@/lib/print";
-import { PatientBar, Table, Td } from "@/components/ui";
+import { Table, Td } from "@/components/ui";
 import { AreaField, Button, Card, Empty, Field, Grid, Input, Modal, PageHead, Pill, Select, TextField } from "@/components/ui";
 
 type Vat = "EXEMPT" | "0" | "7" | "15" | "21";
@@ -47,7 +47,7 @@ export default function BillingPage() {
 function PatientSection() {
   const { patient } = usePatient();
   if (!patient) return <p className="m-0 mb-6 text-sm text-muted">To create or review one patient&apos;s invoices, find them with the search bar above.</p>;
-  return <><PatientBar /><Billing /></>;
+  return <Billing />;
 }
 
 /** Invoices across all patients with the headline totals, filterable by status and searchable. */

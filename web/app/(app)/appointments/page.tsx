@@ -10,7 +10,7 @@ import { useFetch } from "@/lib/use-fetch";
 import type { FollowUp } from "@/lib/types";
 import { Select } from "@/components/ui";
 import { AppointmentCalendar } from "@/components/appointment-calendar";
-import { Button, Card, Empty, Grid, PageHead, PatientBar, SelectField, Table, TextField, Td } from "@/components/ui";
+import { Button, Card, Empty, Grid, PageHead, SelectField, Table, TextField, Td } from "@/components/ui";
 
 export default function AppointmentsPage() {
   const { patient } = usePatient();
@@ -68,7 +68,7 @@ export default function AppointmentsPage() {
 
   return (
     <>
-      <PageHead title="Appointments" subtitle={tab === "calendar" ? "See each doctor's day and week. Click a free slot to book, or an appointment for details." : "Book a visit for the open patient, and see who is coming next."}
+      <PageHead title="Appointments" subtitle={tab === "calendar" ? "Click + on a day or a free slot to book; click an appointment for details." : "Book a visit for the open patient, and see who is coming next."}
         actions={
           <div role="tablist" aria-label="Appointments view" className="flex gap-1 rounded-xl bg-hover p-1">
             {([["calendar", "Calendar"], ["list", "List"]] as const).map(([k, label]) => (
@@ -77,7 +77,6 @@ export default function AppointmentsPage() {
           </div>
         } />
       {tab === "calendar" ? <Card><AppointmentCalendar /></Card> : <>
-      <PatientBar />
       {booked && (
         <div ref={confirmRef} role="status" className="mb-5 rounded-2xl bg-good-soft p-5 text-good">
           <div className="font-semibold">Appointment booked</div>
