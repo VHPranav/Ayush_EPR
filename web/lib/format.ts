@@ -17,10 +17,17 @@ export const fmtDateEU = (v: string | Date | null | undefined) => {
 export const fmtDateTime = (v: string | null | undefined) => (v ? new Date(v).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", hour12: false }) : "—");
 export const errMsg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
 
-/** Currency symbol for invoices; set NEXT_PUBLIC_CURRENCY at build time (default €, the clinic is in Montenegro). */
-export const CURRENCY = process.env.NEXT_PUBLIC_CURRENCY || "€";
+export function setBillingCurrency(code: string) {
+  sessionStorage.setItem("ayush.billingCurrency", code);
+}
+export function currencySymbol() {
+  const code = typeof window === "undefined" ? "EUR" : sessionStorage.getItem("ayush.billingCurrency") || "EUR";
+  return new Intl.NumberFormat("en", {style: "currency", currency: code, currencyDisplay: "narrowSymbol"})
+    .formatToParts(0).find(part => part.type === "currency")?.value || code;
+}
 /** Montenegrin style for euro: "1 225.00 €" (space between thousands, symbol after); other currencies keep "₹1225.00". */
 export const money = (v: number | string | null | undefined) => {
+  const CURRENCY = currencySymbol();
   const n = Number(v ?? 0);
   if (CURRENCY !== "€") return `${CURRENCY}${n.toFixed(2)}`;
   const [int, dec] = Math.abs(n).toFixed(2).split(".");

@@ -57,6 +57,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
   {
     section: "Administration",
     items: [
+      { href: "/integration", label: "Waflo integration", icon: ShieldCheck, perm: "integration.manage" },
       { href: "/users", label: "Users", icon: UsersRound, perm: "users.manage" },
       { href: "/audit", label: "Audit", icon: ShieldCheck, perm: "audit.read" },
     ],

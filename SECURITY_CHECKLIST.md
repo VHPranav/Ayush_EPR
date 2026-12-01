@@ -22,3 +22,8 @@ security headers on the web app, non-root containers, and the API is not publish
 Still your job: TLS in front of port 3000, set TRUST_PROXY to the number of proxies you add, backups, and the assessments above.
 
 Current release gates and evidence are tracked in PRODUCTION_READINESS.md. File signatures are checked, but malware scanning/content disarm is not implemented. Legacy Office/archive uploads are disabled.
+
+- Require HTTPS for the public EPR and CRM webhook. Keep connector keys and webhook secrets in secret storage. Protect the encryption key separately from database backups.
+- Permit only administrative identity, scheduling, payment and enquiry fields across the connector. Restrict access to the outbox and idempotency tables, which can contain administrative personal data.
+- Configure reverse proxy and hosting access logs to omit query strings, headers and bodies. Phone lookup uses a query parameter.
+- Rotate API keys and webhook secrets from Waflo integration. Review call and delivery status codes after rotation.

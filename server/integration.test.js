@@ -1,3 +1,4 @@
+import { verifyWaflo } from './waflo-checks.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, cp, writeFile, appendFile, readFile, readdir } from 'node:fs/promises';
@@ -6,6 +7,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import net from 'node:net';
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
 import EmbeddedPostgres from 'embedded-postgres';
 import pg from 'pg';
 import { pathToFileURL } from 'node:url';
@@ -36,7 +39,7 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
     child = spawn(process.execPath, ['server.js'], { cwd: import.meta.dirname,
       env: { ...process.env, NODE_ENV: 'production', DATABASE_URL: databaseUrl, PORT: String(apiPort),
         PASSWORD_SALT: 'isolated-regression-salt-32-characters', ADMIN_USERNAME: 'regression',
-        ADMIN_PASSWORD: 'Regression-Only-Password!', STORAGE_DIR: path.join(dir, 'documents') },
+        ADMIN_PASSWORD: 'Regression-Only-Password!', INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString('base64'), STORAGE_DIR: path.join(dir, 'documents') },
       stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', b => { logs += b; });
     child.stderr.on('data', b => { logs += b; });
@@ -62,6 +65,93 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
     const a = (await call('POST', '/api/patients', { name: 'Patient A' })).body.patient_id;
     const b = (await call('POST', '/api/patients', { name: 'Patient B' })).body.patient_id;
     assert.ok(a && b);
+    await t.test("Waflo events and billing",()=>verifyWaflo({pool,base,call,patient:b}));
+    await t.test('Waflo polling pages, commit order, webhook parity and expiry', async () => {
+      const settings = '/api/settings/integration';
+      const key = (await call('POST', settings + '/keys', { scopes: ['integration.read'] })).body.key;
+      async function poll(query = '') {
+        const response = await fetch(base + '/api/integration/v1/events' + query, { headers: { 'X-API-Key': key } });
+        return { status: response.status, body: await response.json() };
+      }
+      const {rows: outbox} = await pool.query('SELECT seq, created_at, payload FROM integration_outbox ORDER BY seq');
+      assert.ok(outbox.length >= 3);
+      let after = null;
+      for (const [index, row] of outbox.entries()) {
+        const result = await poll('?limit=1' + (after === null ? '' : '&after=' + after));
+        assert.equal(result.status, 200);
+        const { items, next_cursor, has_more } = result.body;
+        assert.deepEqual(Object.keys(result.body).sort(), ['has_more', 'items', 'next_cursor']);
+        assert.equal(items.length, 1);
+        assert.deepEqual(Object.keys(items[0]).sort(), ['event', 'occurred_at', 'seq']);
+        assert.equal(items[0].seq, Number(row.seq));
+        assert.ok(Number.isSafeInteger(items[0].seq) && items[0].seq > Number(after));
+        assert.match(items[0].occurred_at, /(?:Z|[+-]\d{2}:\d{2})$/);
+        assert.equal(Date.parse(items[0].occurred_at), +row.created_at);
+        assert.deepEqual(items[0].event, row.payload);
+        assert.equal(next_cursor, row.seq);
+        assert.equal(has_more, index < outbox.length - 1);
+        after = next_cursor;
+      }
+      const empty = { status: 200, body: { items: [], next_cursor: null, has_more: false } };
+      assert.deepEqual(await poll('?after=' + after), empty);
+      assert.deepEqual(await poll('?since=ignored'), await poll());
+      for (const value of ['0', '101', '1.5', '1e1', '1&limit=2', '']) {
+        assert.deepEqual(await poll('?limit=' + value), { status: 422, body: { error: 'invalid_limit' } });
+      }
+      for (const value of ['-1', '1.5', 'bogus', '1&after=2', '9'.repeat(65), '']) {
+        assert.deepEqual(await poll('?after=' + value), { status: 422, body: { error: 'invalid_cursor' } });
+      }
+
+      const slow = await pool.connect();
+      try {
+        await slow.query('BEGIN');
+        const insert = "SELECT integration_event('doctor_schedule_changed', jsonb_build_object('doctor_id', $1::text))";
+        await slow.query(insert, ['commits-second']);
+        await pool.query(insert, ['commits-first']);
+        const first = (await poll('?after=' + after)).body;
+        assert.deepEqual(first.items.map(item => item.event.doctor_id), ['commits-first']);
+        await slow.query('COMMIT');
+        const second = (await poll('?after=' + first.next_cursor)).body;
+        assert.deepEqual(second.items.map(item => item.event.doctor_id), ['commits-second']);
+        assert.ok(second.items[0].seq > first.items[0].seq);
+        assert.ok(Date.parse(second.items[0].occurred_at) <= Date.parse(first.items[0].occurred_at));
+      } finally {
+        await slow.query('ROLLBACK');
+        slow.release();
+      }
+
+      let receive;
+      const delivered = new Promise(resolve => { receive = resolve; });
+      const webhook = createServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        res.writeHead(204).end();
+        receive(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      });
+      await new Promise(resolve => webhook.listen(0, '127.0.0.1', resolve));
+      try {
+        assert.equal((await call('POST', settings + '/secret', {})).status, 200);
+        // Use a local HTTP receiver in the fixture. The settings endpoint still requires HTTPS.
+        await pool.query('UPDATE integration_settings SET enabled=true, webhook_url=$1', [
+          'http://127.0.0.1:' + webhook.address().port,
+        ]);
+        const timeout = AbortSignal.timeout(5000);
+        const payload = await Promise.race([delivered, new Promise((_, reject) => {
+          timeout.addEventListener('abort', () => reject(new Error('Webhook did not arrive')), { once: true });
+        })]);
+        const { body } = await poll();
+        assert.deepEqual(payload, body.items.find(item => item.event.event_id === payload.event_id).event);
+      } finally {
+        await pool.query('UPDATE integration_settings SET enabled=false, webhook_url=NULL');
+        await new Promise(resolve => webhook.close(resolve));
+      }
+
+      const expiredThrough = outbox[1].seq;
+      await pool.query("UPDATE integration_outbox SET published_at = now() - interval '31 days' WHERE seq <= $1", [expiredThrough]);
+      assert.deepEqual(await poll('?after=' + outbox[0].seq), { status: 410, body: { error: 'cursor_expired' } });
+      assert.deepEqual(await poll('?after=' + expiredThrough), await poll());
+      assert.ok((await poll()).body.items.every(item => item.seq > Number(expiredThrough)));
+    });
     const rx = await call('POST', `/api/patients/${a}/prescriptions`, {
       medicines: [{ name: 'Test medicine', dose: '1 g', frequency: 'Once daily' }],
       treatments: [{ name: 'Test therapy', frequency: 'Once daily', duration: '7 days' }] });
@@ -185,7 +275,23 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
         await legacy.query(await readFile(new URL('../schema.sql', import.meta.url), 'utf8'));
         const patient = (await legacy.query("INSERT INTO patients(name) VALUES('Existing patient') RETURNING patient_id,uhid")).rows[0];
         await legacy.query('ALTER TABLE appointments DROP COLUMN duration_minutes');
+        const previousMigrations = path.join(dir, 'previous-migrations');
+        await cp(new URL('./migrations/', import.meta.url), previousMigrations, {
+          recursive: true,
+          filter: source => path.basename(source) !== '011_integration_event_seq.sql',
+        });
+        await runMigrations(legacy, pathToFileURL(previousMigrations + '/'));
+        await legacy.query(`INSERT INTO integration_outbox(event_id, payload, created_at) VALUES
+          ('00000000-0000-0000-0000-000000000003', '{}', '2020-01-02T00:00:00Z'),
+          ('00000000-0000-0000-0000-000000000002', '{}', '2020-01-01T00:00:00Z'),
+          ('00000000-0000-0000-0000-000000000001', '{}', '2020-01-01T00:00:00Z')`);
         await runMigrations(legacy);
+        await legacy.query(`INSERT INTO integration_outbox(event_id, payload)
+          VALUES ('00000000-0000-0000-0000-000000000004', '{}')`);
+        const { rows: backfilled } = await legacy.query(
+          'SELECT event_id, seq FROM integration_outbox ORDER BY seq');
+        assert.deepEqual(backfilled.map(row => [row.event_id.at(-1), row.seq]),
+          [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']]);
         const preserved = (await legacy.query('SELECT patient_id,uhid FROM patients')).rows;
         assert.deepEqual(preserved, [patient]);
         assert.equal((await legacy.query("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name='appointments' AND column_name='duration_minutes'")).rows[0].n, 1);

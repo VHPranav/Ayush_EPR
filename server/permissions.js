@@ -49,6 +49,7 @@ export const PERMISSIONS = {
   'products.read': [...CLINICAL_READERS, 'PHARMACIST', 'MANAGER'],
   'products.write': [...DOCTORS, 'PHARMACIST'],
   // administration (Super Admin only: it is granted every permission)
+  'integration.manage': ['MANAGER'],
   'users.manage': [],
   // governance
   'audit.read': ['AUDITOR', 'MANAGER', 'MEDICAL_DIRECTOR'],

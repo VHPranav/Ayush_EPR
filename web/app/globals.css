@@ -35,3 +35,55 @@
 html { -webkit-font-smoothing: antialiased; }
 body { background: var(--color-page); color: var(--color-ink); font-family: var(--font-sans); }
 :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+
+/* Waflo integration settings */
+.waflo-integration {
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: clamp(1rem, 4vw, 2.5rem);
+  display: grid;
+  gap: 1rem;
+  color: #172923;
+}
+.waflo-integration h1 { margin: 0 0 .25rem; font-size: clamp(1.65rem, 4vw, 2.25rem); font-weight: 750; }
+.waflo-integration h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+.waflo-integration p { margin: 0; color: #485e56; line-height: 1.5; }
+.waflo-integration section {
+  display: grid;
+  gap: .85rem;
+  justify-items: start;
+  background: #fff;
+  border: 1px solid #cbd8d1;
+  border-radius: 14px;
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+.waflo-integration form { width: 100%; }
+.waflo-integration label { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; font-weight: 600; }
+.waflo-integration input:not([type="checkbox"]), .waflo-integration select {
+  max-width: 100%;
+  min-height: 2.65rem;
+  padding: .45rem .7rem;
+  border: 1px solid #72877e;
+  border-radius: 8px;
+  background: #fff;
+  color: #172923;
+}
+.waflo-integration input[type="url"], .waflo-integration input[readonly] { width: min(30rem, 100%); }
+.waflo-integration input[type="checkbox"] { accent-color: #17634d; width: 1.05rem; height: 1.05rem; }
+.waflo-integration button {
+  width: fit-content;
+  min-height: 2.65rem;
+  padding: .45rem .95rem;
+  border: 1px solid #537a69;
+  border-radius: 8px;
+  color: #174a3a;
+  background: #eef7f2;
+  font-weight: 700;
+  cursor: pointer;
+}
+.waflo-integration button:hover { background: #dcefe4; }
+.waflo-integration button.waflo-integration-primary { background: #135b45; color: #fff; border-color: #135b45; }
+.waflo-integration button.waflo-integration-primary:hover { background: #0d4635; }
+.waflo-integration button:disabled { opacity: .55; cursor: not-allowed; }
+.waflo-integration :is(button, input, select):focus-visible { outline: 3px solid #39886d; outline-offset: 2px; }
+.waflo-integration .waflo-integration-status { padding: .65rem .9rem; background: #eef7f2; border: 1px solid #9dbeb0; border-radius: 8px; }

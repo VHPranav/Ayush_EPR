@@ -51,6 +51,8 @@ function authHeaders(): Record<string, string> {
 }
 
 async function parse<T>(r: Response): Promise<T> {
+  const currency = r.headers.get("X-Clinic-Currency");
+  if (currency) sessionStorage.setItem("ayush.billingCurrency",currency);
   let data: unknown = {};
   try { data = await r.json(); } catch {}
   if (!r.ok) {

@@ -1,3 +1,4 @@
+import { currencySymbol } from "./format";
 import type { BillingAccount, BillingItem, InvoiceParty, InvoiceSeller, Patient, Prescription, PrescriptionSettings } from "./types";
 import { LABELS, prescriptionItems, segHtml, type Lang } from "./prescription-text";
 
@@ -182,11 +183,11 @@ ${s.phone ? `<br>${esc(s.phone)} ☎` : ""}${s.email ? `<br>${esc(s.email)} ✉`
 <div class="below">
   <table class="rates"><caption>Poreske stope</caption><tr><th>Stopa PDV-a</th><th>Osnovica</th><th>Iznos PDV-a</th><th>Iznos</th></tr>${rates}</table>
   <table class="totals">
-    <tr><td>Iznos bez PDV-a</td><td>${num(sub)} €</td></tr>
-    <tr><td>Popust</td><td>${num(disc)} €</td></tr>
-    <tr><td>Neto iznos bez PDV-a</td><td>${num(sub - disc)} €</td></tr>
-    <tr><td>Ukupno PDV</td><td>${num(tax)} €</td></tr>
-    <tr class="grand"><td>UKUPNO SA PDV-om:</td><td>${num(inv.total)} €</td></tr>
+    <tr><td>Iznos bez PDV-a</td><td>${num(sub)} ${esc(currencySymbol())}</td></tr>
+    <tr><td>Popust</td><td>${num(disc)} ${esc(currencySymbol())}</td></tr>
+    <tr><td>Neto iznos bez PDV-a</td><td>${num(sub - disc)} ${esc(currencySymbol())}</td></tr>
+    <tr><td>Ukupno PDV</td><td>${num(tax)} ${esc(currencySymbol())}</td></tr>
+    <tr class="grand"><td>UKUPNO SA PDV-om:</td><td>${num(inv.total)} ${esc(currencySymbol())}</td></tr>
   </table>
 </div>
 <div class="notes">
