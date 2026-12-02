@@ -66,6 +66,23 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
     const b = (await call('POST', '/api/patients', { name: 'Patient B' })).body.patient_id;
     assert.ok(a && b);
     await t.test("Waflo events and billing",()=>verifyWaflo({pool,base,call,patient:b}));
+    await t.test('Waflo webhook settings accept an existing secret and keep it private', async () => {
+      const settings = '/api/settings/integration';
+      const webhookUrl = 'https://app.getwaflo.com/webhooks/erp/test';
+      const payload = { webhook_url: webhookUrl, enabled: true, default_country_code: '91' };
+      const importedSecret = 'test-only-waflo-webhook-secret';
+      assert.equal((await call('PUT', settings, { ...payload, webhook_secret: 'invalid' })).status, 422);
+      // Keep delivery disabled so this test never sends the queued fixtures to a live site.
+      const saved = await call('PUT', settings, { ...payload, enabled: false, webhook_secret: importedSecret });
+      assert.equal(saved.status, 200);
+      assert.deepEqual(saved.body, { saved: true });
+      const configuration = (await call('GET', settings)).body;
+      assert.equal(configuration.webhook_url, webhookUrl);
+      assert.equal(configuration.has_secret, true);
+      assert.ok(!JSON.stringify(configuration).includes(importedSecret));
+      assert.equal((await call('PUT', settings, { ...payload, enabled: false })).status, 200);
+      assert.equal((await call('GET', settings)).body.has_secret, true);
+    });
     await t.test('Waflo polling pages, commit order, webhook parity and expiry', async () => {
       const settings = '/api/settings/integration';
       const key = (await call('POST', settings + '/keys', { scopes: ['integration.read'] })).body.key;

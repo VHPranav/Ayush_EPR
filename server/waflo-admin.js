@@ -29,12 +29,22 @@ export function registerWafloAdmin({app,pool,auth}){
   res.json({...cfg,keys,deliveries,calls});
  });
  app.put(path,auth,superAdmin,transactional(pool,async(req,res,c)=>{
-  const {webhook_url,enabled,default_country_code}=req.body;
-  if(typeof enabled!=='boolean'||typeof webhook_url!=='string'||!/^([1-9]\d{0,2})$/.test(default_country_code)) reject('Invalid settings');
-  if(webhook_url){let url;try{url=new URL(webhook_url);}catch{reject('Invalid URL');}if(url.protocol!=='https:'||url.username||url.password||url.hash||url.search) reject('Use an HTTPS webhook URL');}
-  if(enabled&&(!webhook_url||!(await c.query('SELECT encrypted_secret FROM integration_settings')).rows[0].encrypted_secret)) reject('Configure URL and secret first');
-  const previous=(await c.query('SELECT default_country_code FROM integration_settings FOR UPDATE')).rows[0];
-  await c.query('UPDATE integration_settings SET webhook_url=$1,enabled=$2,default_country_code=$3',[webhook_url,enabled,default_country_code]);
+  const {webhook_url,enabled,default_country_code,webhook_secret}=req.body;
+  if(typeof enabled!=='boolean'||typeof webhook_url!=='string') reject('Enter a valid webhook URL and delivery setting');
+  if(!/^([1-9]\d{0,2})$/.test(default_country_code)) reject('Enter a country calling code without a plus sign');
+  if(webhook_secret!==undefined&&(typeof webhook_secret!=='string'||!/^[!-~]{24,200}$/.test(webhook_secret))) {
+   reject('Enter a webhook secret of 24–200 characters with no spaces');
+  }
+  if(webhook_url){
+   let url;
+   try{url=new URL(webhook_url);}catch{reject('Enter a valid HTTPS webhook URL');}
+   if(url.protocol!=='https:'||url.username||url.password||url.hash||url.search) reject('Use an HTTPS webhook URL');
+  }
+  const previous=(await c.query('SELECT default_country_code, encrypted_secret FROM integration_settings FOR UPDATE')).rows[0];
+  const encryptedSecret=webhook_secret===undefined ? previous.encrypted_secret : encrypt(webhook_secret);
+  if(enabled&&(!webhook_url||!encryptedSecret)) reject('Enter the Waflo webhook URL and secret before enabling delivery');
+  await c.query('UPDATE integration_settings SET webhook_url=$1,enabled=$2,default_country_code=$3,encrypted_secret=$4',
+   [webhook_url,enabled,default_country_code,encryptedSecret]);
   if(previous.default_country_code!==default_country_code) await c.query('UPDATE patients SET phone=phone WHERE phone IS NOT NULL');
   res.json({saved:true});
  }));

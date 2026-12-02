@@ -36,54 +36,123 @@ html { -webkit-font-smoothing: antialiased; }
 body { background: var(--color-page); color: var(--color-ink); font-family: var(--font-sans); }
 :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
 
-/* Waflo integration settings */
+/* Waflo integration, scoped to the clinic workspace. */
 .waflo-integration {
-  max-width: 68rem;
-  margin: 0 auto;
-  padding: clamp(1rem, 4vw, 2.5rem);
-  display: grid;
+  --ink: #171717;
+  --text: #585858;
+  --line: #e6e6e6;
+  --soft: #f5f5f5;
+  max-width: 76rem;
+  min-height: 100%;
+  margin-inline: auto;
+  padding: clamp(1.25rem, 4vw, 3.5rem);
+  color: var(--ink);
+  background: #fff;
+  font-size: 16px;
+}
+.waflo-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 1rem;
-  color: #172923;
+  padding-bottom: 1.75rem;
 }
-.waflo-integration h1 { margin: 0 0 .25rem; font-size: clamp(1.65rem, 4vw, 2.25rem); font-weight: 750; }
-.waflo-integration h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
-.waflo-integration p { margin: 0; color: #485e56; line-height: 1.5; }
-.waflo-integration section {
+.waflo-header h1 { font-size: 32px; font-weight: 500; letter-spacing: -.04em; line-height: 1.2; }
+.waflo-header p, .waflo-section-heading p { margin-top: .45rem; }
+.waflo-integration p { color: var(--text); line-height: 1.55; }
+.waflo-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  border-block: 1px solid var(--line);
+  padding-block: .65rem;
+  margin-bottom: 1.5rem;
+}
+.waflo-body { display: grid; gap: 1.25rem; align-items: start; }
+.waflo-body-with-status { grid-template-columns: minmax(0, 1fr) minmax(15rem, .46fr); }
+.waflo-content { display: grid; gap: 1rem; min-width: 0; }
+.waflo-card {
   display: grid;
-  gap: .85rem;
+  gap: 1.25rem;
   justify-items: start;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 1.65rem;
   background: #fff;
-  border: 1px solid #cbd8d1;
-  border-radius: 14px;
-  padding: clamp(1rem, 3vw, 1.5rem);
+  padding: clamp(1.15rem, 3vw, 2rem);
 }
-.waflo-integration form { width: 100%; }
-.waflo-integration label { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; font-weight: 600; }
-.waflo-integration input:not([type="checkbox"]), .waflo-integration select {
+.waflo-card h2 { font-size: 20px; font-weight: 500; letter-spacing: -.025em; }
+.waflo-card h3 { font-size: 16px; font-weight: 500; }
+.waflo-card p { max-width: 55ch; }
+.waflo-status-card { background: #fafafa; }
+.waflo-status-card dl { width: 100%; }
+.waflo-status-card dl div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .65rem;
+  padding-block: .8rem;
+  border-top: 1px solid var(--line);
+}
+.waflo-status-card dt, .waflo-status-card dd { font-size: 14px; }
+.waflo-status-card dt { color: var(--text); }
+.waflo-status-card dd { text-transform: capitalize; text-align: right; }
+.waflo-card form, .waflo-key, .waflo-keys, .waflo-log { width: 100%; min-width: 0; }
+.waflo-form { display: grid; gap: 1rem; justify-items: start; }
+.waflo-card label { display: grid; gap: .5rem; width: 100%; font-size: 14px; font-weight: 500; }
+.waflo-card input:not([type="checkbox"]), .waflo-card select {
+  min-height: 3rem;
   max-width: 100%;
-  min-height: 2.65rem;
-  padding: .45rem .7rem;
-  border: 1px solid #72877e;
-  border-radius: 8px;
+  border: 1px solid #cfcfcf;
+  border-radius: 999px;
+  padding: .55rem 1rem;
   background: #fff;
-  color: #172923;
+  color: var(--ink);
+  font-size: 16px;
 }
-.waflo-integration input[type="url"], .waflo-integration input[readonly] { width: min(30rem, 100%); }
-.waflo-integration input[type="checkbox"] { accent-color: #17634d; width: 1.05rem; height: 1.05rem; }
+.waflo-card input:disabled { background: var(--soft); }
+.waflo-card input[type="checkbox"] { flex: none; width: 1.2rem; height: 1.2rem; accent-color: var(--ink); }
+.waflo-card .waflo-toggle { display: flex; justify-content: space-between; align-items: center; gap: 1rem; background: var(--soft); border-radius: 1.15rem; padding: .9rem 1rem; }
+.waflo-toggle-title, .waflo-toggle .waflo-hint { display: block; }
+.waflo-toggle .waflo-hint { margin-top: .2rem; font-weight: 400; }
 .waflo-integration button {
-  width: fit-content;
-  min-height: 2.65rem;
-  padding: .45rem .95rem;
-  border: 1px solid #537a69;
-  border-radius: 8px;
-  color: #174a3a;
-  background: #eef7f2;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  min-height: 2.75rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: .5rem 1rem;
+  background: #fff;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
   cursor: pointer;
 }
-.waflo-integration button:hover { background: #dcefe4; }
-.waflo-integration button.waflo-integration-primary { background: #135b45; color: #fff; border-color: #135b45; }
-.waflo-integration button.waflo-integration-primary:hover { background: #0d4635; }
-.waflo-integration button:disabled { opacity: .55; cursor: not-allowed; }
-.waflo-integration :is(button, input, select):focus-visible { outline: 3px solid #39886d; outline-offset: 2px; }
-.waflo-integration .waflo-integration-status { padding: .65rem .9rem; background: #eef7f2; border: 1px solid #9dbeb0; border-radius: 8px; }
+.waflo-integration .waflo-nav button { border-color: transparent; gap: .55rem; padding-inline: .9rem; }
+.waflo-integration button:hover:not(:disabled) { background: var(--soft); }
+.waflo-integration button.waflo-primary, .waflo-integration .waflo-nav button[aria-current] { color: white; background: var(--ink); border-color: var(--ink); }
+.waflo-integration button.waflo-primary:hover:not(:disabled), .waflo-integration .waflo-nav button[aria-current]:hover:not(:disabled) { background: #333; }
+.waflo-integration button:disabled { cursor: not-allowed; opacity: .5; }
+.waflo-integration :is(button,input,select):focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.waflo-key { display: grid; gap: .75rem; padding: 1rem; border-radius: 1.1rem; background: var(--soft); }
+.waflo-key button { justify-self: start; }
+.waflo-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+.waflo-keys li, .waflo-log li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; border-bottom: 1px solid var(--line); padding: .65rem 0; }
+.waflo-log { padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 1.1rem; }
+.waflo-log li:last-child { border-bottom: none; }
+.waflo-log li span:first-child { text-transform: capitalize; }
+.waflo-integration .waflo-hint { font-size: 14px; color: var(--text); }
+.waflo-integration .waflo-notice { padding: .8rem 1rem; border-radius: .9rem; background: var(--soft); }
+.waflo-integration .waflo-notice[data-error="true"] { background: #fff0ef; color: #8d221b; }
+
+@media (max-width: 780px) {
+  .waflo-body-with-status { grid-template-columns: minmax(0, 1fr); }
+  .waflo-header h1 { font-size: 28px; }
+}
+@media (max-width: 450px) {
+  .waflo-integration .waflo-nav button { font-size: 14px; padding-inline: .6rem; }
+}
