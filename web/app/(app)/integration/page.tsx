@@ -4,11 +4,9 @@ import { Activity, CalendarDays, ChevronRight, KeyRound, Link2 } from "lucide-re
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { setBillingCurrency } from "@/lib/format";
+import { DoctorAvailability, type Doctor, type Schedule } from "./doctor-availability";
 
 const base="/api/settings/integration";
-type Hour={weekday:number,starts:string,ends:string,is_break:boolean};
-type Leave={starts:string,ends:string};
-type Doctor={id:string,name:string,speciality:string,fee_minor:number,slot_minutes:number,notice_minutes:number,horizon_days:number,hours:Hour[],leave:Leave[]};
 type Settings={billing_currency:string,currency_locked:boolean,webhook_url:string,enabled:boolean,has_secret:boolean,default_country_code:string,keys:{id:string,prefix:string,revoked_at:string|null}[],deliveries:{status:string,code:string}[],calls:{status:string,code:string}[]};
 type Panel = "key" | "webhook" | "activity" | "schedule";
 const panels = [
@@ -20,7 +18,7 @@ const panels = [
 
 export default function Integration(){
  const {can}=useAuth(),admin=can("users.manage"),manage=can("integration.manage");
- const [cfg,C]=useState<Settings>(),[doctors,D]=useState<Doctor[]>([]),[doctor,S]=useState<Doctor>(),[zone,Z]=useState("Asia/Kolkata");
+ const [cfg,C]=useState<Settings>(),[doctors,D]=useState<Doctor[]>(),[zone,Z]=useState("Asia/Kolkata");
  const [panel,setPanel]=useState<Panel>("key");
  const [notice,setNotice]=useState<{text:string;error:boolean}>();
  const [busy,setBusy]=useState(false);
@@ -50,6 +48,14 @@ export default function Integration(){
   try{await fn();applySettings(await readSettings());setNotice({text:success,error:false});}
   catch(e){setNotice({text:e instanceof Error ? e.message : "The request failed. Try again.",error:true});}
   finally{setBusy(false);}
+ }
+ async function saveSchedule(id: string, schedule: Schedule){
+  await api(base+"/schedules/"+id,{method:"PUT",body:schedule});
+  const updated=await api<{doctors:Doctor[],timezone:string}>(base+"/schedules");
+  D(updated.doctors);Z(updated.timezone);
+  const doctor=updated.doctors.find(item=>item.id===id);
+  if(!doctor)throw new Error("Availability was saved, but this doctor is no longer available in the clinic list.");
+  return doctor;
  }
  function saveWebhook(event:FormEvent<HTMLFormElement>){
   event.preventDefault();
@@ -128,19 +134,8 @@ export default function Integration(){
      </div>)}
     </section>}
     {(!admin||panel==="schedule")&&<>
- <section className="waflo-card"><h2>Doctor availability</h2><p>Set the hours and booking limits Waflo uses to offer appointments.</p><label>Doctor <select defaultValue="" onChange={e=>S(doctors.find(d=>d.id===e.target.value))}><option value="">Choose doctor</option>{doctors.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
- {doctor&&<form className="grid gap-3" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);action(()=>api(base+"/schedules/"+doctor.id,{method:"PUT",body:{...doctor,timezone:zone,speciality:f.get("speciality"),...Object.fromEntries(["fee_minor","slot_minutes","notice_minutes","horizon_days"].map(k=>[k,Number(f.get(k))]))}}));}} key={doctor.id}>
- <label>Clinic timezone <input required value={zone} onChange={e=>Z(e.target.value)}/></label>
- <label>Speciality <input name="speciality" defaultValue={doctor.speciality||""}/></label>
- {([["fee_minor","Fee in minor units",0],["slot_minutes","Slot length in minutes",30],["notice_minutes","Notice in minutes",0],["horizon_days","Booking horizon in days",60]] as const).map(([k,title,def])=><label key={k}>{title} <input type="number" required name={k} defaultValue={doctor[k]??def}/></label>)}
- {doctor.hours.map((h,i)=><div key={i}><select aria-label="Day" value={h.weekday} onChange={e=>S({...doctor,hours:doctor.hours.map((v,j)=>j===i?{...v,weekday:+e.target.value}:v)})}>{["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"].map((v,j)=><option key={v} value={j}>{v}</option>)}</select>
- {(["starts","ends"] as const).map(k=><input key={k} aria-label={k} type="time" value={h[k]} onChange={e=>S({...doctor,hours:doctor.hours.map((v,j)=>i===j?{...v,[k]:e.target.value}:v)})}/>)}
- <label><input type="checkbox" checked={h.is_break} onChange={e=>S({...doctor,hours:doctor.hours.map((v,j)=>j===i?{...v,is_break:e.target.checked}:v)})}/>Break</label>
- <button type="button" onClick={()=>S({...doctor,hours:doctor.hours.filter((_,j)=>j!==i)})}>Remove period</button></div>)}
- <button type="button" onClick={()=>S({...doctor,hours:[...doctor.hours,{weekday:1,starts:"09:00",ends:"17:00",is_break:false}]})}>Add weekly period</button>
- {doctor.leave.map((v,i)=><div key={i}>{(["starts","ends"] as const).map(k=><label key={k}>Leave {k} (ISO with offset) <input required value={v[k]} onChange={e=>S({...doctor,leave:doctor.leave.map((l,j)=>i===j?{...l,[k]:e.target.value}:l)})}/></label>)}<button type="button" onClick={()=>S({...doctor,leave:doctor.leave.filter((_,j)=>j!==i)})}>Remove leave</button></div>)}
- <button type="button" onClick={()=>S({...doctor,leave:[...doctor.leave,{starts:"",ends:""}]})}>Add leave</button><button>Save availability</button></form>}</section>
-
+     {doctors ? <DoctorAvailability doctors={doctors} timezone={zone} onSave={saveSchedule}/> :
+      !notice && <p role="status">Loading doctors…</p>}
      {cfg&&<section className="waflo-card">
       <h2>Clinic defaults</h2>
       <label>Default country calling code<input inputMode="numeric" value={cfg.default_country_code}

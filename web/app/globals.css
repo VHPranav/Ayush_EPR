@@ -156,3 +156,115 @@ body { background: var(--color-page); color: var(--color-ink); font-family: var(
 @media (max-width: 450px) {
   .waflo-integration .waflo-nav button { font-size: 14px; padding-inline: .6rem; }
 }
+
+/* Doctor availability */
+.waflo-card.availability-card { gap: 1.25rem; }
+.availability-card > div:first-child > p { margin-top: .35rem; }
+.availability-fields { display: grid; gap: 1rem; min-width: 0; border: 0; padding: 0; margin: 0; }
+.availability-card .availability-fields select,
+.availability-card .availability-fields input:not([type="checkbox"]) { min-height: 2.5rem; padding: .35rem .8rem; font-size: 15px; }
+.availability-toolbar { display: flex; flex-wrap: wrap; gap: .75rem 1rem; }
+.availability-toolbar label { width: auto; flex: 0 1 auto; }
+.availability-toolbar label:first-child { min-width: 14rem; }
+.availability-week-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .6rem; }
+.availability-presets { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.waflo-integration .availability-presets button { min-height: 2.1rem; padding: .25rem .8rem; font-size: 14px; }
+.availability-week { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 1rem; }
+.availability-day {
+  display: grid;
+  grid-template-columns: 6.5rem auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .4rem 1rem;
+  min-height: 3.4rem;
+  padding: .4rem .9rem;
+}
+.availability-day + .availability-day { border-top: 1px solid var(--line); }
+.availability-day[data-off="true"] { background: #fafafa; }
+.availability-day[data-error="true"] { background: #fff7f6; }
+.availability-card label.availability-switch {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: .6rem;
+  width: fit-content;
+  cursor: pointer;
+}
+.availability-switch input { position: absolute; inset-inline-start: 0; opacity: 0; }
+.availability-day-name { font-size: 15px; font-weight: 600; }
+.availability-track {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 2rem;
+  height: 1.2rem;
+  padding: .15rem;
+  border-radius: 999px;
+  background: #b5b5b5;
+}
+.availability-track::after { content: ""; width: .9rem; height: .9rem; border-radius: 50%; background: #fff; }
+.availability-switch input:checked + .availability-track { justify-content: flex-end; background: var(--ink); }
+.availability-switch input:focus-visible + .availability-track { outline: 2px solid var(--ink); outline-offset: 3px; }
+.availability-off { grid-column: 2 / -1; color: var(--text); font-size: 14px; }
+.availability-times { display: flex; flex-wrap: wrap; gap: .4rem; }
+.availability-range { display: inline-flex; align-items: center; gap: .3rem; }
+.availability-card .availability-range input[type="time"] { width: 8.4rem; border-radius: .6rem; padding-inline: .5rem; }
+.availability-break { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; min-width: 0; }
+.availability-break-chip { display: inline-flex; align-items: center; gap: .4rem; padding: .15rem .3rem .15rem .6rem; border-radius: .8rem; background: var(--soft); }
+.availability-card .availability-break-chip input[type="time"] { background: #fff; }
+.waflo-integration button.availability-icon {
+  min-height: 2rem;
+  width: 2rem;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+}
+.waflo-integration button.availability-link {
+  min-height: 2rem;
+  padding: .2rem .5rem;
+  gap: .25rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+}
+.availability-row-error { grid-column: 2 / -1; margin: 0; color: #8d221b; font-size: 13px; }
+.availability-card .availability-summary { max-width: none; font-size: 14px; color: var(--text); }
+.availability-card .availability-undo { display: flex; align-items: center; gap: .3rem; max-width: none; font-size: 14px; }
+.availability-leave { display: grid; gap: .6rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.availability-leave-list { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.availability-chip { display: inline-flex; align-items: center; gap: .2rem; padding: .15rem .2rem .15rem .75rem; border-radius: 999px; background: var(--soft); font-size: 14px; }
+.waflo-integration .availability-chip button.availability-icon { min-height: 1.6rem; width: 1.6rem; }
+.availability-leave-form { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; padding: .75rem; border-radius: 1rem; background: var(--soft); }
+.availability-leave-form label { width: auto; }
+.availability-card .availability-leave-form input[type="date"] { width: 10rem; }
+.availability-card .availability-leave-form input:not([type="date"]) { width: 12rem; }
+.waflo-integration .availability-leave-form button { min-height: 2.5rem; }
+.availability-save {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  display: grid;
+  gap: .65rem;
+  margin-top: 1rem;
+  border-top: 1px solid var(--line);
+  background: #fff;
+  padding-block: .75rem .25rem;
+}
+.availability-save .waflo-actions { justify-content: flex-end; }
+@media (max-width: 700px) {
+  .availability-day { grid-template-columns: minmax(0, 1fr) auto; padding-block: .55rem; }
+  .availability-day > .availability-switch { grid-column: 1; grid-row: 1; }
+  .availability-day > .availability-icon { grid-column: 2; grid-row: 1; }
+  .availability-off { grid-column: 2; grid-row: 1; }
+  .availability-times, .availability-break, .availability-row-error { grid-column: 1 / -1; }
+  .availability-times .availability-range { display: flex; width: 100%; }
+  .availability-break-chip { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; padding: .4rem .5rem; }
+  .availability-break-chip .availability-range { grid-column: 1 / -1; grid-row: 2; display: flex; min-width: 0; }
+  .availability-save .waflo-actions button { white-space: nowrap; }
+  .availability-card .availability-range input[type="time"] { flex: 1; width: auto; min-width: 0; }
+  .availability-toolbar label, .availability-toolbar label:first-child { flex: 1 1 100%; min-width: 0; }
+  .availability-save .waflo-actions { justify-content: stretch; }
+  .availability-save .waflo-actions button { flex: 1; }
+}

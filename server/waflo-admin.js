@@ -59,7 +59,7 @@ export function registerWafloAdmin({app,pool,auth}){
  app.get(path+'/schedules',auth,manage,async(req,res)=>{
   const doctors=(await pool.query(`SELECT u.user_id AS id,u.display_name AS name,d.speciality,d.fee_minor::float8 AS fee_minor,d.slot_minutes,d.notice_minutes,d.horizon_days,
   coalesce((SELECT jsonb_agg(jsonb_build_object('weekday',weekday,'starts',starts,'ends',ends,'is_break',is_break)) FROM doctor_hours WHERE doctor_id=u.user_id),'[]') AS hours,
-  coalesce((SELECT jsonb_agg(jsonb_build_object('starts',starts,'ends',ends)) FROM doctor_leave WHERE doctor_id=u.user_id),'[]') AS leave
+  coalesce((SELECT jsonb_agg(jsonb_build_object('starts',starts,'ends',ends,'reason',reason) ORDER BY starts) FROM doctor_leave WHERE doctor_id=u.user_id),'[]') AS leave
   FROM users u LEFT JOIN doctor_availability d ON d.doctor_id=u.user_id WHERE u.active AND EXISTS(SELECT 1 FROM user_roles ur JOIN roles r USING(role_id) WHERE ur.user_id=u.user_id AND r.name IN ('DOCTOR','AYURVEDA_PHYSICIAN','MODERN_MEDICAL_CONSULTANT')) ORDER BY u.display_name`)).rows;
   res.json({doctors,...(await pool.query('SELECT timezone,billing_currency FROM integration_settings')).rows[0]});
  });
@@ -71,7 +71,10 @@ export function registerWafloAdmin({app,pool,auth}){
   if(!Array.isArray(b.hours)||!Array.isArray(b.leave)) reject('Invalid availability');
   const clock=/^(?:[01]\d|2[0-3]):[0-5]\d(?::00)?$/;
   for(const h of b.hours) if(!h||!integer(h.weekday,0,6)||!clock.test(h.starts)||!clock.test(h.ends)||h.starts.slice(0,5)>=h.ends.slice(0,5)||typeof h.is_break!=='boolean') reject('Invalid weekly period');
-  for(const l of b.leave) if(!l||![l.starts,l.ends].every(v=>typeof v==='string'&&/(Z|[+-]\d\d:\d\d)$/.test(v)&&Number.isFinite(Date.parse(v)))||Date.parse(l.ends)<=Date.parse(l.starts)) reject('Invalid leave period');
+  for(const l of b.leave){
+   if(!l||![l.starts,l.ends].every(v=>typeof v==='string'&&/(Z|[+-]\d\d:\d\d)$/.test(v)&&Number.isFinite(Date.parse(v)))||Date.parse(l.ends)<=Date.parse(l.starts)) reject('Invalid leave period');
+   if(l.reason!==undefined&&(typeof l.reason!=='string'||l.reason.length>200)) reject('Time off reasons must be 200 characters or fewer');
+  }
   const cfg=(await c.query('SELECT timezone,billing_currency FROM integration_settings FOR UPDATE')).rows[0];
   invoiceAmount(b.fee_minor,cfg.billing_currency);
   if(typeof b.speciality!=='string'||b.speciality.length>200||!Array.isArray(b.hours)||!Array.isArray(b.leave)) reject('Invalid schedule');
@@ -82,7 +85,7 @@ export function registerWafloAdmin({app,pool,auth}){
   await c.query('DELETE FROM doctor_hours WHERE doctor_id=$1',[id]);
   await c.query('DELETE FROM doctor_leave WHERE doctor_id=$1',[id]);
   for(const h of b.hours) await c.query('INSERT INTO doctor_hours(doctor_id,weekday,starts,ends,is_break) VALUES($1,$2,$3,$4,$5)',[id,h.weekday,h.starts,h.ends,h.is_break]);
-  for(const l of b.leave) await c.query('INSERT INTO doctor_leave(doctor_id,starts,ends) VALUES($1,$2,$3)',[id,l.starts,l.ends]);
+  for(const l of b.leave) await c.query('INSERT INTO doctor_leave(doctor_id,starts,ends,reason) VALUES($1,$2,$3,$4)',[id,l.starts,l.ends,l.reason?.trim()||'']);
   await c.query("SELECT integration_event('doctor_schedule_changed',jsonb_build_object('doctor_id',doctor_id)) FROM doctor_availability WHERE doctor_id=$1 OR $2",[id,cfg.timezone!==b.timezone]);
   res.json({saved:true});
  }));
