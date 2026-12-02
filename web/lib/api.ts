@@ -4,6 +4,8 @@ export const DEMO = process.env.NEXT_PUBLIC_DEMO === "1";
 const TOKEN_KEY = "AYUSH_TOKEN";
 const USER_KEY = "AYUSH_USER";
 export const PATIENT_KEY = "AYUSH_PATIENT";
+/** Ids of the open patient tabs (see lib/patient.tsx). */
+export const PATIENT_TABS_KEY = "AYUSH_PATIENT_TABS";
 /** Set when a session ends on its own (expiry, deactivation): holds the page the user was on, so login can explain and return there. */
 export const EXPIRED_KEY = "AYUSH_EXPIRED";
 
@@ -30,7 +32,8 @@ export const session = {
   },
   save(token: string, user: unknown) {
     try {
-      sessionStorage.removeItem(PATIENT_KEY); // a new sign-in must never inherit the previous user's open patient
+      sessionStorage.removeItem(PATIENT_KEY); // a new sign-in must never inherit the previous user's open patients
+      sessionStorage.removeItem(PATIENT_TABS_KEY);
       sessionStorage.setItem(TOKEN_KEY, token);
       sessionStorage.setItem(USER_KEY, JSON.stringify(user));
     } catch {}

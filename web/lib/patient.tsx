@@ -1,16 +1,27 @@
 "use client";
+// Open patients, like browser tabs: several charts can be open at once and one of them is active. Every patient
+// page works on the active one (`patient`), exactly as before; the tab strip in the app shell switches between them.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, PATIENT_KEY } from "./api";
+import { api, PATIENT_KEY, PATIENT_TABS_KEY } from "./api";
 import { PatientRequests } from "./patient-requests";
 import type { Patient } from "./types";
 
+/** More open charts than this and the one opened longest ago is closed. */
+const MAX_TABS = 8;
+
 interface PatientState {
+  /** The active patient: the one every patient page shows. */
   patient: Patient | null;
+  /** All open patients, in the order they were opened. */
+  tabs: Patient[];
   switching: boolean;
+  /** Opens a patient in a new tab, or switches to their tab when already open. */
   open: (id: string) => Promise<Patient>;
-  /** Re-fetches the open patient (clinical records, prescriptions, ...). */
+  /** Re-fetches the active patient (clinical records, prescriptions, ...). */
   refresh: () => Promise<void>;
+  /** Closes the active patient's tab. */
   close: () => void;
+  closeTab: (id: string) => void;
   markDirty: () => void;
 }
 
@@ -22,64 +33,131 @@ export function usePatient() {
   return ctx;
 }
 
+const readIds = (): { ids: string[]; active: string | null } => {
+  try {
+    const ids = JSON.parse(sessionStorage.getItem(PATIENT_TABS_KEY) ?? "[]");
+    const active = sessionStorage.getItem(PATIENT_KEY);
+    const list = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : [];
+    if (active && !list.includes(active)) list.push(active);
+    return { ids: list.slice(-MAX_TABS), active };
+  } catch {
+    return { ids: [], active: null };
+  }
+};
+
 export function PatientProvider({ children }: { children: ReactNode }) {
-  const [patient, setPatient] = useState<Patient | null>(null);
+  const [tabs, setTabsState] = useState<Patient[]>([]);
+  const [activeId, setActiveState] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
+  // Mirrors of the state for the callbacks, updated together with it (callbacks may run twice before a render).
+  const tabsRef = useRef<Patient[]>([]);
+  const activeRef = useRef<string | null>(null);
+  const setTabs = useCallback((next: Patient[] | ((ts: Patient[]) => Patient[])) => {
+    tabsRef.current = typeof next === "function" ? next(tabsRef.current) : next;
+    setTabsState(tabsRef.current);
+  }, []);
+  const setActiveId = useCallback((id: string | null) => {
+    activeRef.current = id;
+    setActiveState(id);
+  }, []);
+  const restored = useRef(false);
 
   const requests = useRef(new PatientRequests());
   const dirty = useRef(false);
   const markDirty = useCallback(() => { dirty.current = true; }, []);
   const allowLeave = useCallback(() => !dirty.current || window.confirm("Leave this patient? Unsaved entries will be discarded. Saved records are kept."), []);
 
+  const putTab = useCallback((p: Patient) => {
+    setTabs(ts => {
+      const i = ts.findIndex(t => t.patient_id === p.patient_id);
+      if (i >= 0) return ts.map((t, j) => (j === i ? p : t));
+      const next = [...ts, p];
+      return next.length > MAX_TABS ? next.slice(next.length - MAX_TABS) : next;
+    });
+  }, [setTabs]);
+
+  const activate = useCallback((id: string | null) => {
+    requests.current.select(id);
+    dirty.current = false;
+    setActiveId(id);
+  }, [setActiveId]);
+
   const open = useCallback(async (id: string) => {
-    if (!switching && !allowLeave()) throw new Error("Patient change cancelled");
+    if (id !== activeRef.current && !switching && !allowLeave()) throw new Error("Patient change cancelled");
+    const existing = tabsRef.current.find(t => t.patient_id === id);
+    if (existing) {
+      // Already open: switch at once, then bring the chart up to date in the background.
+      if (id !== activeRef.current) activate(id);
+      const current = requests.current.refresh(id);
+      api<Patient>(`/api/patients/${id}`).then(p => { if (current()) putTab(p); }).catch(() => {});
+      return existing;
+    }
     const current = requests.current.select(id);
     setSwitching(true);
     try {
       const p = await api<Patient>(`/api/patients/${id}`);
       if (!current()) throw new Error("Patient request superseded");
-      requests.current.select(p.patient_id);
-      dirty.current = false;
-      setPatient(p);
+      putTab(p);
+      activate(p.patient_id);
       setSwitching(false);
-      try { sessionStorage.setItem(PATIENT_KEY, p.patient_id); } catch {}
       return p;
     } catch (error) {
       if (current()) {
-        requests.current.select(patient?.patient_id ?? null);
+        requests.current.select(activeRef.current);
         setSwitching(false);
       }
       throw error;
     }
-  }, [allowLeave, patient, switching]);
+  }, [activate, allowLeave, putTab, switching]);
 
   const refresh = useCallback(async () => {
-    if (!patient) return;
-    const current = requests.current.refresh(patient.patient_id);
-    const p = await api<Patient>(`/api/patients/${patient.patient_id}`);
-    if (current()) setPatient(p);
-  }, [patient]);
+    const id = activeRef.current;
+    if (!id) return;
+    const current = requests.current.refresh(id);
+    const p = await api<Patient>(`/api/patients/${id}`);
+    if (current()) putTab(p);
+  }, [putTab]);
 
-  const close = useCallback(() => {
-    if (!allowLeave()) return;
-    requests.current.select(null);
-    setSwitching(false);
-    dirty.current = false;
-    setPatient(null);
-    try { sessionStorage.removeItem(PATIENT_KEY); } catch {}
-  }, [allowLeave]);
+  const closeTab = useCallback((id: string) => {
+    const isActive = id === activeRef.current;
+    if (isActive && !allowLeave()) return;
+    const ts = tabsRef.current;
+    const i = ts.findIndex(t => t.patient_id === id);
+    const rest = ts.filter(t => t.patient_id !== id);
+    setTabs(rest);
+    if (isActive) {
+      setSwitching(false);
+      activate((rest[i] ?? rest[i - 1] ?? null)?.patient_id ?? null);
+    }
+  }, [activate, allowLeave, setTabs]);
+
+  const close = useCallback(() => { if (activeRef.current) closeTab(activeRef.current); }, [closeTab]);
+
+  // Reopen the tabs of this browser tab after a reload (the intake tablet also hands over a patient this way).
+  useEffect(() => {
+    const { ids, active } = readIds();
+    if (!ids.length) { restored.current = true; return; }
+    const tracker = requests.current;
+    const current = tracker.select(active ?? ids[ids.length - 1]);
+    Promise.all(ids.map(id => api<Patient>(`/api/patients/${id}`).catch(() => null))).then(list => {
+      if (!current()) return;
+      const loaded = list.filter((p): p is Patient => !!p);
+      setTabs(loaded);
+      const pick = loaded.find(p => p.patient_id === active) ?? loaded[loaded.length - 1] ?? null;
+      tracker.select(pick?.patient_id ?? null);
+      setActiveId(pick?.patient_id ?? null);
+    }).finally(() => { restored.current = true; });
+    return () => { tracker.select(null); };
+  }, [setActiveId, setTabs]);
 
   useEffect(() => {
-    let id: string | null = null;
-    try { id = sessionStorage.getItem(PATIENT_KEY); } catch {}
-    if (!id) return;
-    const tracker = requests.current;
-    const current = tracker.select(id);
-    api<Patient>(`/api/patients/${id}`)
-      .then(p => { if (current()) setPatient(p); })
-      .catch(() => { if (current()) { try { sessionStorage.removeItem(PATIENT_KEY); } catch {} } });
-    return () => { tracker.select(null); };
-  }, []);
+    if (!restored.current) return;
+    try {
+      sessionStorage.setItem(PATIENT_TABS_KEY, JSON.stringify(tabs.map(t => t.patient_id)));
+      if (activeId) sessionStorage.setItem(PATIENT_KEY, activeId);
+      else sessionStorage.removeItem(PATIENT_KEY);
+    } catch {}
+  }, [tabs, activeId]);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -89,5 +167,6 @@ export function PatientProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
 
-  return <PatientContext.Provider value={{ patient, switching, open, refresh, close, markDirty }}>{children}</PatientContext.Provider>;
+  const patient = tabs.find(t => t.patient_id === activeId) ?? null;
+  return <PatientContext.Provider value={{ patient, tabs, switching, open, refresh, close, closeTab, markDirty }}>{children}</PatientContext.Provider>;
 }

@@ -2,18 +2,19 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  CalendarDays, ChevronsLeft, ChevronsRight, ClipboardList, FileCheck2, FileText, FlaskConical, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
-  LogOut, MessageSquareText, NotebookPen, Package, Pill, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, X, type LucideIcon,
+  CalendarDays, ClipboardList, FileCheck2, FileText, FlaskConical, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
+  LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { PatientProvider, usePatient } from "@/lib/patient";
 import type { Perm } from "@/lib/types";
-import { sidebarPref } from "@/lib/ui-prefs";
+import { patientPanelPref, sidebarPref } from "@/lib/ui-prefs";
 import { roleLabel } from "@/lib/roles";
 import { DEMO } from "@/lib/api";
 import { GlobalSearch } from "./global-search";
+import { isPatientRoute, PatientCard, PatientHead, PatientsPanel, PatientTabs } from "./patient-workspace";
 import { Avatar, Card, Empty } from "./ui";
 
 /** `perm` is the permission needed to see the item and open the page (omitted = every signed-in user). */
@@ -84,31 +85,48 @@ function Sidebar() {
   const { logout, can } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
-  const collapsed = useSyncExternalStore(sidebarPref.subscribe, sidebarPref.get, sidebarPref.getServer);
-  // Phones always show the icon rail; the toggle only applies from md up.
+  const pinned = useSyncExternalStore(sidebarPref.subscribe, sidebarPref.get, sidebarPref.getServer);
+  // Unpinned: an icon rail that opens over the page while the pointer (or keyboard focus) is on it.
+  const [hover, setHover] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hoverTo = (v: boolean) => { clearTimeout(timer.current); timer.current = setTimeout(() => setHover(v), v ? 120 : 180); };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const collapsed = !pinned && !hover;
+  // Phones always show the icon rail; opening only applies from md up.
   const label = collapsed ? "hidden" : "hidden md:inline";
 
   return (
-    <aside className={`flex shrink-0 flex-col transition-[width] duration-200 ${collapsed ? "w-[84px]" : "w-[84px] md:w-[272px]"}`}>
+    // The wrapper keeps the rail's width in the layout; the sidebar itself widens over the page when opened by hover.
+    <div className={`relative shrink-0 ${pinned ? "w-[84px] md:w-[272px]" : "w-[84px]"}`}>
+    <aside
+      onMouseEnter={() => hoverTo(true)}
+      onMouseLeave={() => hoverTo(false)}
+      onFocus={() => hoverTo(true)}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hoverTo(false); }}
+      className={`absolute inset-y-0 left-0 z-40 flex flex-col bg-white transition-[width,box-shadow] duration-200 ${collapsed ? "w-[84px]" : "w-[84px] md:w-[272px]"} ${hover && !pinned ? "md:shadow-pop" : ""}`}
+    >
       <div className={`flex gap-3 px-5 pb-4 pt-6 ${collapsed ? "flex-col items-center" : "items-center justify-center md:justify-between"}`}>
         <div className="flex min-w-0 items-center gap-3">
-          <Image src="/logo.png" alt="" width={40} height={40} className="h-10 w-10 shrink-0 rounded-xl object-contain" />
+          <Image src="/logo.png" alt="" width={46} height={46} className="h-[46px] w-[46px] shrink-0 rounded-xl object-contain" />
           <div className={`min-w-0 ${collapsed ? "hidden" : "hidden md:block"}`}>
             <div className="truncate text-base font-semibold leading-tight text-ink">Ayush EPR</div>
             <div className="truncate text-xs text-muted">Ayurveda &amp; Yoga Centre</div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => sidebarPref.toggle()}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="hidden rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink md:block"
-        >
-          {collapsed ? <ChevronsRight size={18} /> : <ChevronsLeft size={18} />}
-        </button>
+        {!collapsed && (
+          <button
+            type="button"
+            onClick={() => { sidebarPref.toggle(); setHover(false); }}
+            aria-label={pinned ? "Unpin: open on hover only" : "Keep the sidebar open"}
+            title={pinned ? "Unpin: open on hover only" : "Keep the sidebar open"}
+            className="hidden rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink md:block"
+          >
+            {pinned ? <PinOff size={17} /> : <Pin size={17} />}
+          </button>
+        )}
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3.5 pb-3" aria-label="Main">
+      <nav className="flex-1 overflow-y-auto px-3.5 pb-3 [scrollbar-width:none]" aria-label="Main">
         {visibleNav(can).map((g, gi) => (
           <div key={gi} className="mb-2">
             {g.section && <div className={`px-3 pb-1.5 pt-4 text-xs font-medium uppercase tracking-wider text-muted ${collapsed ? "hidden" : "hidden md:block"}`}>{g.section}</div>}
@@ -125,7 +143,7 @@ function Sidebar() {
                   aria-current={active ? "page" : undefined}
                   className={`my-0.5 flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${collapsed ? "justify-center" : "justify-center md:justify-start"} ${active ? "bg-brand text-white shadow-xs" : "text-ink-2 hover:bg-hover hover:text-ink"}`}
                 >
-                  <Icon size={20} className={active ? "text-white" : "text-muted"} aria-hidden />
+                  <Icon size={24} className={`shrink-0 ${active ? "text-white" : "text-muted"}`} aria-hidden />
                   <span className={label}>{n.label}</span>
                 </Link>
               );
@@ -141,32 +159,29 @@ function Sidebar() {
           onClick={async () => { await logout(); router.replace("/login"); }}
           className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger ${collapsed ? "justify-center" : "justify-center md:justify-start"}`}
         >
-          <LogOut size={20} className="text-muted" aria-hidden />
+          <LogOut size={24} className="shrink-0 text-muted" aria-hidden />
           <span className={label}>Log out</span>
         </button>
       </div>
     </aside>
+    </div>
   );
 }
 
-function TopBar() {
-  const { user } = useAuth();
-  const { patient, close } = usePatient();
+/** Top row: the open patient tabs on the left (filling the width), then the patient search and the signed-in user on the right. */
+function TopBar({ panelHidden, onShowPanel, tabs }: { panelHidden: boolean; onShowPanel: () => void; tabs: ReactNode }) {
+  const { user, can } = useAuth();
   return (
-    <div className="flex flex-wrap items-center gap-3 px-4 pb-3 pt-4 md:px-8 md:pt-6">
-      <GlobalSearch />
-      <div className="ml-auto flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 md:px-6">
+      {panelHidden && can("patients.view") && (
+        <button type="button" onClick={onShowPanel} title="Show the patient list" aria-label="Show the patient list" className="hidden rounded-xl bg-white p-2.5 text-ink-2 shadow-card hover:text-ink lg:block">
+          <PanelLeftOpen size={18} />
+        </button>
+      )}
+      <div className="min-w-0 flex-1">{tabs}</div>
+      <div className="order-last w-full sm:order-none sm:w-[300px] sm:shrink-0"><GlobalSearch /></div>
+      <div className="flex items-center gap-3">
         {DEMO && <span className="hidden whitespace-nowrap rounded-lg bg-warn-soft px-2.5 py-1.5 text-xs font-semibold text-warn sm:inline-block">Demo · sample data, view only</span>}
-        {patient && (
-          <div className="flex items-center gap-2.5 rounded-xl bg-white py-1.5 pl-1.5 pr-2 shadow-card">
-            <Avatar name={patient.name} size={30} />
-            <Link href="/timeline" className="hidden min-w-0 sm:block" title="Open timeline">
-              <span className="block max-w-[160px] truncate text-sm font-semibold leading-tight text-ink">{patient.name}</span>
-              <span className="block text-xs leading-tight text-muted">{patient.uhid}</span>
-            </Link>
-            <button type="button" onClick={close} aria-label="Close patient" className="rounded-md p-1 text-muted hover:bg-hover hover:text-ink"><X size={15} /></button>
-          </div>
-        )}
         {user && (
           <div className="flex items-center gap-2.5">
             <Avatar name={user.name} size={38} />
@@ -191,6 +206,17 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, ready, can } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const panelHidden = useSyncExternalStore(patientPanelPref.subscribe, patientPanelPref.get, patientPanelPref.getServer);
+  const panelSearch = useRef<HTMLInputElement>(null);
+  // "+" on the patient tabs: the list panel (shown if hidden) with its search box ready, or the top search on small screens.
+  const findPatient = () => {
+    patientPanelPref.set(false);
+    setTimeout(() => {
+      const box = panelSearch.current;
+      if (box && box.offsetParent) box.focus();
+      else window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+    }, 50);
+  };
 
   useEffect(() => {
     if (ready && !user) router.replace("/login");
@@ -206,14 +232,23 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Full-bleed app frame: fills the whole window, no outer margin. */}
       <div className="relative flex h-screen w-full overflow-hidden bg-white">
         <Sidebar />
+        {/* The patient list runs the full height, beside the sidebar; the top bar and the page sit to its right. */}
+        {!panelHidden && user && can("patients.view") && <PatientsPanel searchRef={panelSearch} />}
         <div className="flex min-w-0 flex-1 flex-col bg-panel">
-          <TopBar />
-          <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-10 pt-3 md:px-8">
-            <div className="mx-auto max-w-[1400px]">
-              {/* Once the user is known, a page they lack permission for is not rendered at all (so it makes no API calls). */}
-              {ready && user && ROUTE_PERMS.get(pathname) && !can(ROUTE_PERMS.get(pathname)!) ? <NoAccess /> : <PatientPageBoundary>{children}</PatientPageBoundary>}
-            </div>
-          </main>
+          <TopBar panelHidden={panelHidden} onShowPanel={() => patientPanelPref.set(false)} tabs={<PatientTabs onAdd={findPatient} />} />
+          <div className="flex min-h-0 flex-1">
+            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-10 md:px-8">
+              {/* Patient pages: module tabs and the page, with the patient's details in a column on the right (wide screens). */}
+              <div className={`mx-auto flex gap-6 ${isPatientRoute(pathname) ? "max-w-[1700px]" : "max-w-[1400px]"}`}>
+                <div className="min-w-0 flex-1">
+                  {isPatientRoute(pathname) ? <PatientHead /> : <div className="h-3" />}
+                  {/* Once the user is known, a page they lack permission for is not rendered at all (so it makes no API calls). */}
+                  {ready && user && ROUTE_PERMS.get(pathname) && !can(ROUTE_PERMS.get(pathname)!) ? <NoAccess /> : <PatientPageBoundary>{children}</PatientPageBoundary>}
+                </div>
+                {isPatientRoute(pathname) && <PatientCard />}
+              </div>
+            </main>
+          </div>
         </div>
       </div>
     </PatientProvider>

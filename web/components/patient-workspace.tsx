@@ -1,0 +1,510 @@
+"use client";
+// The patient workspace around every patient page: open patients as tabs (several at once), the active patient's
+// header, the module tabs (the same pages as the sidebar, in the order of a visit) and the patient list panel
+// with today's appointments and "New patient". Layout only: the pages themselves are unchanged.
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  CalendarDays, ChevronDown, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
+  NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, type LucideIcon,
+} from "lucide-react";
+import { useAuth } from "@/lib/auth";
+import { errMsg, fmtDateEU } from "@/lib/format";
+import { usePatient } from "@/lib/patient";
+import { afterRegister, patientHome } from "@/lib/permissions";
+import { useToast } from "@/lib/toast";
+import type { Patient, PatientSummary, Perm } from "@/lib/types";
+import { useFetch } from "@/lib/use-fetch";
+import { patientPanelPref } from "@/lib/ui-prefs";
+import { RegistrationForm } from "./registration-form";
+import { ageOf, Avatar, Button, Modal } from "./ui";
+
+/**
+ * The patient pages shown as tabs, in the order of a visit. The permission is the one the sidebar uses for the same
+ * page. Appointments and Clinical notes are not tabs: the patient's details have buttons for them.
+ */
+// `more`: pages outside the clinic's usual visit (exam, doctor, prescription, therapy, billing, documents) sit
+// in the "More" menu instead of a tab. They stay in the sidebar too.
+const MODULES: { href: string; label: string; icon: LucideIcon; perm: Perm; more?: boolean }[] = [
+  { href: "/exam", label: "Initial exam", icon: NotebookPen, perm: "clinical.read" },
+  { href: "/doctor", label: "Doctor", icon: Stethoscope, perm: "clinical.read" },
+  { href: "/prescription", label: "Prescription", icon: FileText, perm: "prescriptions.read" },
+  { href: "/sessions", label: "Therapy sessions", icon: Leaf, perm: "clinical.read" },
+  { href: "/billing", label: "Billing", icon: Receipt, perm: "billing.read" },
+  { href: "/documents", label: "Documents", icon: FolderOpen, perm: "documents.read" },
+  { href: "/clinical", label: "Clinical modules", icon: ClipboardList, perm: "clinical.read", more: true },
+  { href: "/timeline", label: "Timeline", icon: History, perm: "clinical.read", more: true },
+  { href: "/discharge", label: "Discharge", icon: FileCheck2, perm: "clinical.read", more: true },
+  { href: "/record-management", label: "Visits & corrections", icon: Layers, perm: "patients.view", more: true },
+];
+const MODULE_PATHS = new Set(["/appointments", "/notes", ...MODULES.map(m => m.href)]);
+export const isPatientRoute = (path: string) => MODULE_PATHS.has(path);
+
+const cancelled = (e: unknown) => e instanceof Error && /cancelled|superseded/.test(e.message);
+
+/** Open patients as tabs. Each tab remembers the page it was on, so switching back returns there. */
+export function PatientTabs({ onAdd }: { onAdd: () => void }) {
+  const { tabs, patient, open, closeTab, switching } = usePatient();
+  const { can } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+  const toast = useToast();
+  const lastPage = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    if (patient && isPatientRoute(pathname)) lastPage.current.set(patient.patient_id, pathname);
+  }, [patient, pathname]);
+
+  async function show(id: string) {
+    const to = lastPage.current.get(id) ?? (isPatientRoute(pathname) ? pathname : patientHome(can));
+    try {
+      if (id !== patient?.patient_id) await open(id);
+      if (to !== pathname) router.push(to);
+    } catch (e) {
+      if (!cancelled(e)) toast(errMsg(e));
+    }
+  }
+
+  // Keep the active tab in view when it changes (e.g. opened from the list while many tabs are open).
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  }, [patient?.patient_id, tabs.length]);
+
+  if (!tabs.length) return null;
+  return (
+    <div className="flex min-w-0 items-center gap-1">
+    {/* Scrolls sideways when the tabs don't fit: the scrollbar, a trackpad, or the mouse wheel over the tabs. */}
+    <div
+      ref={strip}
+      onWheel={e => { const el = e.currentTarget; if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollLeft += e.deltaY; }}
+      className="flex min-w-0 items-center gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]"
+      role="tablist"
+      aria-label="Open patients"
+    >
+      {tabs.map(t => {
+        const active = t.patient_id === patient?.patient_id;
+        return (
+          <div
+            key={t.patient_id}
+            className={`group flex shrink-0 items-center gap-2 rounded-xl border pl-2 pr-1 text-left transition-colors ${active ? "border-line bg-white shadow-card" : "border-transparent bg-transparent hover:bg-hover"}`}
+          >
+            <button type="button" role="tab" aria-selected={active} disabled={switching} onClick={() => show(t.patient_id)} className="flex min-w-0 items-center gap-2 py-1.5">
+              <Avatar name={t.name} size={24} />
+              <span className="min-w-0">
+                <span className={`block max-w-[150px] truncate text-sm leading-tight ${active ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>{t.name}</span>
+                <span className="block text-[11px] leading-tight text-muted">{t.uhid}</span>
+              </span>
+            </button>
+            <button type="button" onClick={() => closeTab(t.patient_id)} aria-label={`Close ${t.name}`} title="Close patient" className="rounded-md p-1 text-muted hover:bg-subtle hover:text-ink">
+              <X size={14} />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+      <button type="button" onClick={onAdd} title="Open another patient" aria-label="Open another patient" className="ml-1 shrink-0 rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink">
+        <Plus size={18} />
+      </button>
+    </div>
+  );
+}
+
+/** Shared bits of the active patient's details: the summary line, alerts and quick actions. */
+function usePatientInfo() {
+  const { patient: p } = usePatient();
+  if (!p) return null;
+  const age = ageOf(p.dob);
+  const openVisits = p.encounters?.filter(e => e.status === "OPEN") ?? [];
+  const allergies = p.allergies?.filter((a, i, all) => all.findIndex(b => b.allergen.toLowerCase() === a.allergen.toLowerCase() && b.severity === a.severity) === i) ?? [];
+  return { p, age, openVisits, allergies };
+}
+
+function AllergyAlert({ allergies, className = "" }: { allergies: NonNullable<Patient["allergies"]>; className?: string }) {
+  if (!allergies.length) return null;
+  return (
+    <div role="alert" className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-danger-soft px-3.5 py-2 text-sm text-danger ${className}`}>
+      <b>Allergies:</b>
+      {allergies.map(a => <span key={a.id} className="font-medium">{a.allergen}{a.severity ? ` (${a.severity})` : ""}{a.reaction ? ` — ${a.reaction}` : ""}</span>)}
+    </div>
+  );
+}
+
+function QuickActions({ wide }: { wide?: boolean }) {
+  const { can } = useAuth();
+  const pathname = usePathname();
+  const w = wide ? "w-full justify-center" : "px-3 py-1.5";
+  return (
+    <>
+      {can("clinical.read") && (
+        <Link href="/notes" aria-current={pathname === "/notes" ? "page" : undefined} className={wide ? "block" : ""}>
+          <Button variant={pathname === "/notes" ? "primary" : "default"} className={w}><MessageSquareText size={15} /> Clinical notes</Button>
+        </Link>
+      )}
+      {can("appointments.read") && (
+        <Link href="/appointments" aria-current={pathname === "/appointments" ? "page" : undefined} className={wide ? "block" : ""}>
+          <Button variant={pathname === "/appointments" ? "primary" : "default"} className={w}><CalendarDays size={15} /> Appointments</Button>
+        </Link>
+      )}
+    </>
+  );
+}
+
+/**
+ * Module tabs for the active patient, sticking to the top while scrolling. Below 1440px wide the patient's
+ * details sit above the tabs; from 1440px they are in the right-hand PatientCard instead.
+ */
+export function PatientHead() {
+  const info = usePatientInfo();
+  const { close } = usePatient();
+  const { can } = useAuth();
+  const pathname = usePathname();
+  if (!info) return null;
+  const { p, age, openVisits, allergies } = info;
+  const modules = MODULES.filter(m => can(m.perm));
+  const main = modules.filter(m => !m.more);
+  const more = modules.filter(m => m.more);
+  const moreActive = more.find(m => m.href === pathname);
+
+  return (
+    <div className="sticky top-0 z-20 -mx-1 mb-5 bg-panel px-1 pt-3">
+      <div className="rounded-2xl bg-white shadow-card">
+        <div className="min-[1440px]:hidden">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+            <Avatar name={p.name} size={44} />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <b className="truncate text-base font-semibold text-ink">{p.name}</b>
+                <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand">{p.uhid}</span>
+                {openVisits.length > 0 && <span className="rounded-md bg-good-soft px-2 py-0.5 text-xs font-medium text-good">Open visit: {openVisits.map(e => e.encounter_type).join(", ")}</span>}
+              </div>
+              <div className="mt-0.5 text-sm text-muted">
+                {[p.sex || null, age !== null ? `${age} yrs` : null, p.dob ? `DOB ${fmtDateEU(p.dob)}` : null, p.phone || null].filter(Boolean).join(" · ") || "—"}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <QuickActions />
+              <button type="button" onClick={close} aria-label="Close patient" title="Close patient" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink"><X size={17} /></button>
+            </div>
+          </div>
+          <AllergyAlert allergies={allergies} className="mx-4 mb-3" />
+        </div>
+        <nav aria-label="Patient pages" className="flex flex-wrap gap-x-1 border-t border-line px-2 min-[1440px]:border-t-0">
+          {main.map(m => {
+            const active = pathname === m.href;
+            const Icon = m.icon;
+            return (
+              <Link
+                key={m.href}
+                href={m.href}
+                aria-current={active ? "page" : undefined}
+                className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}
+              >
+                <Icon size={16} aria-hidden className={active ? "text-brand" : "text-muted"} />
+                {m.label}
+              </Link>
+            );
+          })}
+          {more.length > 0 && <MoreMenu items={more} active={moreActive} />}
+        </nav>
+      </div>
+    </div>
+  );
+}
+
+/** "More" tab: the less used patient pages in a small menu. Shows the open one's name when one of them is open. */
+function MoreMenu({ items, active }: { items: typeof MODULES; active?: (typeof MODULES)[number] }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const pathname = usePathname();
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", away);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", away); };
+  }, [open]);
+  useEffect(() => { const t = setTimeout(() => setOpen(false), 0); return () => clearTimeout(t); }, [pathname]);
+  const Icon = active?.icon ?? MoreHorizontal;
+  return (
+    <div ref={box} className="relative">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}
+        className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}>
+        <Icon size={16} aria-hidden className={active ? "text-brand" : "text-muted"} />
+        {active ? active.label : "More"}
+        <ChevronDown size={14} aria-hidden className={`transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div role="menu" className="absolute left-0 top-full z-30 mt-1 w-56 rounded-xl bg-white p-1.5 shadow-pop">
+          {items.map(m => {
+            const I = m.icon;
+            const on = m.href === pathname;
+            return (
+              <Link key={m.href} role="menuitem" href={m.href} aria-current={on ? "page" : undefined}
+                className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm ${on ? "bg-brand-soft font-semibold text-brand" : "text-ink-2 hover:bg-hover hover:text-ink"}`}>
+                <I size={16} aria-hidden className={on ? "text-brand" : "text-muted"} />{m.label}
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The active patient's details in a column on the right (wide screens), staying in view while the page scrolls. */
+export function PatientCard() {
+  const info = usePatientInfo();
+  const { close } = usePatient();
+  if (!info) return null;
+  const { p, age, openVisits, allergies } = info;
+  const rows: [string, string | null | undefined][] = [
+    ["Sex", p.sex], ["Age", age !== null ? `${age} years` : null], ["Date of birth", p.dob ? fmtDateEU(p.dob) : null],
+    ["Phone", p.phone], ["Email", p.email], ["Address", p.address],
+  ];
+  return (
+    <aside aria-label="Patient details" className="sticky top-3 mt-3 hidden w-[280px] shrink-0 self-start min-[1440px]:block">
+      {/* Scrolls on its own when the details and history are taller than the window. */}
+      <div className="max-h-[calc(100vh-110px)] overflow-y-auto rounded-2xl bg-white p-5 shadow-card [scrollbar-width:thin]">
+        <div className="flex items-start justify-between gap-2">
+          <Avatar name={p.name} size={52} />
+          <button type="button" onClick={close} aria-label="Close patient" title="Close patient" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink"><X size={17} /></button>
+        </div>
+        <div className="mt-3 break-words text-lg font-semibold leading-tight text-ink">{p.name}</div>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand">{p.uhid}</span>
+          {openVisits.length > 0 && <span className="rounded-md bg-good-soft px-2 py-0.5 text-xs font-medium text-good">Open visit: {openVisits.map(e => e.encounter_type).join(", ")}</span>}
+        </div>
+        <AllergyAlert allergies={allergies} className="mt-4" />
+        <dl className="m-0 mt-4 space-y-2.5 border-t border-line pt-4 text-sm">
+          {rows.map(([k, v]) => (
+            <div key={k} className="grid grid-cols-[96px_1fr] gap-2">
+              <dt className="text-muted">{k}</dt>
+              <dd className="m-0 break-words text-ink">{v || "—"}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="mt-5 space-y-2 border-t border-line pt-4">
+          <QuickActions wide />
+        </div>
+        <RecentHistory patient={p} />
+      </div>
+    </aside>
+  );
+}
+
+type Status = { label: string; tone: "done" | "open" | "upcoming" | "cancelled" };
+interface HistoryItem { key: string; at: string; title: string; detail?: string | null; status?: Status; href: string }
+interface AppointmentRow { appointment_id: string; appointment_at: string; type: string | null; status: string; reason: string | null }
+
+const STATUS_STYLE: Record<Status["tone"], string> = {
+  done: "bg-good-soft text-good",
+  open: "bg-warn-soft text-warn",
+  upcoming: "bg-[#e2f0fd] text-[#174b78]",
+  cancelled: "bg-subtle text-muted line-through",
+};
+const DOT_STYLE: Record<Status["tone"], string> = { done: "bg-good", open: "bg-warn", upcoming: "bg-[#23659c]", cancelled: "bg-line-strong" };
+const titleCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
+
+/**
+ * The patient's latest events from the chart that is already loaded (no extra request): appointments, visits,
+ * prescriptions, the initial exam, the doctor's assessment and clinical notes, newest first, each with its state.
+ */
+function patientHistory(p: Patient): HistoryItem[] {
+  const now = Date.now();
+  const items: HistoryItem[] = [];
+  for (const a of (p.appointments ?? []) as AppointmentRow[]) {
+    const status: Status = a.status === "COMPLETED" ? { label: "Completed", tone: "done" }
+      : a.status === "CANCELLED" ? { label: "Cancelled", tone: "cancelled" }
+      : a.status === "CHECKED_IN" ? { label: "Checked in", tone: "open" }
+      : +new Date(a.appointment_at) > now ? { label: "Upcoming", tone: "upcoming" }
+      : { label: "Not completed", tone: "open" };
+    items.push({ key: `a${a.appointment_id}`, at: a.appointment_at, title: `Appointment${a.type ? ` · ${titleCase(a.type)}` : ""}`, detail: a.reason, status, href: "/appointments" });
+  }
+  for (const e of p.encounters ?? []) {
+    items.push({ key: `e${e.encounter_id}`, at: e.started_at, title: `${titleCase(e.encounter_type)} visit`, status: e.status === "OPEN" ? { label: "Open", tone: "open" } : { label: "Completed", tone: "done" }, href: "/record-management" });
+  }
+  for (const rx of p.prescriptions ?? []) {
+    const status: Status = rx.status === "DISPENSED" ? { label: "Dispensed", tone: "done" }
+      : rx.status === "CANCELLED" ? { label: "Cancelled", tone: "cancelled" }
+      : { label: "To dispense", tone: "open" };
+    items.push({ key: `p${rx.prescription_id}`, at: rx.prescribed_at, title: `Prescription ${rx.prescription_no}`, detail: rx.diagnosis, status, href: "/prescription" });
+  }
+  const records = p.clinicalRecords ?? [];
+  const replaced = new Set(records.map(r => r.amended_from).filter(Boolean));
+  for (const r of records) {
+    if (replaced.has(r.record_id)) continue;
+    if (r.section === "NOTE") items.push({ key: `r${r.record_id}`, at: r.created_at, title: `Clinical note · ${r.payload?.type ?? "Note"}`, detail: r.author_name, href: "/notes" });
+    else if (r.section === "INITIAL_EXAM") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Initial exam", detail: r.author_name, status: { label: "Completed", tone: "done" }, href: "/exam" });
+    else if (r.section === "INTEGRATED_CLINICAL_ASSESSMENT") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Doctor's assessment", detail: r.author_name, status: r.signed_at ? { label: "Signed", tone: "done" } : undefined, href: "/doctor" });
+  }
+  return items.sort((x, y) => +new Date(y.at) - +new Date(x.at));
+}
+
+function RecentHistory({ patient }: { patient: Patient }) {
+  const { can } = useAuth();
+  const [all, setAll] = useState(false);
+  const items = useMemo(() => patientHistory(patient), [patient]);
+  const shown = all ? items : items.slice(0, 6);
+  return (
+    <section className="mt-5 border-t border-line pt-4" aria-label="Recent history">
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="m-0 text-sm font-semibold text-ink">Recent history</h3>
+        {can("clinical.read") && <Link href="/timeline" className="text-xs font-semibold text-brand hover:underline">Full timeline</Link>}
+      </div>
+      {!items.length ? <p className="m-0 text-sm text-muted">Nothing recorded yet.</p> : (
+        <ol className="relative m-0 list-none space-y-3 p-0 before:absolute before:bottom-1 before:left-[5px] before:top-1 before:w-px before:bg-line">
+          {shown.map(h => (
+            <li key={h.key} className="relative pl-5">
+              <span className={`absolute left-0 top-1.5 h-[11px] w-[11px] rounded-full border-2 border-white ${h.status ? DOT_STYLE[h.status.tone] : "bg-muted"}`} aria-hidden />
+              <Link href={h.href} className="group block">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-sm font-medium leading-tight text-ink group-hover:text-brand">{h.title}</span>
+                  {h.status && <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-none ${STATUS_STYLE[h.status.tone]}`}>{h.status.label}</span>}
+                </div>
+                <div className="mt-0.5 truncate text-xs text-muted">{[fmtDateEU(h.at), h.detail].filter(Boolean).join(" · ")}</div>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      )}
+      {items.length > 6 && (
+        <button type="button" onClick={() => setAll(v => !v)} className="mt-3 text-xs font-semibold text-ink-2 hover:text-brand">{all ? "Show less" : `Show all ${items.length}`}</button>
+      )}
+    </section>
+  );
+}
+
+interface TodayAppointment { appointment_id: string; patient_id: string; appointment_at: string; type: string | null; status: string; provider_name: string | null; name: string; uhid: string }
+
+const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+
+/** Left panel: today's appointments or recent patients, a search box, and "New patient". Picking one opens a tab. */
+export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLInputElement | null> }) {
+  const { can } = useAuth();
+  const { open, patient, tabs } = usePatient();
+  const router = useRouter();
+  const pathname = usePathname();
+  const toast = useToast();
+  const canToday = can("appointments.read");
+  const [view, setView] = useState<"today" | "recent">(canToday ? "today" : "recent");
+  const [q, setQ] = useState("");
+  const [term, setTerm] = useState("");
+  const [adding, setAdding] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setTerm(q.trim()), 220);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const range = useMemo(() => {
+    const from = new Date();
+    from.setHours(0, 0, 0, 0);
+    const to = new Date(from);
+    to.setDate(to.getDate() + 1);
+    return `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`;
+  }, []);
+  const searching = term.length >= 2;
+  const today = useFetch<TodayAppointment[]>(canToday && view === "today" && !searching ? `/api/appointments?${range}` : null);
+  const people = useFetch<PatientSummary[]>(can("patients.view") && (searching || view === "recent") ? `/api/patients?q=${encodeURIComponent(searching ? term : "")}` : null);
+
+  const openIds = new Set(tabs.map(t => t.patient_id));
+  async function pick(id: string) {
+    try {
+      await open(id);
+      if (!isPatientRoute(pathname)) router.push(patientHome(can));
+    } catch (e) {
+      if (!cancelled(e)) toast(errMsg(e));
+    }
+  }
+  async function registered(p: Patient) {
+    toast("Patient saved: " + p.uhid);
+    setAdding(false);
+    setView("recent");
+    people.reload();
+    await open(p.patient_id);
+    router.push(afterRegister(can));
+  }
+
+  const row = (id: string, name: string, line: string, aside?: string) => {
+    const active = patient?.patient_id === id;
+    return (
+      <li key={id + line}>
+        <button
+          type="button"
+          onClick={() => pick(id)}
+          className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${active ? "bg-brand-soft" : "hover:bg-hover"}`}
+        >
+          <Avatar name={name} size={30} />
+          <span className="min-w-0 flex-1">
+            <span className={`block truncate text-sm leading-tight ${active ? "font-semibold text-brand" : "font-medium text-ink"}`}>{name}</span>
+            <span className="block truncate text-xs leading-tight text-muted">{line}</span>
+          </span>
+          {aside && <span className="shrink-0 text-xs font-semibold text-ink-2">{aside}</span>}
+          {openIds.has(id) && !active && <span className="h-2 w-2 shrink-0 rounded-full bg-brand" title="Open in a tab" />}
+        </button>
+      </li>
+    );
+  };
+
+  let body;
+  if (searching || view === "recent") {
+    body = people.error ? <p className="px-2 text-sm text-muted">Could not load: {people.error}</p>
+      : people.loading ? <p className="px-2 text-sm text-muted">Loading…</p>
+      : !people.data?.length ? <p className="px-2 text-sm text-muted">{searching ? "No patient found." : "No patients yet."}</p>
+      : <ul className="space-y-0.5">{people.data.slice(0, 50).map(p => row(p.patient_id, p.name, [p.uhid, p.sex, ageOf(p.dob) !== null ? `${ageOf(p.dob)}y` : null, p.phone].filter(Boolean).join(" · ")))}</ul>;
+  } else {
+    const list = (today.data ?? []).filter(a => a.status !== "CANCELLED");
+    body = today.error ? <p className="px-2 text-sm text-muted">Could not load: {today.error}</p>
+      : today.loading ? <p className="px-2 text-sm text-muted">Loading…</p>
+      : !list.length ? <p className="px-2 text-sm text-muted">No appointments today.</p>
+      : <ul className="space-y-0.5">{list.map(a => row(a.patient_id, a.name, [a.uhid, a.type?.toLowerCase(), a.provider_name].filter(Boolean).join(" · "), time(a.appointment_at)))}</ul>;
+  }
+
+  return (
+    <aside className="hidden w-[280px] shrink-0 flex-col border-r border-line bg-white lg:flex" aria-label="Patient list">
+      <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
+        <h2 className="m-0 text-base font-semibold text-ink">Patients</h2>
+        <div className="flex items-center gap-1">
+          {can("patients.register") && (
+            <Button variant="primary" className="px-2.5 py-1.5 text-xs" onClick={() => setAdding(true)}><UserPlus size={14} /> New patient</Button>
+          )}
+          <button type="button" onClick={() => patientPanelPref.set(true)} title="Hide the patient list" aria-label="Hide the patient list" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink">
+            <PanelLeftClose size={17} />
+          </button>
+        </div>
+      </div>
+      <div className="px-4 pb-2">
+        <label className="flex items-center gap-2 rounded-xl border border-line-strong bg-white px-3 py-2 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand-ring">
+          <Search size={15} className="shrink-0 text-muted" aria-hidden />
+          <input
+            ref={searchRef}
+            type="search"
+            name="panel-patient-search"
+            autoComplete="off"
+            value={q}
+            onChange={e => setQ(e.target.value)}
+            placeholder="Name, phone or UHID"
+            aria-label="Search patients"
+            className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted focus:outline-none"
+          />
+        </label>
+      </div>
+      {!searching && (
+        <div role="tablist" aria-label="Patient list" className="mx-4 mb-2 flex gap-1 rounded-xl bg-hover p-1">
+          {([...(canToday ? [["today", "Today"]] : []), ["recent", "Recent"]] as [typeof view, string][]).map(([k, label]) => (
+            <button key={k} role="tab" type="button" aria-selected={view === k} onClick={() => setView(k)} className={`flex-1 rounded-lg px-3 py-1 text-sm font-medium ${view === k ? "bg-white text-ink shadow-xs" : "text-ink-2 hover:text-ink"}`}>{label}</button>
+          ))}
+        </div>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">{body}</div>
+
+      <Modal open={adding} onClose={() => setAdding(false)} title="New patient" description="Register the patient; they open in a new tab when saved." width="max-w-4xl">
+        <RegistrationForm onSaved={registered} />
+      </Modal>
+    </aside>
+  );
+}
