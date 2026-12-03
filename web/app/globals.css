@@ -36,54 +36,235 @@ html { -webkit-font-smoothing: antialiased; }
 body { background: var(--color-page); color: var(--color-ink); font-family: var(--font-sans); }
 :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
 
-/* Waflo integration settings */
+/* Waflo integration, scoped to the clinic workspace. */
 .waflo-integration {
-  max-width: 68rem;
-  margin: 0 auto;
-  padding: clamp(1rem, 4vw, 2.5rem);
-  display: grid;
+  --ink: #171717;
+  --text: #585858;
+  --line: #e6e6e6;
+  --soft: #f5f5f5;
+  max-width: 76rem;
+  min-height: 100%;
+  margin-inline: auto;
+  padding: clamp(1.25rem, 4vw, 3.5rem);
+  color: var(--ink);
+  background: #fff;
+  font-size: 16px;
+}
+.waflo-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 1rem;
-  color: #172923;
+  padding-bottom: 1.75rem;
 }
-.waflo-integration h1 { margin: 0 0 .25rem; font-size: clamp(1.65rem, 4vw, 2.25rem); font-weight: 750; }
-.waflo-integration h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
-.waflo-integration p { margin: 0; color: #485e56; line-height: 1.5; }
-.waflo-integration section {
+.waflo-header h1 { font-size: 32px; font-weight: 500; letter-spacing: -.04em; line-height: 1.2; }
+.waflo-header p, .waflo-section-heading p { margin-top: .45rem; }
+.waflo-integration p { color: var(--text); line-height: 1.55; }
+.waflo-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  border-block: 1px solid var(--line);
+  padding-block: .65rem;
+  margin-bottom: 1.5rem;
+}
+.waflo-body { display: grid; gap: 1.25rem; align-items: start; }
+.waflo-body-with-status { grid-template-columns: minmax(0, 1fr) minmax(15rem, .46fr); }
+.waflo-content { display: grid; gap: 1rem; min-width: 0; }
+.waflo-card {
   display: grid;
-  gap: .85rem;
+  gap: 1.25rem;
   justify-items: start;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 1.65rem;
   background: #fff;
-  border: 1px solid #cbd8d1;
-  border-radius: 14px;
-  padding: clamp(1rem, 3vw, 1.5rem);
+  padding: clamp(1.15rem, 3vw, 2rem);
 }
-.waflo-integration form { width: 100%; }
-.waflo-integration label { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; font-weight: 600; }
-.waflo-integration input:not([type="checkbox"]), .waflo-integration select {
+.waflo-card h2 { font-size: 20px; font-weight: 500; letter-spacing: -.025em; }
+.waflo-card h3 { font-size: 16px; font-weight: 500; }
+.waflo-card p { max-width: 55ch; }
+.waflo-status-card { background: #fafafa; }
+.waflo-status-card dl { width: 100%; }
+.waflo-status-card dl div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .65rem;
+  padding-block: .8rem;
+  border-top: 1px solid var(--line);
+}
+.waflo-status-card dt, .waflo-status-card dd { font-size: 14px; }
+.waflo-status-card dt { color: var(--text); }
+.waflo-status-card dd { text-transform: capitalize; text-align: right; }
+.waflo-card form, .waflo-key, .waflo-keys, .waflo-log { width: 100%; min-width: 0; }
+.waflo-form { display: grid; gap: 1rem; justify-items: start; }
+.waflo-card label { display: grid; gap: .5rem; width: 100%; font-size: 14px; font-weight: 500; }
+.waflo-card input:not([type="checkbox"]), .waflo-card select {
+  min-height: 3rem;
   max-width: 100%;
-  min-height: 2.65rem;
-  padding: .45rem .7rem;
-  border: 1px solid #72877e;
-  border-radius: 8px;
+  border: 1px solid #cfcfcf;
+  border-radius: 999px;
+  padding: .55rem 1rem;
   background: #fff;
-  color: #172923;
+  color: var(--ink);
+  font-size: 16px;
 }
-.waflo-integration input[type="url"], .waflo-integration input[readonly] { width: min(30rem, 100%); }
-.waflo-integration input[type="checkbox"] { accent-color: #17634d; width: 1.05rem; height: 1.05rem; }
+.waflo-card input:disabled { background: var(--soft); }
+.waflo-card input[type="checkbox"] { flex: none; width: 1.2rem; height: 1.2rem; accent-color: var(--ink); }
+.waflo-card .waflo-toggle { display: flex; justify-content: space-between; align-items: center; gap: 1rem; background: var(--soft); border-radius: 1.15rem; padding: .9rem 1rem; }
+.waflo-toggle-title, .waflo-toggle .waflo-hint { display: block; }
+.waflo-toggle .waflo-hint { margin-top: .2rem; font-weight: 400; }
 .waflo-integration button {
-  width: fit-content;
-  min-height: 2.65rem;
-  padding: .45rem .95rem;
-  border: 1px solid #537a69;
-  border-radius: 8px;
-  color: #174a3a;
-  background: #eef7f2;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  min-height: 2.75rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: .5rem 1rem;
+  background: #fff;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
   cursor: pointer;
 }
-.waflo-integration button:hover { background: #dcefe4; }
-.waflo-integration button.waflo-integration-primary { background: #135b45; color: #fff; border-color: #135b45; }
-.waflo-integration button.waflo-integration-primary:hover { background: #0d4635; }
-.waflo-integration button:disabled { opacity: .55; cursor: not-allowed; }
-.waflo-integration :is(button, input, select):focus-visible { outline: 3px solid #39886d; outline-offset: 2px; }
-.waflo-integration .waflo-integration-status { padding: .65rem .9rem; background: #eef7f2; border: 1px solid #9dbeb0; border-radius: 8px; }
+.waflo-integration .waflo-nav button { border-color: transparent; gap: .55rem; padding-inline: .9rem; }
+.waflo-integration button:hover:not(:disabled) { background: var(--soft); }
+.waflo-integration button.waflo-primary, .waflo-integration .waflo-nav button[aria-current] { color: white; background: var(--ink); border-color: var(--ink); }
+.waflo-integration button.waflo-primary:hover:not(:disabled), .waflo-integration .waflo-nav button[aria-current]:hover:not(:disabled) { background: #333; }
+.waflo-integration button:disabled { cursor: not-allowed; opacity: .5; }
+.waflo-integration :is(button,input,select):focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.waflo-key { display: grid; gap: .75rem; padding: 1rem; border-radius: 1.1rem; background: var(--soft); }
+.waflo-key button { justify-self: start; }
+.waflo-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+.waflo-keys li, .waflo-log li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; border-bottom: 1px solid var(--line); padding: .65rem 0; }
+.waflo-log { padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 1.1rem; }
+.waflo-log li:last-child { border-bottom: none; }
+.waflo-log li span:first-child { text-transform: capitalize; }
+.waflo-integration .waflo-hint { font-size: 14px; color: var(--text); }
+.waflo-integration .waflo-notice { padding: .8rem 1rem; border-radius: .9rem; background: var(--soft); }
+.waflo-integration .waflo-notice[data-error="true"] { background: #fff0ef; color: #8d221b; }
+
+@media (max-width: 780px) {
+  .waflo-body-with-status { grid-template-columns: minmax(0, 1fr); }
+  .waflo-header h1 { font-size: 28px; }
+}
+@media (max-width: 450px) {
+  .waflo-integration .waflo-nav button { font-size: 14px; padding-inline: .6rem; }
+}
+
+/* Doctor availability */
+.waflo-card.availability-card { gap: 1.25rem; }
+.availability-card > div:first-child > p { margin-top: .35rem; }
+.availability-fields { display: grid; gap: 1rem; min-width: 0; border: 0; padding: 0; margin: 0; }
+.availability-card .availability-fields select,
+.availability-card .availability-fields input:not([type="checkbox"]) { min-height: 2.5rem; padding: .35rem .8rem; font-size: 15px; }
+.availability-toolbar { display: flex; flex-wrap: wrap; gap: .75rem 1rem; }
+.availability-toolbar label { width: auto; flex: 0 1 auto; }
+.availability-toolbar label:first-child { min-width: 14rem; }
+.availability-week-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .6rem; }
+.availability-presets { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.waflo-integration .availability-presets button { min-height: 2.1rem; padding: .25rem .8rem; font-size: 14px; }
+.availability-week { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 1rem; }
+.availability-day {
+  display: grid;
+  grid-template-columns: 6.5rem auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .4rem 1rem;
+  min-height: 3.4rem;
+  padding: .4rem .9rem;
+}
+.availability-day + .availability-day { border-top: 1px solid var(--line); }
+.availability-day[data-off="true"] { background: #fafafa; }
+.availability-day[data-error="true"] { background: #fff7f6; }
+.availability-card label.availability-switch {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: .6rem;
+  width: fit-content;
+  cursor: pointer;
+}
+.availability-switch input { position: absolute; inset-inline-start: 0; opacity: 0; }
+.availability-day-name { font-size: 15px; font-weight: 600; }
+.availability-track {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 2rem;
+  height: 1.2rem;
+  padding: .15rem;
+  border-radius: 999px;
+  background: #b5b5b5;
+}
+.availability-track::after { content: ""; width: .9rem; height: .9rem; border-radius: 50%; background: #fff; }
+.availability-switch input:checked + .availability-track { justify-content: flex-end; background: var(--ink); }
+.availability-switch input:focus-visible + .availability-track { outline: 2px solid var(--ink); outline-offset: 3px; }
+.availability-off { grid-column: 2 / -1; color: var(--text); font-size: 14px; }
+.availability-times { display: flex; flex-wrap: wrap; gap: .4rem; }
+.availability-range { display: inline-flex; align-items: center; gap: .3rem; }
+.availability-card .availability-range input[type="time"] { width: 8.4rem; border-radius: .6rem; padding-inline: .5rem; }
+.availability-break { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; min-width: 0; }
+.availability-break-chip { display: inline-flex; align-items: center; gap: .4rem; padding: .15rem .3rem .15rem .6rem; border-radius: .8rem; background: var(--soft); }
+.availability-card .availability-break-chip input[type="time"] { background: #fff; }
+.waflo-integration button.availability-icon {
+  min-height: 2rem;
+  width: 2rem;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+}
+.waflo-integration button.availability-link {
+  min-height: 2rem;
+  padding: .2rem .5rem;
+  gap: .25rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+}
+.availability-row-error { grid-column: 2 / -1; margin: 0; color: #8d221b; font-size: 13px; }
+.availability-card .availability-summary { max-width: none; font-size: 14px; color: var(--text); }
+.availability-card .availability-undo { display: flex; align-items: center; gap: .3rem; max-width: none; font-size: 14px; }
+.availability-leave { display: grid; gap: .6rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.availability-leave-list { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.availability-chip { display: inline-flex; align-items: center; gap: .2rem; padding: .15rem .2rem .15rem .75rem; border-radius: 999px; background: var(--soft); font-size: 14px; }
+.waflo-integration .availability-chip button.availability-icon { min-height: 1.6rem; width: 1.6rem; }
+.availability-leave-form { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; padding: .75rem; border-radius: 1rem; background: var(--soft); }
+.availability-leave-form label { width: auto; }
+.availability-card .availability-leave-form input[type="date"] { width: 10rem; }
+.availability-card .availability-leave-form input:not([type="date"]) { width: 12rem; }
+.waflo-integration .availability-leave-form button { min-height: 2.5rem; }
+.availability-save {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  display: grid;
+  gap: .65rem;
+  margin-top: 1rem;
+  border-top: 1px solid var(--line);
+  background: #fff;
+  padding-block: .75rem .25rem;
+}
+.availability-save .waflo-actions { justify-content: flex-end; }
+@media (max-width: 700px) {
+  .availability-day { grid-template-columns: minmax(0, 1fr) auto; padding-block: .55rem; }
+  .availability-day > .availability-switch { grid-column: 1; grid-row: 1; }
+  .availability-day > .availability-icon { grid-column: 2; grid-row: 1; }
+  .availability-off { grid-column: 2; grid-row: 1; }
+  .availability-times, .availability-break, .availability-row-error { grid-column: 1 / -1; }
+  .availability-times .availability-range { display: flex; width: 100%; }
+  .availability-break-chip { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; padding: .4rem .5rem; }
+  .availability-break-chip .availability-range { grid-column: 1 / -1; grid-row: 2; display: flex; min-width: 0; }
+  .availability-save .waflo-actions button { white-space: nowrap; }
+  .availability-card .availability-range input[type="time"] { flex: 1; width: auto; min-width: 0; }
+  .availability-toolbar label, .availability-toolbar label:first-child { flex: 1 1 100%; min-width: 0; }
+  .availability-save .waflo-actions { justify-content: stretch; }
+  .availability-save .waflo-actions button { flex: 1; }
+}

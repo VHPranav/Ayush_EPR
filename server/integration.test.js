@@ -66,6 +66,23 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
     const b = (await call('POST', '/api/patients', { name: 'Patient B' })).body.patient_id;
     assert.ok(a && b);
     await t.test("Waflo events and billing",()=>verifyWaflo({pool,base,call,patient:b}));
+    await t.test('Waflo webhook settings accept an existing secret and keep it private', async () => {
+      const settings = '/api/settings/integration';
+      const webhookUrl = 'https://app.getwaflo.com/webhooks/erp/test';
+      const payload = { webhook_url: webhookUrl, enabled: true, default_country_code: '91' };
+      const importedSecret = 'test-only-waflo-webhook-secret';
+      assert.equal((await call('PUT', settings, { ...payload, webhook_secret: 'invalid' })).status, 422);
+      // Keep delivery disabled so this test never sends the queued fixtures to a live site.
+      const saved = await call('PUT', settings, { ...payload, enabled: false, webhook_secret: importedSecret });
+      assert.equal(saved.status, 200);
+      assert.deepEqual(saved.body, { saved: true });
+      const configuration = (await call('GET', settings)).body;
+      assert.equal(configuration.webhook_url, webhookUrl);
+      assert.equal(configuration.has_secret, true);
+      assert.ok(!JSON.stringify(configuration).includes(importedSecret));
+      assert.equal((await call('PUT', settings, { ...payload, enabled: false })).status, 200);
+      assert.equal((await call('GET', settings)).body.has_secret, true);
+    });
     await t.test('Waflo polling pages, commit order, webhook parity and expiry', async () => {
       const settings = '/api/settings/integration';
       const key = (await call('POST', settings + '/keys', { scopes: ['integration.read'] })).body.key;
@@ -151,6 +168,40 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.deepEqual(await poll('?after=' + outbox[0].seq), { status: 410, body: { error: 'cursor_expired' } });
       assert.deepEqual(await poll('?after=' + expiredThrough), await poll());
       assert.ok((await poll()).body.items.every(item => item.seq > Number(expiredThrough)));
+    });
+    await t.test('doctor availability keeps multiple periods and saves optional time off details', async t => {
+      const addedRole = await pool.query(`INSERT INTO user_roles(user_id,role_id)
+        SELECT u.user_id,r.role_id FROM users u CROSS JOIN roles r
+        WHERE u.username='regression' AND r.name='DOCTOR' ON CONFLICT DO NOTHING RETURNING user_id,role_id`);
+      if (addedRole.rowCount) t.after(() => {
+        const { user_id, role_id } = addedRole.rows[0];
+        return pool.query('DELETE FROM user_roles WHERE user_id=$1 AND role_id=$2', [user_id, role_id]);
+      });
+      const settings = '/api/settings/integration/schedules';
+      const available = (await call('GET', settings)).body;
+      const doctor = available.doctors.find(item => item.slot_minutes);
+      assert.ok(doctor);
+      const path = settings + '/' + doctor.id;
+      const schedule = {
+        ...doctor, speciality: doctor.speciality ?? '', timezone: available.timezone, slot_minutes: 20,
+        hours: [
+          { weekday: 1, starts: '09:00', ends: '17:00', is_break: false },
+          { weekday: 1, starts: '12:00', ends: '13:00', is_break: true },
+          { weekday: 2, starts: '09:00', ends: '11:00', is_break: false },
+          { weekday: 2, starts: '14:00', ends: '17:00', is_break: false },
+        ],
+        leave: [{ starts: '2030-01-01T00:00:00+05:30', ends: '2030-01-03T00:00:00+05:30', reason: 'Clinic holiday' }],
+      };
+      assert.equal((await call('PUT', path, schedule)).status, 200);
+      const saved = (await call('GET', settings)).body.doctors.find(item => item.id === doctor.id);
+      assert.equal(saved.slot_minutes, 20);
+      assert.equal(saved.hours.length, 4);
+      assert.equal(saved.hours.filter(period => period.is_break).length, 1);
+      assert.equal(saved.leave[0].reason, 'Clinic holiday');
+      assert.equal(Date.parse(saved.leave[0].starts), Date.parse(schedule.leave[0].starts));
+      assert.equal(Date.parse(saved.leave[0].ends), Date.parse(schedule.leave[0].ends));
+      assert.equal((await call('PUT', path, { ...schedule, leave: [{ ...schedule.leave[0], reason: 'x'.repeat(201) }] })).status, 422);
+      assert.equal((await call('PUT', path, { ...doctor, speciality: doctor.speciality ?? '', timezone: available.timezone })).status, 200);
     });
     const rx = await call('POST', `/api/patients/${a}/prescriptions`, {
       medicines: [{ name: 'Test medicine', dose: '1 g', frequency: 'Once daily' }],
