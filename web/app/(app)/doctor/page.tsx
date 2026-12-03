@@ -15,6 +15,8 @@ const PRAKRITI = ["Vata", "Pitta", "Kapha", "Vata-Pitta", "Pitta-Kapha", "Vata-K
 const AGNI = ["Sama", "Manda", "Tikshna", "Vishama"];
 const AMA = ["Present", "Absent", "Uncertain"];
 const VITALS = [["bp", "BP"], ["pulse", "Pulse"], ["temp", "Temperature"], ["spo2", "SpO₂"], ["height", "Height"], ["weight", "Weight"], ["bmi", "BMI"], ["rr", "Respiratory rate"]] as const;
+/** Big, comfortable boxes for typing clinical text; in Chrome/Edge they also grow with what is typed. */
+const NOTE_BOX = "min-h-[170px] max-h-[520px] text-[15px] leading-relaxed [field-sizing:content]";
 
 type Form = ReturnType<typeof fromRecord>;
 
@@ -120,17 +122,17 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
     <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
       {!canWrite && <ViewOnly what="the clinical record" />}
       <Card title="Modern Clinical Assessment">
-        <Grid cols={3}>
-          <AreaField label="Chief complaints" value={f.cc} onChange={set("cc")} />
-          <AreaField label="History of Present Illness (HPI)" value={f.hpi} onChange={set("hpi")} />
-          <AreaField label="Past medical/surgical history" value={f.past} onChange={set("past")} />
+        <AreaField className={NOTE_BOX} label="Chief complaints" value={f.cc} onChange={set("cc")} />
+        <Grid cols={2}>
+          <AreaField className={NOTE_BOX} label="History of Present Illness (HPI)" value={f.hpi} onChange={set("hpi")} />
+          <AreaField className={NOTE_BOX} label="Past medical/surgical history" value={f.past} onChange={set("past")} />
         </Grid>
         <Grid cols={4}>
           {VITALS.map(([k, label]) => <TextField key={k} label={k === "height" ? "Height (cm)" : k === "weight" ? "Weight (kg)" : k === "bmi" ? "BMI (auto)" : label} value={f[k]} onChange={set(k)} readOnly={k === "bmi"} />)}
         </Grid>
         <Grid cols={2}>
-          <AreaField label="Family/social/lifestyle" value={f.family} onChange={set("family")} />
-          <AreaField label="Modern diagnosis / assessment" value={f.modernDx} onChange={set("modernDx")} />
+          <AreaField className={NOTE_BOX} label="Family/social/lifestyle" value={f.family} onChange={set("family")} />
+          <AreaField className={NOTE_BOX} label="Modern diagnosis / assessment" value={f.modernDx} onChange={set("modernDx")} />
         </Grid>
       </Card>
 
@@ -142,20 +144,20 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
           <SelectField label="Ama" value={f.ama} onChange={set("ama")} options={AMA} placeholder="Select…" />
         </Grid>
         <Grid cols={2}>
-          <AreaField label="Ashtavidha Pariksha" value={f.ashta} onChange={set("ashta")} />
-          <AreaField label="Ayurvedic diagnosis / assessment" value={f.ayurDx} onChange={set("ayurDx")} />
+          <AreaField className={NOTE_BOX} label="Ashtavidha Pariksha" value={f.ashta} onChange={set("ashta")} />
+          <AreaField className={NOTE_BOX} label="Ayurvedic diagnosis / assessment" value={f.ayurDx} onChange={set("ayurDx")} />
         </Grid>
       </Card>
 
       <Card title="Integrated Clinical Correlation" aside={<Pill>Clinician authored</Pill>}>
         <Grid cols={2}>
-          <AreaField label="Modern findings" value={f.modernFind} onChange={set("modernFind")} />
-          <AreaField label="Ayurveda findings" value={f.ayurFind} onChange={set("ayurFind")} />
+          <AreaField className={NOTE_BOX} label="Modern findings" value={f.modernFind} onChange={set("modernFind")} />
+          <AreaField className={NOTE_BOX} label="Ayurveda findings" value={f.ayurFind} onChange={set("ayurFind")} />
         </Grid>
-        <AreaField label="Correlation" value={f.corr} onChange={set("corr")} />
+        <AreaField className={NOTE_BOX} label="Correlation" value={f.corr} onChange={set("corr")} />
         <Grid cols={2}>
-          <AreaField label="Integrated impression" value={f.impression} onChange={set("impression")} />
-          <AreaField label="Goals / safety / monitoring" value={f.goals} onChange={set("goals")} />
+          <AreaField className={NOTE_BOX} label="Integrated impression" value={f.impression} onChange={set("impression")} />
+          <AreaField className={NOTE_BOX} label="Goals / safety / monitoring" value={f.goals} onChange={set("goals")} />
         </Grid>
       </Card>
       {canWrite && (
