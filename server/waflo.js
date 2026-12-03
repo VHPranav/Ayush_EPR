@@ -20,7 +20,7 @@ const fields = (body,allowed) => {
 const hash = s => crypto.createHash('sha256').update(s).digest();
 const one = async (db,sql,args=[]) => (await db.query(sql,args)).rows[0];
 const appointment = async (db,id) => {
- const row=await one(db,`SELECT appointment_id AS id, COALESCE(integration_status,CASE status WHEN 'SCHEDULED' THEN 'booked' WHEN 'CHECKED_IN' THEN 'checked_in' WHEN 'COMPLETED' THEN 'completed' ELSE 'cancelled' END) AS status,
+ const row=await one(db,`SELECT appointment_id AS id, COALESCE(integration_status,CASE status WHEN 'SCHEDULED' THEN 'booked' WHEN 'CHECKED_IN' THEN 'checked_in' WHEN 'COMPLETED' THEN 'completed' WHEN 'NO_SHOW' THEN 'no_show' ELSE 'cancelled' END) AS status,
  jsonb_build_object('doctor_id',provider_user,'start_at',appointment_at,'end_at',appointment_at+make_interval(mins=>duration_minutes)) AS slot FROM appointments WHERE appointment_id=$1 AND provider_user IS NOT NULL`,[uuid(id)]);
  return row || fail(404,'not_found');
 };
