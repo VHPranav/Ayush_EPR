@@ -208,6 +208,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const panelHidden = useSyncExternalStore(patientPanelPref.subscribe, patientPanelPref.get, patientPanelPref.getServer);
   const panelSearch = useRef<HTMLInputElement>(null);
+  const onPatientPage = isPatientRoute(pathname);
+  const showPanel = !panelHidden && onPatientPage && !!user && can("patients.view");
   // "+" on the patient tabs: the list panel (shown if hidden) with its search box ready, or the top search on small screens.
   const findPatient = () => {
     patientPanelPref.set(false);
@@ -232,10 +234,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Full-bleed app frame: fills the whole window, no outer margin. */}
       <div className="relative flex h-screen w-full overflow-hidden bg-white">
         <Sidebar />
-        {/* The patient list runs the full height, beside the sidebar; the top bar and the page sit to its right. */}
-        {!panelHidden && user && can("patients.view") && <PatientsPanel searchRef={panelSearch} />}
+        {/* The patient list runs the full height, beside the sidebar; the top bar and the page sit to its right.
+            Only on patient pages (exam, doctor, prescription, appointments, billing, ...), not on the dashboard,
+            pharmacy or admin pages. */}
+        {showPanel && <PatientsPanel searchRef={panelSearch} />}
         <div className="flex min-w-0 flex-1 flex-col bg-panel">
-          <TopBar panelHidden={panelHidden} onShowPanel={() => patientPanelPref.set(false)} tabs={<PatientTabs onAdd={findPatient} />} />
+          <TopBar panelHidden={panelHidden && onPatientPage} onShowPanel={() => patientPanelPref.set(false)} tabs={<PatientTabs onAdd={findPatient} />} />
           <div className="flex min-h-0 flex-1">
             <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-10 md:px-8">
               {/* Patient pages: module tabs and the page, with the patient's details in a column on the right (wide screens). */}

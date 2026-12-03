@@ -222,7 +222,7 @@ export function Modal({ open, onClose, title, description, children, footer, wid
             <button type="button" onClick={onClose} aria-label="Close" className="-m-1 rounded-lg p-1.5 text-muted hover:bg-subtle hover:text-ink"><X size={18} /></button>
           </div>
           <div className="max-h-[70vh] overflow-y-auto px-6 pb-5">{children}</div>
-          {footer && <div className="flex justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>}
+          {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>}
         </div>
       )}
     </dialog>

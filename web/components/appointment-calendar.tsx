@@ -1,5 +1,5 @@
 "use client";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Clock, MessageSquareText, Plus, Stethoscope } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
@@ -31,6 +31,7 @@ const weekStart = (d: Date) => addDays(dayStart(d), -((d.getDay() + 6) % 7)); //
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const titleCase = (v: string) => v.charAt(0).toUpperCase() + v.slice(1).toLowerCase();
 const endOf = (a: CalAppt) => new Date(new Date(a.appointment_at).getTime() + a.duration_minutes * 60_000);
 
 type View = "day" | "week" | "month";
@@ -402,20 +403,40 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
   if (!appt) return <Modal open={false} onClose={onClose} title="">{null}</Modal>;
   const s = new Date(appt.appointment_at);
   return (
-    <Modal open onClose={onClose} title={appt.name} description={`${appt.uhid} · ${s.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}, ${hhmm(s)}–${hhmm(endOf(appt))}`}
-      footer={<>
-        {can("patients.view") && <Button onClick={openPatient}>Open patient</Button>}
-        {canWrite && !editing && <Button onClick={() => setEditing(true)}>Reschedule</Button>}
-        {canWrite && <Button onClick={() => put({ status: "CHECKED_IN" }, "Checked in")}>Check in</Button>}
-        {(canWrite || (can("appointments.write") && appt.status === "CHECKED_IN")) && <Button onClick={() => put({ status: "COMPLETED" }, "Marked as completed")}>Complete</Button>}
-        {canWrite && <Button variant="danger" onClick={() => { if (window.confirm(`Cancel the appointment for ${appt.name}?`)) put({ status: "CANCELLED" }, "Appointment cancelled"); }}>Cancel appointment</Button>}
-      </>}>
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <Pill tone={appt.status === "SCHEDULED" ? "green" : appt.status === "COMPLETED" ? "gray" : "amber"}>{appt.status}</Pill>
-        {appt.type && <Pill tone="sky">{appt.type.toLowerCase()}</Pill>}
-        <span className="text-ink-2">{appt.provider_name ? `with ${appt.provider_name}` : "No doctor set"} · {appt.duration_minutes} min</span>
+    <Modal open onClose={onClose} title={appt.name} description={`Patient number ${appt.uhid}`}
+      width="max-w-3xl"
+      footer={
+        // Cancel on its own at the left; the next steps of the visit on the right, Complete last as the main action.
+        <div className="flex w-full flex-wrap items-center gap-2 [&_button]:whitespace-nowrap">
+          {canWrite && <Button variant="danger" onClick={() => { if (window.confirm(`Cancel the appointment for ${appt.name}?`)) put({ status: "CANCELLED" }, "Appointment cancelled"); }}>Cancel appointment</Button>}
+          <span className="flex-1" />
+          {can("patients.view") && <Button onClick={openPatient}>Open patient</Button>}
+          {canWrite && !editing && <Button onClick={() => setEditing(true)}>Reschedule</Button>}
+          {canWrite && <Button onClick={() => put({ status: "CHECKED_IN" }, "Checked in")}>Check in</Button>}
+          {(canWrite || (can("appointments.write") && appt.status === "CHECKED_IN")) && <Button variant="primary" onClick={() => put({ status: "COMPLETED" }, "Marked as completed")}>Complete</Button>}
+        </div>
+      }>
+      <div className="flex flex-wrap items-center gap-2">
+        <Pill tone={appt.status === "SCHEDULED" ? "green" : appt.status === "COMPLETED" ? "gray" : "amber"}>{titleCase(appt.status.replace("_", " "))}</Pill>
+        {appt.type && <Pill tone="sky">{titleCase(appt.type)}</Pill>}
       </div>
-      {appt.reason && <p className="mb-0 mt-3 text-sm text-ink-2">Reason: {appt.reason}</p>}
+      {/* The details as labelled boxes, two per row. */}
+      <dl className="m-0 mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {([
+          [CalendarDays, "Date", s.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })],
+          [Clock, "Time", `${hhmm(s)} – ${hhmm(endOf(appt))} · ${appt.duration_minutes} min`],
+          [Stethoscope, "Doctor", appt.provider_name || "Not set"],
+          [MessageSquareText, "Reason", appt.reason || "—"],
+        ] as const).map(([Icon, label, value]) => (
+          <div key={label} className="flex items-start gap-3 rounded-xl bg-subtle px-4 py-3">
+            <Icon size={18} className="mt-0.5 shrink-0 text-muted" aria-hidden />
+            <div className="min-w-0">
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted">{label}</dt>
+              <dd className={`m-0 mt-0.5 break-words text-sm font-medium ${value === "Not set" || value === "—" ? "text-muted" : "text-ink"}`}>{value}</dd>
+            </div>
+          </div>
+        ))}
+      </dl>
       {editing && canWrite && (
         <div className="mt-4 rounded-xl bg-subtle p-4">
           <div className="grid grid-cols-2 gap-3">
