@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CalendarDays, ChevronDown, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
+  BookOpenText, CalendarDays, ChevronDown, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
   NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -27,6 +27,7 @@ import { ageOf, Avatar, Button, Modal } from "./ui";
 // `more`: pages outside the clinic's usual visit (exam, doctor, prescription, therapy, billing, documents) sit
 // in the "More" menu instead of a tab. They stay in the sidebar too.
 const MODULES: { href: string; label: string; icon: LucideIcon; perm: Perm; more?: boolean }[] = [
+  { href: "/record", label: "Record", icon: BookOpenText, perm: "clinical.read" },
   { href: "/exam", label: "Initial exam", icon: NotebookPen, perm: "clinical.read" },
   { href: "/doctor", label: "Doctor", icon: Stethoscope, perm: "clinical.read" },
   { href: "/prescription", label: "Prescription", icon: FileText, perm: "prescriptions.read" },
@@ -190,7 +191,7 @@ export function PatientHead() {
           </div>
           <AllergyAlert allergies={allergies} className="mx-4 mb-3" />
         </div>
-        <nav aria-label="Patient pages" className="flex flex-wrap gap-x-1 border-t border-line px-2 min-[1440px]:border-t-0">
+        <nav aria-label="Patient pages" className="flex flex-wrap border-t border-line px-2 min-[1440px]:border-t-0">
           {main.map(m => {
             const active = pathname === m.href;
             const Icon = m.icon;
@@ -199,7 +200,7 @@ export function PatientHead() {
                 key={m.href}
                 href={m.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}
+                className={`flex shrink-0 items-center gap-1 border-b-2 px-2 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}
               >
                 <Icon size={16} aria-hidden className={active ? "text-brand" : "text-muted"} />
                 {m.label}
@@ -232,7 +233,7 @@ function MoreMenu({ items, active }: { items: typeof MODULES; active?: (typeof M
   return (
     <div ref={box} className="relative">
       <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}
-        className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}>
+        className={`flex shrink-0 items-center gap-1 border-b-2 px-2 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}>
         <Icon size={16} aria-hidden className={active ? "text-brand" : "text-muted"} />
         {active ? active.label : "More"}
         <ChevronDown size={14} aria-hidden className={`transition-transform ${open ? "rotate-180" : ""}`} />
@@ -465,19 +466,19 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
   }
 
   return (
-    <aside className="hidden w-[280px] shrink-0 flex-col border-r border-line bg-white lg:flex" aria-label="Patient list">
-      <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
+    <aside className="hidden w-[248px] shrink-0 flex-col border-r border-line bg-white lg:flex" aria-label="Patient list">
+      <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-4">
         <h2 className="m-0 text-base font-semibold text-ink">Patients</h2>
         <div className="flex items-center gap-1">
           {can("patients.register") && (
-            <Button variant="primary" className="px-2.5 py-1.5 text-xs" onClick={() => setAdding(true)}><UserPlus size={14} /> New patient</Button>
+            <Button variant="primary" className="whitespace-nowrap px-2.5 py-1.5 text-xs" onClick={() => setAdding(true)}><UserPlus size={14} /> New patient</Button>
           )}
           <button type="button" onClick={() => patientPanelPref.set(true)} title="Hide the patient list" aria-label="Hide the patient list" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink">
             <PanelLeftClose size={17} />
           </button>
         </div>
       </div>
-      <div className="px-4 pb-2">
+      <div className="px-3 pb-2">
         <label className="flex items-center gap-2 rounded-xl border border-line-strong bg-white px-3 py-2 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand-ring">
           <Search size={15} className="shrink-0 text-muted" aria-hidden />
           <input
@@ -494,7 +495,7 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
         </label>
       </div>
       {!searching && (
-        <div role="tablist" aria-label="Patient list" className="mx-4 mb-2 flex gap-1 rounded-xl bg-hover p-1">
+        <div role="tablist" aria-label="Patient list" className="mx-3 mb-2 flex gap-1 rounded-xl bg-hover p-1">
           {([...(canToday ? [["today", "Today"]] : []), ["recent", "Recent"]] as [typeof view, string][]).map(([k, label]) => (
             <button key={k} role="tab" type="button" aria-selected={view === k} onClick={() => setView(k)} className={`flex-1 rounded-lg px-3 py-1 text-sm font-medium ${view === k ? "bg-white text-ink shadow-xs" : "text-ink-2 hover:text-ink"}`}>{label}</button>
           ))}

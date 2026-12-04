@@ -18,6 +18,7 @@ import { registerWaflo } from './waflo.js';
 import { registerInvoices } from './invoices.js';
 import { registerPrescriptionSettings } from './prescription-settings.js';
 import { registerShipping } from './shipping.js';
+import { registerPatientImport } from './patient-import.js';
 import { dispensePrescription } from './dispensing.js';
 import { hasText, finiteNumber, missing, nonNegative, prescriptionError, requiredText } from './validation.js';
 
@@ -368,6 +369,7 @@ registerWaflo({app,pool,auth});
 registerInvoices({ app, pool, auth, audit });
 registerPrescriptionSettings({ app, pool, auth, audit });
 registerShipping({ app, pool, auth, audit, storageDir: STORAGE_DIR });
+registerPatientImport({ app, pool, auth, audit });
 
 app.post('/api/patients', auth, requirePerm('patients.register'), async (req, res) => {
   const c = await pool.connect();
@@ -750,9 +752,23 @@ app.get('/api/reception/followups', auth, requirePerm('appointments.read'), asyn
 app.get('/api/patients/:id/timeline', auth, requirePerm('clinical.read'), async (req, res) => {
   const id = req.params.id;
   {
+    // Invoices only for users who may see billing; amended clinical records show only their latest version.
+    const invoices = req.auth.permissions.includes('billing.read')
+      ? `UNION ALL SELECT COALESCE(issued_at,created_at),'INVOICE',id::text,COALESCE(invoice_number,'Invoice'),concat_ws(' · ',to_char(total,'FM999999990.00'),status) FROM billing_accounts WHERE patient_id=$1`
+      : '';
     const r = await pool.query(
       `SELECT * FROM (
         SELECT started_at AS event_time,'ENCOUNTER' AS event_type, encounter_id::text AS event_id, status AS title, '' AS detail FROM encounters WHERE patient_id=$1
+        UNION ALL SELECT cr.created_at,CASE cr.section WHEN 'INITIAL_EXAM' THEN 'INITIAL EXAM' ELSE 'DOCTOR' END,cr.record_id::text,
+          CASE cr.section WHEN 'INITIAL_EXAM' THEN 'Initial exam' ELSE 'Doctor''s assessment' END,
+          concat_ws(' · ',NULLIF(CASE cr.section WHEN 'INITIAL_EXAM' THEN cr.payload->>'diagnosis' ELSE COALESCE(NULLIF(cr.payload->>'integratedImpression',''),cr.payload->>'modernDiagnosis') END,''),u.display_name)
+          FROM clinical_records cr LEFT JOIN users u ON u.user_id=cr.authored_by
+          WHERE cr.patient_id=$1 AND cr.section IN ('INITIAL_EXAM','INTEGRATED_CLINICAL_ASSESSMENT')
+            AND NOT EXISTS (SELECT 1 FROM clinical_records n WHERE n.amended_from=cr.record_id)
+        UNION ALL SELECT (ts.session_date + COALESCE(ts.start_time,'12:00'::time))::timestamp AT TIME ZONE current_setting('TimeZone'),'THERAPY SESSION',ts.id::text,
+          COALESCE(pt.treatment_name,'Therapy session'),concat_ws(' · ',ts.status,NULLIF(ts.procedure_notes,''))
+          FROM treatment_sessions ts LEFT JOIN prescription_treatments pt ON pt.row_id=ts.prescription_treatment_id WHERE ts.patient_id=$1
+        ${invoices}
         UNION ALL SELECT created_at,'NOTE',record_id::text,COALESCE(payload->>'type','Note'),COALESCE(payload->>'text','') FROM clinical_records WHERE patient_id=$1 AND section='NOTE'
         UNION ALL SELECT created_at,'NOTE',id::text,note_type,note_text FROM clinical_notes WHERE patient_id=$1
         UNION ALL SELECT prescribed_at,'PRESCRIPTION',prescription_id::text,prescription_no,status FROM prescriptions WHERE patient_id=$1

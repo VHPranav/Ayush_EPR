@@ -20,11 +20,11 @@ export function PageHead({ title, subtitle, actions }: { title: string; subtitle
   );
 }
 
-export function Card({ title, aside, children, bodyClass = "p-6" }: { title?: string; aside?: ReactNode; children: ReactNode; bodyClass?: string }) {
+export function Card({ title, aside, children, bodyClass = "px-5 py-5" }: { title?: string; aside?: ReactNode; children: ReactNode; bodyClass?: string }) {
   return (
     <section className="mb-5 overflow-hidden rounded-2xl bg-white shadow-card">
       {title && (
-        <div className="flex items-center justify-between gap-3 px-6 pb-1 pt-5">
+        <div className="flex items-center justify-between gap-3 px-5 pb-1 pt-5">
           <h3 className="m-0 text-lg font-semibold text-ink">{title}</h3>
           {aside}
         </div>

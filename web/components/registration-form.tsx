@@ -1,6 +1,7 @@
 "use client";
 // The patient registration form, used on the Patients page and in the "New patient" window of the patient panel.
 import { useState } from "react";
+import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, joinPhone } from "@/lib/intake-form";
 import { api } from "@/lib/api";
 import { errMsg } from "@/lib/format";
 import { useToast } from "@/lib/toast";
@@ -39,7 +40,7 @@ const YEARS = Array.from({ length: 121 }, (_, i) => String(CY - i));
 const blank = {
   first: "", middle: "", last: "",
   dobDay: "", dobMonth: "", dobYear: "",
-  sex: "Female", phone: "", email: "",
+  sex: "Female", phoneCode: DEFAULT_COUNTRY_CODE, phone: "", email: "",
   blood: "", nationality: "",
   referral: "", insurance: "Self-pay",
   address: "", allergies: "",
@@ -67,16 +68,18 @@ export function RegistrationForm({ onSaved, submitLabel = "Save & generate UHID"
     const fullName = [f.first, f.middle, f.last].filter(Boolean).join(" ").trim();
     const dob = buildDob(f.dobDay, f.dobMonth, f.dobYear);
     const emergency = [f.emergencyName, f.emergencyPhone].filter(Boolean).join(" — ");
+    // Saved with the country code: "+382 69123456".
+    const phone = joinPhone(f.phoneCode, f.phone);
     setSaving(true);
     try {
       // Warn before creating a second record for the same person (same name + date of birth, or same phone).
       const found = await api<PatientSummary[]>("/api/patients?q=" + encodeURIComponent(f.phone.trim() || f.last.trim()));
-      const dup = found.find(p => (f.phone.trim() && p.phone === f.phone.trim()) || (p.name.toLowerCase() === fullName.toLowerCase() && !!dob && p.dob === dob));
+      const dup = found.find(p => (phone && (p.phone === phone || p.phone === f.phone.trim())) || (p.name.toLowerCase() === fullName.toLowerCase() && !!dob && p.dob === dob));
       if (dup && !window.confirm(`${dup.name} (${dup.uhid}) looks like the same person. Register a new record anyway?`)) return;
       const p = await api<Patient>("/api/patients", {
         body: {
           name: [f.first, f.middle, f.last].filter(Boolean).join(" "),
-          dob, sex: f.sex, phone: f.phone, email: f.email,
+          dob, sex: f.sex, phone, email: f.email,
           nationality: f.nationality, blood: f.blood,
           insurance: f.insurance, emergency, referral: f.referral,
           physician: f.physician, address: f.address,
@@ -132,8 +135,13 @@ export function RegistrationForm({ onSaved, submitLabel = "Save & generate UHID"
     <Grid cols={4}>
       <SelectField label="Sex" value={f.sex} onChange={set("sex")} options={["Female", "Male", "Other"]} />
       <Field label="Phone">
-        <input type="tel" name="tel" autoComplete="tel" value={f.phone} onChange={e => set("phone")(e.target.value)}
-          placeholder="Enter your phone number" className={telClass} />
+        <div className="flex gap-2">
+          <Select aria-label="Country code" value={f.phoneCode} onChange={e => set("phoneCode")(e.target.value)} className="w-27! shrink-0 px-2.5!">
+            {COUNTRY_CODES.map(c => <option key={c.code + c.en} value={c.code}>{`${c.iso} ${c.code}${" ".repeat(6)}${c.en}`}</option>)}
+          </Select>
+          <input type="tel" name="tel" autoComplete="tel-national" value={f.phone} onChange={e => set("phone")(e.target.value)}
+            placeholder="69 123 456" className={`${telClass} min-w-0 flex-1`} />
+        </div>
       </Field>
       <TextField label="Email" type="email" name="email" autoComplete="email" value={f.email} onChange={set("email")} placeholder="patient@email.com" />
       <Field label="Blood group">

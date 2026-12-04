@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  CalendarDays, ClipboardList, FileCheck2, FileText, FlaskConical, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
+  BookOpenText, CalendarDays, ClipboardList, FileCheck2, FileSpreadsheet, FileText, FlaskConical, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
   LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -36,6 +36,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
   {
     section: "Clinical",
     items: [
+      { href: "/record", label: "Patient record", icon: BookOpenText, perm: "clinical.read" },
       { href: "/exam", label: "Initial exam", icon: NotebookPen, perm: "clinical.read" },
       { href: "/notes", label: "Clinical notes", icon: MessageSquareText, perm: "clinical.read" },
       { href: "/doctor", label: "Doctor", icon: Stethoscope, perm: "clinical.read" },
@@ -60,6 +61,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     items: [
       { href: "/integration", label: "Waflo integration", icon: ShieldCheck, perm: "integration.manage" },
       { href: "/users", label: "Users", icon: UsersRound, perm: "users.manage" },
+      { href: "/patient-import", label: "Import / export patients", icon: FileSpreadsheet, perm: "users.manage" },
       { href: "/audit", label: "Audit", icon: ShieldCheck, perm: "audit.read" },
     ],
   },
@@ -241,9 +243,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="flex min-w-0 flex-1 flex-col bg-panel">
           <TopBar panelHidden={panelHidden && onPatientPage} onShowPanel={() => patientPanelPref.set(false)} tabs={<PatientTabs onAdd={findPatient} />} />
           <div className="flex min-h-0 flex-1">
-            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-10 md:px-8">
+            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 pb-10 md:px-5">
               {/* Patient pages: module tabs and the page, with the patient's details in a column on the right (wide screens). */}
-              <div className={`mx-auto flex gap-6 ${isPatientRoute(pathname) ? "max-w-[1700px]" : "max-w-[1400px]"}`}>
+              <div className={`mx-auto flex gap-4 ${isPatientRoute(pathname) ? "max-w-[1700px]" : "max-w-[1400px]"}`}>
                 <div className="min-w-0 flex-1">
                   {isPatientRoute(pathname) ? <PatientHead /> : <div className="h-3" />}
                   {/* Once the user is known, a page they lack permission for is not rendered at all (so it makes no API calls). */}

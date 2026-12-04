@@ -14,6 +14,9 @@ import { doseValue, FORMS, formOf, medicineSentence, parseDose, TIMINGS, UNITS, 
 import { TherapyLabels } from "@/components/therapy-labels";
 import { AreaField, Button, Card, Empty, Field, Input, Modal, PageHead, Pill, RequirePatient, Select, TextField, ViewOnly } from "@/components/ui";
 
+/** Larger boxes for the therapy lines: taller, with slightly larger text. */
+const BOX = "h-12 text-[15px]";
+
 const FREQ = ["Once daily", "Twice daily", "Thrice daily", "As required"];
 const DURATION = ["1 day", "3 days", "7 days", "14 days", "21 days", "28 days"];
 const LANGS: [Lang, string][] = [["en", "English"], ["me", "Crnogorski (Montenegrin)"]];
@@ -138,25 +141,28 @@ function Prescription() {
             const preview = medicineSentence({ ...toLine(m), medicine_name: m.name || "…", dose: m.amount ? doseValue(m.amount, m.unit) : "…", instructions: m.instructions }, language);
             const f = formOf(m.form);
             return (
-              <div key={m.key} className="rounded-xl bg-subtle p-3">
-                <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-[1.3fr_2fr_0.7fr_0.9fr_1.6fr_auto]">
-                  <Select aria-label="Form" value={m.form} onChange={e => patchM(m.key, { form: e.target.value })}>
+              <div key={m.key} className="rounded-xl bg-subtle p-4">
+                {/* Form and formula on the first row, so the formula box is wide; dose and timing below. */}
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-[190px_1fr_auto]">
+                  <Select aria-label="Form" className={BOX} value={m.form} onChange={e => patchM(m.key, { form: e.target.value })}>
                     {FORMS.map(x => <option key={x.key} value={x.key}>{x.short}</option>)}
                   </Select>
-                  <Input placeholder="Formula / name, e.g. 3(1) + 14(1) + 15(3)" aria-label="Formula or name" list="stock-medicines" value={m.name} onChange={e => patchM(m.key, { name: e.target.value })} />
-                  <Input placeholder="Dose" aria-label="Dose amount" inputMode="decimal" value={m.amount} onChange={e => patchM(m.key, { amount: e.target.value })} />
-                  <Select aria-label="Unit" value={m.unit} onChange={e => patchM(m.key, { unit: e.target.value })}>{UNITS.map(u => <option key={u.key} value={u.key}>{u.en[1]}</option>)}</Select>
-                  <Select aria-label="When" value={m.timing} onChange={e => patchM(m.key, { timing: e.target.value })}>
+                  <Input className={BOX} placeholder="Formula / name, e.g. 3(1) + 14(1) + 15(3)" aria-label="Formula or name" list="stock-medicines" value={m.name} onChange={e => patchM(m.key, { name: e.target.value })} />
+                  <Button variant="danger" className="h-12" onClick={() => setMedicines(r => r.filter(x => x.key !== m.key))}>Delete</Button>
+                </div>
+                <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-[150px_130px_1fr]">
+                  <Input className={BOX} placeholder="Dose" aria-label="Dose amount" inputMode="decimal" value={m.amount} onChange={e => patchM(m.key, { amount: e.target.value })} />
+                  <Select aria-label="Unit" className={BOX} value={m.unit} onChange={e => patchM(m.key, { unit: e.target.value })}>{UNITS.map(u => <option key={u.key} value={u.key}>{u.en[1]}</option>)}</Select>
+                  <Select aria-label="When" className={BOX} value={m.timing} onChange={e => patchM(m.key, { timing: e.target.value })}>
                     <option value="">When…</option>{TIMINGS.map(t => <option key={t.key} value={t.key}>{t.text.en}</option>)}
                   </Select>
-                  <Button variant="danger" onClick={() => setMedicines(r => r.filter(x => x.key !== m.key))}>Delete</Button>
                 </div>
-                <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2">
-                  {m.timing === "CUSTOM" && <Input placeholder={language === "me" ? "Kada, npr. svako veče u 20.00h" : "When, e.g. at 8pm every night"} aria-label="When (custom)" value={m.customTiming} onChange={e => patchM(m.key, { customTiming: e.target.value })} />}
-                  {f.oral && f.key !== "CAPSULE" && f.key !== "OIL_CAPSULE" && <Input placeholder={language === "me" ? "Pomiješati sa… (npr. eliksirom)" : "Mix with… (e.g. elixir)"} aria-label="Mix with" value={m.mix} onChange={e => patchM(m.key, { mix: e.target.value })} />}
-                  <Input placeholder={language === "me" ? "Dodatna uputstva" : f.key === "OIL" ? "e.g. use on the vertex/crown of the head; wash or wipe in the morning" : "Extra instructions"} aria-label="Instructions" value={m.instructions} onChange={e => patchM(m.key, { instructions: e.target.value })} className="md:col-span-1" />
+                <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                  {m.timing === "CUSTOM" && <Input className={BOX} placeholder={language === "me" ? "Kada, npr. svako veče u 20.00h" : "When, e.g. at 8pm every night"} aria-label="When (custom)" value={m.customTiming} onChange={e => patchM(m.key, { customTiming: e.target.value })} />}
+                  {f.oral && f.key !== "CAPSULE" && f.key !== "OIL_CAPSULE" && <Input className={BOX} placeholder={language === "me" ? "Pomiješati sa… (npr. eliksirom)" : "Mix with… (e.g. elixir)"} aria-label="Mix with" value={m.mix} onChange={e => patchM(m.key, { mix: e.target.value })} />}
+                  <Input placeholder={language === "me" ? "Dodatna uputstva" : f.key === "OIL" ? "e.g. use on the vertex/crown of the head; wash or wipe in the morning" : "Extra instructions"} aria-label="Instructions" value={m.instructions} onChange={e => patchM(m.key, { instructions: e.target.value })} className={BOX} />
                 </div>
-                <p className="mb-0 mt-2 text-sm text-ink-2"><b>{preview.heading}:</b> {preview.text}</p>
+                <p className="mb-0 mt-3 text-[15px] text-ink-2"><b>{preview.heading}:</b> {preview.text}</p>
               </div>
             );
           })}
@@ -170,13 +176,13 @@ function Prescription() {
 
       <Card title="Treatments">
         {treatments.map(t => (
-          <div key={t.key} className="mb-2 grid grid-cols-1 gap-2 md:grid-cols-[2fr_1fr_1fr_auto]">
-            <Select aria-label="Treatment" value={t.treatmentId} onChange={e => patchT(t.key, { treatmentId: e.target.value })}>
+          <div key={t.key} className="mb-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-[2fr_1fr_1fr_auto]">
+            <Select aria-label="Treatment" className={BOX} value={t.treatmentId} onChange={e => patchT(t.key, { treatmentId: e.target.value })}>
               {master.map(m => <option key={m.treatment_id} value={m.treatment_id}>{m.name}</option>)}
             </Select>
-            <Select aria-label="Frequency" value={t.frequency} onChange={e => patchT(t.key, { frequency: e.target.value })}><option value="">Frequency…</option>{FREQ.map(o => <option key={o}>{o}</option>)}</Select>
-            <Select aria-label="Duration" value={t.duration} onChange={e => patchT(t.key, { duration: e.target.value })}><option value="">Duration…</option>{DURATION.map(o => <option key={o}>{o}</option>)}</Select>
-            <Button variant="danger" onClick={() => setTreatments(r => r.filter(x => x.key !== t.key))}>Delete</Button>
+            <Select aria-label="Frequency" className={BOX} value={t.frequency} onChange={e => patchT(t.key, { frequency: e.target.value })}><option value="">Frequency…</option>{FREQ.map(o => <option key={o}>{o}</option>)}</Select>
+            <Select aria-label="Duration" className={BOX} value={t.duration} onChange={e => patchT(t.key, { duration: e.target.value })}><option value="">Duration…</option>{DURATION.map(o => <option key={o}>{o}</option>)}</Select>
+            <Button variant="danger" className="h-12" onClick={() => setTreatments(r => r.filter(x => x.key !== t.key))}>Delete</Button>
           </div>
         ))}
         <Button onClick={addTreatment}>+ Add treatment</Button>

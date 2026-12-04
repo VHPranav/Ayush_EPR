@@ -14,16 +14,19 @@ import { Button, Card, Field, Input, PageHead, Pill, RequirePatient, Select, Tex
 
 const KINDS = ["Medicine", "Supplement", "Therapy"] as const;
 interface Med { kind: string; name: string; generic: string; reason: string; prescribedBy: string }
-interface Exam { diagnosis: string; observations: string; medicines: Med[]; diet: string; exercise: string; notes: string }
+interface Exam { diagnosis: string; diagnosisInfo: string; observations: string; medicines: Med[]; diet: string; liquids: string; exercise: string; notes: string }
 
 const blankMed = (kind = "Medicine"): Med => ({ kind, name: "", generic: "", reason: "", prescribedBy: "" });
-const blankExam = (): Exam => ({ diagnosis: "", observations: "", medicines: [blankMed()], diet: "", exercise: "", notes: "" });
+const blankExam = (): Exam => ({ diagnosis: "", diagnosisInfo: "", observations: "", medicines: [blankMed()], diet: "", liquids: "", exercise: "", notes: "" });
+/** Medicines first, then supplements, then therapies; the order within each kind is kept. */
+const sortMeds = (ms: Med[]) => [...ms].sort((a, b) => kindRank(a.kind) - kindRank(b.kind));
+const kindRank = (k: string) => { const i = (KINDS as readonly string[]).indexOf(k); return i < 0 ? KINDS.length : i; };
 
 function fromRecord(r?: ClinicalRecord): Exam {
   if (!r) return blankExam();
   const p = (r.payload ?? {}) as Partial<Exam>;
   const meds = Array.isArray(p.medicines) && p.medicines.length ? p.medicines.map(m => ({ ...blankMed(), ...m })) : [blankMed()];
-  return { diagnosis: p.diagnosis ?? "", observations: p.observations ?? "", medicines: meds, diet: p.diet ?? "", exercise: p.exercise ?? "", notes: p.notes ?? "" };
+  return { diagnosis: p.diagnosis ?? "", diagnosisInfo: p.diagnosisInfo ?? "", observations: p.observations ?? "", medicines: sortMeds(meds), diet: p.diet ?? "", liquids: p.liquids ?? "", exercise: p.exercise ?? "", notes: p.notes ?? "" };
 }
 
 /** Turns the patient's intake answers into note lines, in the order and wording the doctor uses. */
@@ -43,7 +46,7 @@ function fromIntake(a: Record<string, string>): Partial<Exam> {
   if (a.bowelDaily) lines.push(yes("bowelDaily") ? "Daily bowels" : "No to daily bowels");
   const split = (s: string) => s.split(/\r?\n|,|;/).map(x => x.trim()).filter(Boolean);
   const medicines = [...split(a.therapies ?? "").map(name => ({ ...blankMed("Medicine"), name })), ...split(a.supplements ?? "").map(name => ({ ...blankMed("Supplement"), name }))];
-  return { diagnosis: a.diagnosis ?? "", observations: lines.map(l => `• ${l}`).join("\n"), ...(medicines.length ? { medicines } : {}) };
+  return { diagnosis: a.diagnosis ?? "", observations: lines.map(l => `• ${l}`).join("\n"), ...(medicines.length ? { medicines: sortMeds(medicines) } : {}) };
 }
 
 export default function ExamPage() {
@@ -78,7 +81,11 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
 
   const edit = (next: (e: Exam) => Exam) => { setF(next); setDirty(true); markDirty(); };
   const set = (k: Exclude<keyof Exam, "medicines">) => (v: string) => edit(e => ({ ...e, [k]: v }));
-  const setMed = (i: number, k: keyof Med, v: string) => edit(e => ({ ...e, medicines: e.medicines.map((m, j) => (j === i ? { ...m, [k]: v } : m)) }));
+  const setMed = (i: number, k: keyof Med, v: string) => edit(e => {
+    const medicines = e.medicines.map((m, j) => (j === i ? { ...m, [k]: v } : m));
+    // Changing the type moves the row into its group (Medicine, Supplement, Therapy).
+    return { ...e, medicines: k === "kind" ? sortMeds(medicines) : medicines };
+  });
 
   function prefill() {
     const p = fromIntake((intake!.payload ?? {}) as Record<string, string>);
@@ -88,7 +95,7 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
   }
 
   async function save() {
-    const medicines = f.medicines.map(m => ({ ...m, name: m.name.trim(), generic: m.generic.trim(), reason: m.reason.trim(), prescribedBy: m.prescribedBy.trim() })).filter(m => m.name || m.generic);
+    const medicines = sortMeds(f.medicines).map(m => ({ ...m, name: m.name.trim(), generic: m.generic.trim(), reason: m.reason.trim(), prescribedBy: m.prescribedBy.trim() })).filter(m => m.name || m.generic);
     if (!f.diagnosis.trim() && !f.observations.trim() && !medicines.length) return toast("Write a diagnosis or observation first");
     setBusy(true);
     try {
@@ -115,6 +122,9 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
         <Field label="Diagnosis">
           <Input value={f.diagnosis} onChange={e => set("diagnosis")(e.target.value)} placeholder="e.g. Pareza facialis" />
         </Field>
+        <Field label="Diagnosis explanation">
+          <Textarea value={f.diagnosisInfo} onChange={e => set("diagnosisInfo")(e.target.value)} className="min-h-[200px] leading-relaxed" placeholder="What the diagnosis means: paste an explanation here (e.g. copied from Google or a medical site)…" />
+        </Field>
         <Field label="Symptoms, pulse notes & observation">
           <Textarea value={f.observations} onChange={e => set("observations")(e.target.value)} className="min-h-[220px] leading-relaxed" placeholder={"• Closed right eye, lips going to the side…\n• Pulse: …"} />
         </Field>
@@ -139,9 +149,10 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
 
       <div className="grid grid-cols-1 gap-x-5 xl:grid-cols-2">
         <Card title="Diet"><Textarea aria-label="Diet" value={f.diet} onChange={e => set("diet")(e.target.value)} className="min-h-[140px]" /></Card>
+        <Card title="Liquid intake"><Textarea aria-label="Liquid intake" value={f.liquids} onChange={e => set("liquids")(e.target.value)} className="min-h-[140px]" placeholder={"Water: 1.5 l a day\nTea: 2 cups\nFruits / juice: …"} /></Card>
         <Card title="Exercise"><Textarea aria-label="Exercise" value={f.exercise} onChange={e => set("exercise")(e.target.value)} className="min-h-[140px]" /></Card>
+        <Card title="Other notes"><Textarea aria-label="Other notes" value={f.notes} onChange={e => set("notes")(e.target.value)} className="min-h-[140px]" /></Card>
       </div>
-      <Card title="Other notes"><Textarea aria-label="Other notes" value={f.notes} onChange={e => set("notes")(e.target.value)} /></Card>
 
       {canWrite && (
         <div className="sticky bottom-0 z-10 -mx-1 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white/95 px-5 py-3 shadow-pop backdrop-blur">
@@ -165,11 +176,13 @@ function PreviousExams({ exams }: { exams: ClinicalRecord[] }) {
           <details key={r.record_id} className="border-b border-line py-2 last:border-0">
             <summary className="cursor-pointer text-sm"><b>{fmtDateTime(r.created_at)}</b>{r.author_name ? ` · ${r.author_name}` : ""}{e.diagnosis ? ` — ${e.diagnosis}` : ""}</summary>
             <div className="mt-2 space-y-2 text-sm text-ink-2">
+              {e.diagnosisInfo && <p className="m-0 whitespace-pre-wrap"><b>Diagnosis explanation:</b> {e.diagnosisInfo}</p>}
               {e.observations && <p className="m-0 whitespace-pre-wrap">{e.observations}</p>}
               {e.medicines.some(m => m.name || m.generic) && (
                 <ul className="m-0 pl-5">{e.medicines.filter(m => m.name || m.generic).map((m, i) => <li key={i}>{m.name}{m.generic ? ` (${m.generic})` : ""}{m.reason ? ` — ${m.reason}` : ""}{m.prescribedBy ? ` · ${m.prescribedBy}` : ""}</li>)}</ul>
               )}
               {e.diet && <p className="m-0"><b>Diet:</b> {e.diet}</p>}
+              {e.liquids && <p className="m-0 whitespace-pre-wrap"><b>Liquid intake:</b> {e.liquids}</p>}
               {e.exercise && <p className="m-0"><b>Exercise:</b> {e.exercise}</p>}
               {e.notes && <p className="m-0"><b>Notes:</b> {e.notes}</p>}
             </div>
