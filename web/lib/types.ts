@@ -4,19 +4,27 @@ export type Perm =
   | "sessions.write" | "allergies.read" | "allergies.write" | "medrec.read" | "prescriptions.read" | "prescriptions.write"
   | "discharge.write" | "templates.write" | "documents.read" | "documents.write" | "appointments.read" | "appointments.write"
   | "billing.read" | "billing.write" | "contacts.read" | "contacts.write" | "pharmacy.read" | "pharmacy.write"
-  | "treatments.read" | "treatments.write" | "treatments.delete" | "integration.manage" | "users.manage" | "audit.read" | "intake.write" | "products.read" | "products.write";
+  | "treatments.read" | "treatments.write" | "treatments.delete" | "integration.manage" | "users.manage" | "audit.read" | "intake.write" | "products.read" | "products.write" | "billing.refund" | "reports.read";
 
 export type Role =
   | "SUPER_ADMIN" | "DOCTOR" | "AYURVEDA_PHYSICIAN" | "RECEPTION" | "PHARMACIST" | "NURSE"
   | "PANCHAKARMA_THERAPIST" | "YOGA_THERAPIST" | "DIETITIAN" | "MANAGER" | "AUDITOR"
   | "MEDICAL_DIRECTOR" | "MODERN_MEDICAL_CONSULTANT" | "PHYSIOTHERAPIST" | "FINANCE";
 
+/** A clinic location (Ayush Montenegro, Ayush London…). */
+export interface ClinicLocation { id: string; name: string; code: string }
 export interface SessionUser {
   id: string;
   username: string;
   name: string;
   roles: string[];
   permissions: Perm[];
+  /** The location this session works in; rooms, schedules, appointments and invoices are those of this location. */
+  location?: ClinicLocation | null;
+  /** Every location the user may work in. */
+  locations?: ClinicLocation[];
+  /** True right after signing in when the user works at more than one location and must pick one. */
+  chooseLocation?: boolean;
 }
 
 export interface LoginResponse {
@@ -84,6 +92,8 @@ export interface Patient extends PatientSummary {
   email: string | null;
   /** Active allergies; only sent to roles that may read them. */
   allergies?: { id: string; allergen: string; reaction: string | null; severity: string | null }[];
+  /** Active red-flag alerts, most serious first. */
+  alerts?: { alert_id: string; severity: "CRITICAL" | "WARNING"; category: string; title: string; details: string | null }[];
   clinicalRecords: ClinicalRecord[];
   prescriptions: Prescription[];
   letters?: unknown[];
@@ -98,10 +108,47 @@ export interface Problem { id: string; problem: string; status: string; notes: s
 export interface Allergy { status?: string; id: string; allergen: string; reaction: string | null; severity: string | null }
 export interface MedRec { id: string; medicine_name: string; dose: string | null; route: string | null; frequency: string | null }
 export interface Investigation { id: string; test_name: string; result_summary: string | null }
-export interface Outcome { id: string; domain: string; scale_name: string | null; score: number | string | null; narrative: string | null }
+export interface Outcome {
+  id: string; domain: string; scale_name: string | null; score: number | string | null; narrative: string | null; assessment_date?: string; unit?: string | null;
+  scale_id?: string | null; timepoint?: Timepoint | null; patient_reported?: boolean; review_label?: string | null; assessor_name?: string | null;
+}
+export type Timepoint = "BASELINE" | "BEFORE" | "AFTER" | "REVIEW" | "FOLLOW_UP";
+/** A standard assessment scale (pain 0–10, WHO-5 wellbeing…). higher_is_better null: neither direction is better. */
+export interface AssessmentScale {
+  scale_id: string; name: string; domain: string; min_score: number | string; max_score: number | string; higher_is_better: boolean | null;
+  unit: string | null; patient_reported: boolean; description: string | null; active: boolean;
+}
+export interface ReviewPoint {
+  review_id: string; label: string; weeks: number | null; due_date: string; status: "DUE" | "DONE" | "CANCELLED"; notes: string | null; done_at: string | null;
+  done_by_name?: string | null; programme_name?: string | null; location_name?: string; scores?: number;
+}
+export interface DueReview { review_id: string; label: string; due_date: string; patient_id: string; name: string; uhid: string; phone: string | null; overdue: boolean }
+export interface ActiveAlert { alert_id: string; severity: "CRITICAL" | "WARNING"; category: string; title: string; created_at: string; patient_id: string; name: string; uhid: string }
+export interface ScaleProgress {
+  scale_id: string; name: string; domain: string; unit: string | null; min_score: number; max_score: number; higher_is_better: boolean | null;
+  points: { id: string; date: string; score: number; timepoint: Timepoint | null; patient_reported: boolean; review_label: string | null }[];
+  baseline: number; latest: number; change: number; improved: boolean | null;
+}
 export interface Referral { id: string; specialty: string | null; referred_to: string | null; status: string; reason: string | null }
 export interface CarePlan { id: string; plan_type: string; review_date: string | null; status: string }
-export interface TreatmentSession { id: string; session_date: string; start_time: string | null; end_time: string | null; status: string; procedure_notes: string | null; pre_assessment?: string | null; post_assessment?: string | null; tolerance?: string | null; adverse_event?: string | null; response?: string | null; materials?: string | null; practitioner_name?: string | null; treatment_name?: string | null }
+export interface TreatmentSession { id: string; session_date: string; start_time: string | null; end_time: string | null; status: string; procedure_notes: string | null; pre_assessment?: string | null; post_assessment?: string | null; tolerance?: string | null; adverse_event?: string | null; response?: string | null; materials?: string | null; practitioner_name?: string | null; treatment_name?: string | null; prescription_treatment_id?: string | null; room_id?: string | null; room_name?: string | null; therapist_id?: string | null; therapist_name?: string | null; enrolment_id?: string | null; programme_name?: string | null }
+export interface TreatmentRoom { room_id: string; name: string; description: string | null; active: boolean; sort_order: number }
+export interface StaffMember { user_id: string; display_name: string }
+/** One therapy session on the daily room schedule. */
+export interface ScheduledSession {
+  id: string; patient_id: string; patient_name: string; uhid: string; session_date: string; start_time: string | null; end_time: string | null; status: string;
+  room_id: string | null; room_name: string | null; therapist_id: string | null; therapist_name: string | null; treatment_name: string | null; programme_name: string | null;
+}
+/** A time a room or a therapist cannot be booked (no times = all day). */
+export interface ResourceBlock { block_id: string; room_id: string | null; room_name: string | null; user_id: string | null; user_name: string | null; block_date: string; start_time: string | null; end_time: string | null; reason: string }
+export interface ProgrammeItem { item_id?: string; treatment_name: string; day_from: number; day_to: number; start_time: string; duration_minutes: number; room_id: string | null; room_name?: string | null }
+/** A retreat or multi-day programme template. */
+export interface Programme { programme_id: string; name: string; description: string | null; days: number; price: string | number | null; active: boolean; items: ProgrammeItem[] }
+/** A patient enrolled in a programme, with attendance counted from its sessions. */
+export interface ProgrammeEnrolment {
+  enrolment_id: string; programme_id: string | null; name: string; start_date: string; end_date: string; price: string | number | null; status: "ACTIVE" | "COMPLETED" | "CANCELLED"; notes: string | null;
+  total: number; completed: number; missed: number; planned: number; without_room: number;
+}
 export interface PatientDocument {
   id: string; document_type: string; file_name: string; uploaded_at: string;
   mime_type?: string | null; title?: string | null; report_date?: string | null; uploaded_by_name?: string | null;
@@ -112,13 +159,14 @@ export interface BillingAccount {
   id: string; invoice_number: string; total: number | string; status: string; account_date?: string; subtotal?: number | string; discount?: number | string; tax?: number | string;
   notes?: string | null; issued_at?: string | null; due_date?: string | null; period_from?: string | null; period_to?: string | null; place?: string | null;
   buyer?: InvoiceParty | null; seller?: InvoiceSeller | null; seq_no?: number | null;
+  paid?: number | string; refunded?: number | string; location_name?: string;
   fiscal_number?: string | null; fiscal_ikof?: string | null; fiscal_jikr?: string | null; created_at?: string;
 }
 export interface BillingItem {
   id: string; account_id: string; description: string; category: string | null; quantity: number | string; unit_price: number | string; amount: number | string;
   unit?: string | null; discount_pct?: number | string | null; vat_rate?: number | string | null; vat_amount?: number | string | null;
 }
-export interface InvoiceSettings { seller: InvoiceSeller; place: string; dueDays: number; defaultUnit: string; defaultVat: number | null; note: string; vatRates?: number[] }
+export interface InvoiceSettings { seller: InvoiceSeller; place: string; dueDays: number; defaultUnit: string; defaultVat: number | null; note: string; vatRates?: number[]; ownForLocation?: boolean; invoicePrefix?: string }
 export interface Discharge { id?: string; summary_date?: string; discharge_date?: string; followup_plan: string | null }
 export interface StockItem {
   stock_id: string;
@@ -131,17 +179,34 @@ export interface TreatmentMaster {
   treatment_id: string; name: string; category: string | null;
   default_frequency: string | null; default_duration: string | null; instructions?: string | null;
   rate?: number | string | null;
+  /** This location's own price, when it has one. */
+  location_rate?: number | string | null;
 }
 /** One pick-list entry for invoices: a treatment/consultation or a medicine, at its fixed rate. */
 export interface CatalogItem { name: string; category?: string | null; rate: number | string | null }
 export interface BillingCatalog { treatments: CatalogItem[]; medicines: CatalogItem[] }
 export interface Billable { since: string | null; medicines: (CatalogItem & { quantity: number | string })[]; sessions: (CatalogItem & { quantity: number | string })[] }
 export interface FollowUp { provider_user?: string | null; provider_name?: string | null; appointment_id?: string; patient_id?: string; appointment_at: string; name: string; uhid: string; type: string | null; reason: string | null }
-export interface InvoiceRow { id: string; invoice_number: string; account_date: string; status: string; total: number | string; payer_type: string | null; patient_id: string; name: string; uhid: string; fiscal_number?: string | null; buyer_name?: string | null }
+export interface InvoiceRow { id: string; invoice_number: string; account_date: string; status: string; total: number | string; payer_type: string | null; patient_id: string; name: string; uhid: string; fiscal_number?: string | null; buyer_name?: string | null; paid_net?: number | string }
+export type PayMethod = "CASH" | "CARD" | "BANK" | "OTHER";
+/** A payment received or money paid back against an invoice. */
+export interface Receipt {
+  receipt_id: string; receipt_number: string; kind: "PAYMENT" | "REFUND"; amount: number | string; method: PayMethod; reference: string | null; reason: string | null;
+  received_at: string; created_by_name?: string | null; invoice_number?: string; patient_name?: string; uhid?: string;
+}
+export interface DailyReceipts { date: string; receipts: Receipt[]; totals: { payments: number; refunds: number; net: number; byMethod: Record<PayMethod, { payments: number; refunds: number }> } }
+export interface FinanceSummary {
+  from: string; to: string; invoices: number; invoiced: number; discounts: number; tax: number; received: number; refunded: number; refund_count: number; net: number;
+  owed: { invoices: number; owed: number }; categories: { category: string; amount: number; quantity: number }[]; months: { month: string; invoiced: number; received: number }[]; methods: { method: PayMethod; net: number }[];
+}
 export interface InvoiceSummary { open_count: number; open_total: number | string; invoiced_month: number | string; paid_month: number | string }
 export interface AuditEntry { details?: Record<string, unknown> | null; ip_address?: string | null; audit_id?: number; event_time: string; action: string; table_name: string | null; record_id: string | null; username?: string | null; display_name?: string | null }
 
+/** A location as the administrator manages it. */
+export interface LocationRecord { location_id: string; name: string; code: string; address: string | null; country: string | null; is_default: boolean; active: boolean; staff: number; invoice_prefix?: string | null }
 export interface ManagedUser {
+  /** Locations the user works at. */
+  location_ids?: string[];
   user_id: string;
   username: string;
   display_name: string;

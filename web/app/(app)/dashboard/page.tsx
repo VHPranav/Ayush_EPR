@@ -11,7 +11,7 @@ import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { roleLabel } from "@/lib/roles";
 import { useToast } from "@/lib/toast";
-import type { AuditEntry, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, StockItem } from "@/lib/types";
+import type { AuditEntry, ActiveAlert, DueReview, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, StockItem } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 
 type Range = 6 | 12;
@@ -72,6 +72,8 @@ export default function DashboardPage() {
   const queue = useFetch<unknown[]>(dispenser ? "/api/pharmacy/queue" : null);
   const money = useFetch<{ summary: InvoiceSummary; invoices: InvoiceRow[] }>(showMoney ? "/api/billing/invoices?status=OPEN" : null);
   const audit = useFetch<AuditEntry[]>(showAudit ? "/api/audit" : null);
+  const reviews = useFetch<DueReview[]>(showAppts && can("clinical.read") ? "/api/reviews/due?days=14" : null);
+  const flags = useFetch<ActiveAlert[]>(can("clinical.read") ? "/api/alerts/active" : null);
 
   const series = useMemo(() => (stats.data ? monthlySeries(stats.data.months, range) : null), [stats.data, range]);
   const thisMonth = series?.[series.length - 1]?.value ?? 0;
@@ -201,6 +203,46 @@ export default function DashboardPage() {
           )}
           {apptPanel}
         </div>
+      )}
+
+      {!!flags.data?.length && (
+        <Card title={`Red flags · ${flags.data.length}`} bodyClass="p-0">
+          <ul className="m-0 list-none divide-y divide-line p-0">
+            {flags.data.slice(0, 8).map(a => (
+              <li key={a.alert_id}>
+                <button type="button" onClick={async () => { try { await open(a.patient_id); router.push("/safety"); } catch (e) { toast(errMsg(e)); } }}
+                  className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-subtle">
+                  <Avatar name={a.name} size={34} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold text-ink">{a.name} <span className="font-normal text-muted">{a.uhid}</span></div>
+                    <div className="truncate text-xs text-muted">{a.title}</div>
+                  </div>
+                  <Pill tone={a.severity === "CRITICAL" ? "red" : "amber"}>{a.severity === "CRITICAL" ? "Critical" : "Warning"}</Pill>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {!!reviews.data?.length && (
+        <Card title="Reviews due · 14 days" bodyClass="p-0">
+          <ul className="m-0 list-none divide-y divide-line p-0">
+            {reviews.data.slice(0, 8).map(r => (
+              <li key={r.review_id}>
+                <button type="button" onClick={async () => { try { await open(r.patient_id); router.push("/progress"); } catch (e) { toast(errMsg(e)); } }}
+                  className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-subtle">
+                  <Avatar name={r.name} size={34} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold text-ink">{r.name} <span className="font-normal text-muted">{r.uhid}</span></div>
+                    <div className="truncate text-xs text-muted">{r.label} · due {fmtDate(r.due_date)}</div>
+                  </div>
+                  <Pill tone={r.overdue ? "red" : "amber"}>{r.overdue ? "Overdue" : "Due"}</Pill>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
 
       {showMoney && (

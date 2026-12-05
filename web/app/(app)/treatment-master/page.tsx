@@ -5,16 +5,19 @@ import { useAuth } from "@/lib/auth";
 import { errMsg, money } from "@/lib/format";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
-import type { TreatmentMaster } from "@/lib/types";
+import type { TreatmentMaster, TreatmentRoom } from "@/lib/types";
 import { AreaField, Button, Card, Empty, Grid, PageHead, Table, TextField, Td } from "@/components/ui";
+import { ScalesCard } from "@/components/scales-card";
 
-const blank = { name: "", category: "", frequency: "", duration: "", rate: "", instructions: "" };
+const blank = { name: "", category: "", frequency: "", duration: "", rate: "", localRate: "", instructions: "" };
 // Suggested categories; the invoice uses the category to group lines (consultations are entries here too).
 const CATEGORIES = ["Consultation", "Panchakarma", "Therapy", "Yoga", "Physiotherapy", "Diet", "Procedure", "Other"];
 
 export default function TreatmentMasterPage() {
   const toast = useToast();
-  const { can } = useAuth();
+  const { can, user } = useAuth();
+  // With more than one location, each can have its own price; otherwise the standard rate is all there is.
+  const here = (user?.locations?.length ?? 0) > 1 ? user?.location ?? null : null;
   const [f, setF] = useState(blank);
   const [editing, setEditing] = useState<string | null>(null);
   const { data: list, error, reload } = useFetch<TreatmentMaster[]>("/api/treatment-master");
@@ -23,8 +26,8 @@ export default function TreatmentMasterPage() {
   async function save() {
     if (!f.name.trim()) return toast("Name is required");
     try {
-      if (editing) await api(`/api/treatment-master/${editing}`, { method: "PUT", body: f });
-      else await api("/api/treatment-master", { body: f });
+      const saved = editing ? await api<{ treatment_id: string }>(`/api/treatment-master/${editing}`, { method: "PUT", body: f }) : await api<{ treatment_id: string }>("/api/treatment-master", { body: f });
+      if (here && (editing || f.localRate !== "")) await api(`/api/treatment-master/${saved.treatment_id}/location-price`, { method: "PUT", body: { rate: f.localRate === "" ? null : Number(f.localRate) } });
       setF(blank);
       setEditing(null);
       toast(editing ? "Treatment updated" : "Treatment added");
@@ -36,7 +39,7 @@ export default function TreatmentMasterPage() {
 
   function startEdit(x: TreatmentMaster) {
     setEditing(x.treatment_id);
-    setF({ name: x.name, category: x.category ?? "", frequency: x.default_frequency ?? "", duration: x.default_duration ?? "", rate: x.rate == null ? "" : String(x.rate), instructions: x.instructions ?? "" });
+    setF({ name: x.name, category: x.category ?? "", frequency: x.default_frequency ?? "", duration: x.default_duration ?? "", rate: x.rate == null ? "" : String(x.rate), localRate: x.location_rate == null ? "" : String(x.location_rate), instructions: x.instructions ?? "" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -66,7 +69,10 @@ export default function TreatmentMasterPage() {
           <TextField label="Default duration" value={f.duration} onChange={set("duration")} />
         </Grid>
         <datalist id="treatment-categories">{CATEGORIES.map(c => <option key={c} value={c} />)}</datalist>
-        <div className="max-w-xs"><TextField label="Rate per session / visit" type="number" min={0} step="0.01" value={f.rate} onChange={set("rate")} /></div>
+        <div className="grid max-w-2xl grid-cols-1 gap-x-3 sm:grid-cols-2">
+          <TextField label={here ? "Standard rate per session / visit" : "Rate per session / visit"} type="number" min={0} step="0.01" value={f.rate} onChange={set("rate")} />
+          {here && <TextField label={`Price at ${here.name} (empty: standard rate)`} type="number" min={0} step="0.01" value={f.localRate} onChange={set("localRate")} />}
+        </div>
         <AreaField label="Description/instructions" value={f.instructions} onChange={set("instructions")} />
         <div className="flex gap-2">
           <Button variant="primary" onClick={save}>{editing ? "Update treatment" : "Add treatment"}</Button>
@@ -79,13 +85,77 @@ export default function TreatmentMasterPage() {
           <Table head={canEdit ? ["Name", "Category", "Frequency", "Duration", "Rate", ""] : ["Name", "Category", "Frequency", "Duration", "Rate"]}>
             {list.map(x => (
               <tr key={x.treatment_id}>
-                <Td>{x.name}</Td><Td>{x.category || "—"}</Td><Td>{x.default_frequency || "—"}</Td><Td>{x.default_duration || "—"}</Td><Td>{x.rate == null ? "—" : money(Number(x.rate))}</Td>
+                <Td>{x.name}</Td><Td>{x.category || "—"}</Td><Td>{x.default_frequency || "—"}</Td><Td>{x.default_duration || "—"}</Td><Td>{x.location_rate != null ? <>{money(Number(x.location_rate))} <span className="block text-xs text-muted">here · standard {x.rate == null ? "—" : money(Number(x.rate))}</span></> : x.rate == null ? "—" : money(Number(x.rate))}</Td>
                 {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button>{canDelete && <Button variant="danger" onClick={() => remove(x)}>Remove</Button>}</span></Td>}
               </tr>
             ))}
           </Table>
         ) : <Empty>No treatments in master catalogue.</Empty>}
       </Card>
+      <RoomsCard />
+      <ScalesCard />
     </>
+  );
+}
+
+/** The clinic's treatment rooms, chosen when a therapy session is booked (see the Room schedule). */
+function RoomsCard() {
+  const toast = useToast();
+  const { can } = useAuth();
+  const { data: rooms, error, reload } = useFetch<TreatmentRoom[]>("/api/rooms");
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [editing, setEditing] = useState<TreatmentRoom | null>(null);
+  const canEdit = can("treatments.write");
+
+  async function save() {
+    if (!name.trim()) return toast("Room name is required");
+    try {
+      const body = { name, description, sortOrder: editing?.sort_order ?? (rooms?.length ?? 0) };
+      if (editing) await api(`/api/rooms/${editing.room_id}`, { method: "PUT", body });
+      else await api("/api/rooms", { body });
+      toast(editing ? "Room updated" : "Room added");
+      setName(""); setDescription(""); setEditing(null);
+      reload();
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  }
+
+  async function remove(r: TreatmentRoom) {
+    if (!window.confirm(`Stop using "${r.name}"? Sessions already booked in it keep it.`)) return;
+    try {
+      await api(`/api/rooms/${r.room_id}`, { method: "PUT", body: { name: r.name, description: r.description, sortOrder: r.sort_order, active: false } });
+      toast("Room removed");
+      if (editing?.room_id === r.room_id) { setEditing(null); setName(""); setDescription(""); }
+      reload();
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  }
+
+  return (
+    <Card title="Treatment rooms">
+      {canEdit && (
+        <div className="mb-4 grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_2fr_auto]">
+          <TextField label={editing ? "Room name*" : "New room*"} value={name} onChange={setName} placeholder="e.g. Abhyanga room" />
+          <TextField label="Description" value={description} onChange={setDescription} placeholder="e.g. Droni table, steam box" />
+          <div className="my-2 flex gap-2">
+            <Button variant="primary" onClick={save}>{editing ? "Update room" : "Add room"}</Button>
+            {editing && <Button onClick={() => { setEditing(null); setName(""); setDescription(""); }}>Cancel</Button>}
+          </div>
+        </div>
+      )}
+      {error ? <Empty>Could not load: {error}</Empty> : rooms === null ? <Empty>Loading…</Empty> : rooms.length ? (
+        <Table head={canEdit ? ["Room", "Description", ""] : ["Room", "Description"]}>
+          {rooms.map(r => (
+            <tr key={r.room_id}>
+              <Td>{r.name}</Td><Td>{r.description || "—"}</Td>
+              {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => { setEditing(r); setName(r.name); setDescription(r.description ?? ""); }}>Edit</Button><Button variant="danger" onClick={() => remove(r)}>Remove</Button></span></Td>}
+            </tr>
+          ))}
+        </Table>
+      ) : <Empty>No treatment rooms yet.</Empty>}
+    </Card>
   );
 }

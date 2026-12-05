@@ -4,7 +4,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const normalized = value => String(value ?? '').trim().toLowerCase();
 
-export async function dispensePrescription(client, prescriptionId, items, userId) {
+export async function dispensePrescription(client, prescriptionId, items, userId, locationId = null) {
   const rx = (await client.query(`SELECT prescription_id,patient_id,prescription_no,status FROM prescriptions
     WHERE prescription_id=$1 FOR UPDATE`, [prescriptionId])).rows[0];
   if (!rx || rx.status !== 'ISSUED') fail(409, 'This prescription was already dispensed or does not exist');
@@ -34,6 +34,7 @@ export async function dispensePrescription(client, prescriptionId, items, userId
   for (const item of items) {
     const batch = stock.get(item.stockId), medicine = byId.get(item.prescriptionMedicineId);
     if (!batch || !batch.active) fail(409, 'A selected stock batch is no longer available');
+    if (locationId && batch.location_id !== locationId) fail(409, 'A selected stock batch is held at another location');
     if (batch.expired) fail(409, 'Expired stock cannot be dispensed');
     if (normalized(batch.medicine_name) !== normalized(medicine.medicine_name) ||
         (medicine.form && normalized(batch.form) !== normalized(medicine.form)))

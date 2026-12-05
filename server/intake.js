@@ -255,8 +255,8 @@ export function registerIntake({ app, pool, auth, audit, storageDir }) {
     } else {
       if (!req.auth.permissions.includes('patients.register')) fail(403, 'Insufficient permission');
       patient = (await c.query(
-        `INSERT INTO patients(name,dob,phone,email,address,referral,registration_user) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-        [answers.name, answers.dob || null, answers.phone || null, answers.email || null, address || null, answers.referredBy || null, req.auth.user_id])).rows[0];
+        `INSERT INTO patients(name,dob,phone,email,address,referral,registration_user,location_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [answers.name, answers.dob || null, answers.phone || null, answers.email || null, address || null, answers.referredBy || null, req.auth.user_id, req.auth.location_id])).rows[0];
       await audit(req, 'CREATE_PATIENT', 'patients', patient.patient_id, patient.patient_id, { uhid: patient.uhid, source: 'intake form' });
     }
     const id = patient.patient_id;

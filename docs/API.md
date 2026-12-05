@@ -1,0 +1,372 @@
+# API reference
+
+_Generated 2026-12-05 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+
+All endpoints are under `/api` and take and return JSON. Sign in with `POST /api/auth/login` and send the returned token as `Authorization: Bearer <token>`.
+
+The session carries the chosen clinic location; location-specific lists (appointments, stock, invoices…) are filtered to it.
+
+Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an `X-Request-Id` header; server errors are logged with it (System health).
+
+"Access" is the permission needed (see PERMISSIONS.md); "signed in" means any staff session. Patient data reads and every change are written to the audit log.
+
+
+## alerts
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| PATCH | `/api/alerts/:id` | `chart.write` | PATCH /api/alerts/:id { active: false, resolution } resolves; { active: true } brings it back. |
+| GET | `/api/alerts/active` | `clinical.read` | GET /api/alerts/active: active red flags of patients seen at this location (or registered there), critical first. |
+
+## appointments
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/appointments` | `appointments.read` | Every appointment starting in [from, to) for the calendar view (all statuses; the UI fades cancelled ones). |
+| PUT | `/api/appointments/:id` | `appointments.write` |  |
+| GET | `/api/appointments/:id/history` | `appointments.read` |  |
+
+## assessment-scales
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/assessment-scales` | `clinical.read` | GET /api/assessment-scales (?all=1 includes retired ones) |
+| POST | `/api/assessment-scales` | `templates.write` |  |
+| PUT | `/api/assessment-scales/:id` | `templates.write` | PUT /api/assessment-scales/:id: edit, or { active: false } to retire / { active: true } to bring back. |
+
+## audit
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/audit` | `audit.read` | Filters: ?q= (user, action, table or record), ?action=, ?from=YYYY-MM-DD, ?to=YYYY-MM-DD, ?limit= (default 500, max 5000 for export). |
+| POST | `/api/audit/print` | signed in | POST /api/audit/print { kind, recordId?, patientId?, title? }: written whenever something is printed. |
+
+## auth
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| POST | `/api/auth/change-password` | signed in |  |
+| POST | `/api/auth/location` | signed in | POST /api/auth/location { locationId }: switch the signed-in session to another of the user's locations. |
+| POST | `/api/auth/login` | signed in |  |
+| POST | `/api/auth/logout` | signed in |  |
+| POST | `/api/auth/verify-password` | signed in | Re-checks the signed-in user's password, e.g. before a tablet handed to a patient returns to the EPR. Shares the failed-login throttle so it cannot be used to guess passwords. |
+
+## billing
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| PUT | `/api/billing/:id` | `billing.write` |  |
+| PUT | `/api/billing/:id/fiscal` | `billing.write` | The fiscal invoice issued for this pre-invoice in the clinic's fiscal software (number, IKOF, JIKR). |
+| POST | `/api/billing/:id/payments` | `billing.write` | POST /api/billing/:id/payments { amount, method, reference? }: money received; the invoice is paid once nothing is owed. |
+| GET | `/api/billing/:id/receipts` | `billing.read` | GET /api/billing/:id/receipts: payments and refunds of one invoice. |
+| POST | `/api/billing/:id/refunds` | `billing.refund` | POST /api/billing/:id/refunds { amount, method, reason }: money paid back (Finance only), at most what was paid. |
+| GET | `/api/billing/catalog` | `billing.write` | Price list for the invoice pick-lists: treatments (consultations included) at their fixed rate, and medicines at their selling price (one entry per medicine; the newest priced batch wins). Read-only, for whoever writes invoices. |
+| GET | `/api/billing/invoices` | `billing.read` | All invoices across patients (with totals) for Finance and Management; ?status=OPEN\|PAID\|VOID, ?q= invoice no., patient name or UHID. |
+
+## client-errors
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| POST | `/api/client-errors` | signed in |  |
+
+## documents
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/documents/:id/download` | `documents.read` |  |
+
+## exam-templates
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/exam-templates` | `clinical.read` |  |
+| POST | `/api/exam-templates` | `templates.write` |  |
+
+## finance
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/finance/daily` | `billing.read` | GET /api/finance/daily?date=YYYY-MM-DD: the day's payments and refunds at this location, with totals per method. |
+| GET | `/api/finance/summary` | `reports.read` | GET /api/finance/summary?from=&to=: invoiced, received, refunded and owed at this location, by category and month. |
+
+## health
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/health` | public |  |
+
+## herbal-products
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/herbal-products` | `products.read` |  |
+| POST | `/api/herbal-products` | `products.write` |  |
+| DELETE | `/api/herbal-products/:id` | `products.write` |  |
+| PUT | `/api/herbal-products/:id` | `products.write` |  |
+
+## intake-forms
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| POST | `/api/intake-forms` | `intake.write` | POST /api/intake-forms  { patientId?, answers, signature } Without patientId a new patient is registered from the answers (needs patients.register as well). |
+
+## locations
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/locations` | signed in | GET /api/locations: the active locations (?all=1, for administrators: also those no longer in use, with staff counts). |
+| POST | `/api/locations` | `users.manage` |  |
+| PUT | `/api/locations/:id` | `users.manage` | PUT /api/locations/:id  { name, code, address, country, active } |
+
+## me
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/me` | signed in |  |
+
+## other
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/healthz` | public |  |
+
+## patient-programmes
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| PATCH | `/api/patient-programmes/:id` | `sessions.write` | PATCH /api/patient-programmes/:id { status: 'COMPLETED' \| 'CANCELLED', notes? } Cancelling also cancels the sessions not yet given; completing leaves any still planned as they are. |
+
+## patients
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/patients` | `patients.view` |  |
+| POST | `/api/patients` | `patients.register` |  |
+| GET | `/api/patients/:id` | `patients.view` |  |
+| PATCH | `/api/patients/:id` | `patients.register` |  |
+| PATCH | `/api/patients/:id/${resource}/:recordId` | signed in |  |
+| GET | `/api/patients/:id/administrations` | `clinical.read` |  |
+| POST | `/api/patients/:id/administrations` | `chart.write` |  |
+| GET | `/api/patients/:id/alerts` | `patients.view` |  |
+| POST | `/api/patients/:id/alerts` | `chart.write` |  |
+| GET | `/api/patients/:id/allergies` | `allergies.read` |  |
+| POST | `/api/patients/:id/allergies` | `allergies.write` |  |
+| POST | `/api/patients/:id/appointments` | `appointments.write` |  |
+| GET | `/api/patients/:id/billable` | `billing.write` | What this patient received since their last invoice, so it can be added to a new invoice in one step: medicines handed over at the pharmacy and completed therapy sessions, each with its current rate. |
+| GET | `/api/patients/:id/billing` | `billing.read` |  |
+| POST | `/api/patients/:id/billing` | `billing.write` |  |
+| GET | `/api/patients/:id/care-plans` | `clinical.read` |  |
+| POST | `/api/patients/:id/care-plans` | `chart.write` |  |
+| POST | `/api/patients/:id/clinical-records` | `clinical.write` |  |
+| GET | `/api/patients/:id/contacts` | `contacts.read` |  |
+| POST | `/api/patients/:id/contacts` | `contacts.write` |  |
+| GET | `/api/patients/:id/corrections` | `patients.view` |  |
+| GET | `/api/patients/:id/discharge` | `clinical.read` |  |
+| POST | `/api/patients/:id/discharge` | `discharge.write` |  |
+| POST | `/api/patients/:id/discharge-summaries` | `discharge.write` |  |
+| GET | `/api/patients/:id/documents` | `documents.read` |  |
+| POST | `/api/patients/:id/documents` | `documents.write` |  |
+| GET | `/api/patients/:id/encounters` | `clinical.read` |  |
+| POST | `/api/patients/:id/encounters` | `chart.write` |  |
+| POST | `/api/patients/:id/encounters/:recordId/close` | `chart.write` |  |
+| GET | `/api/patients/:id/exams` | `clinical.read` |  |
+| POST | `/api/patients/:id/exams` | `chart.write` |  |
+| GET | `/api/patients/:id/export` | `users.manage` |  |
+| GET | `/api/patients/:id/investigations` | `clinical.read` |  |
+| POST | `/api/patients/:id/investigations` | `chart.write` |  |
+| POST | `/api/patients/:id/letters` | `discharge.write` |  |
+| GET | `/api/patients/:id/medication-reconciliation` | `medrec.read` |  |
+| POST | `/api/patients/:id/medication-reconciliation` | `chart.write` |  |
+| GET | `/api/patients/:id/outcomes` | `clinical.read` |  |
+| POST | `/api/patients/:id/outcomes` | `outcomes.write` | A score on a standard scale (scaleId: domain, name and unit come from the scale and the score must be in its range), or a free-text outcome (domain required). Optional: timepoint, patient-reported, the session or review it belongs to. |
+| GET | `/api/patients/:id/portal-links` | `patients.view` |  |
+| POST | `/api/patients/:id/portal-links` | `patients.register` |  |
+| POST | `/api/patients/:id/prescriptions` | `prescriptions.write` |  |
+| POST | `/api/patients/:id/prescriptions/:recordId/cancel` | `prescriptions.write` |  |
+| POST | `/api/patients/:id/prescriptions/:recordId/shipping-documents` | `products.read` | POST /api/patients/:id/prescriptions/:recordId/shipping-documents { date?, sinceYear?, days, distributor?, items: [{ lineId, quantity, mfgDate?, bestBefore? }] } |
+| GET | `/api/patients/:id/privacy` | `patients.view` |  |
+| PUT | `/api/patients/:id/privacy` | `patients.register` |  |
+| GET | `/api/patients/:id/problems` | `clinical.read` |  |
+| POST | `/api/patients/:id/problems` | `chart.write` |  |
+| GET | `/api/patients/:id/programmes` | `clinical.read` | ── A patient's programmes ────────────────────────────────────────────────── |
+| POST | `/api/patients/:id/programmes` | `sessions.write` | POST /api/patients/:id/programmes { programmeId, startDate, therapistId?, price?, notes? } Books every therapy of the programme. A room or therapist that is taken (or blocked) at that time is left empty on that session and reported back, so the booking never fails half-way and the gaps can be fixed  |
+| GET | `/api/patients/:id/progress` | `clinical.read` | GET /api/patients/:id/progress: every scored scale with its scores over time, baseline, latest and the change. |
+| GET | `/api/patients/:id/referrals` | `clinical.read` |  |
+| POST | `/api/patients/:id/referrals` | `chart.write` |  |
+| GET | `/api/patients/:id/reviews` | `clinical.read` | GET /api/patients/:id/reviews: the patient's review points with how many scores were recorded at each. |
+| POST | `/api/patients/:id/reviews` | `outcomes.write` | POST /api/patients/:id/reviews { startDate, weeks?: number[], enrolmentId? } plans the reviews from a start date; or { dueDate, label } adds a single review. |
+| GET | `/api/patients/:id/timeline` | `clinical.read` |  |
+| GET | `/api/patients/:id/treatment-sessions` | `clinical.read` |  |
+| POST | `/api/patients/:id/treatment-sessions` | `sessions.write` |  |
+| GET | `/api/patients/export` | `users.manage` | GET /api/patients/export  -> CSV (UTF-8 with BOM so Excel shows č, ć, đ, š, ž), the same columns the import reads. |
+| POST | `/api/patients/import` | `users.manage` | POST /api/patients/import  { rows: [{ uhid?, name, dob?, sex?, phone?, … }], dryRun?: boolean, skipDuplicates?: boolean } dryRun checks the rows and changes nothing; otherwise every row without an error is imported in one transaction. |
+
+## pharmacy
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/pharmacy/queue` | `pharmacy.write` | Prescriptions waiting to be dispensed, oldest first, with each patient's active allergies for the safety check. |
+| GET | `/api/pharmacy/stock` | `pharmacy.read` |  |
+| POST | `/api/pharmacy/stock` | `pharmacy.write` |  |
+| DELETE | `/api/pharmacy/stock/:id` | `pharmacy.write` |  |
+| PUT | `/api/pharmacy/stock/:id` | `pharmacy.write` |  |
+
+## portal
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| POST | `/api/portal/privacy` | public | POST /api/portal/privacy { token, privacy }: the patient sets their contact and data-sharing preferences. |
+| POST | `/api/portal/view` | public | POST /api/portal/view { token }: the patient's read-only summary (public; the private link's token is the credential). |
+
+## portal-links
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| DELETE | `/api/portal-links/:id` | `patients.register` |  |
+
+## prescriptions
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| POST | `/api/prescriptions/:id/dispense` | `pharmacy.write` |  |
+
+## programmes
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/programmes` | signed in | ── Templates ─────────────────────────────────────────────────────────────── |
+| POST | `/api/programmes` | `treatments.write` |  |
+| PUT | `/api/programmes/:id` | `treatments.write` | PUT /api/programmes/:id  (the same body as POST; { active: false } alone removes it from use) |
+
+## providers
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/providers` | `appointments.write` |  |
+
+## purchases
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/purchases` | `pharmacy.read` | GET /api/purchases?from=&to=: purchases received at this location, newest first, with their lines. |
+| POST | `/api/purchases` | `pharmacy.write` | POST /api/purchases { supplierId, purchaseDate, supplierReference, notes, items: [{ medicineName, batchNo, expiryDate, quantity, unit, unitCost, salePrice, form, strength, reorderLevel, stockId? }] }. Each line is added to the matching batch at this location (same medicine and batch number), or beco |
+
+## reception
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/reception/followups` | `appointments.read` |  |
+
+## reports
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/reports/kpis` | `reports.read` |  |
+| GET | `/api/reports/pharmacy` | `pharmacy.read` | GET /api/reports/pharmacy?from=&to=: stock value and expiry now, purchases and dispensing in the period. |
+
+## resource-blocks
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/resource-blocks` | `appointments.read` | Availability: times a room (maintenance, cleaning) or a therapist (leave, training) cannot be booked. GET /api/resource-blocks?date=YYYY-MM-DD |
+| POST | `/api/resource-blocks` | `sessions.write` | POST /api/resource-blocks { roomId \| userId, dateFrom, dateTo?, startTime?, endTime?, reason } One block per day from dateFrom to dateTo (at most 60 days), so leave of several days is one step. |
+| DELETE | `/api/resource-blocks/:id` | `sessions.write` |  |
+
+## reviews
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| PATCH | `/api/reviews/:id` | `outcomes.write` | PATCH /api/reviews/:id { status?, notes?, dueDate? } |
+| GET | `/api/reviews/due` | `appointments.read` | GET /api/reviews/due?days=14: reviews still to do at this location, overdue first. |
+
+## rooms
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/rooms` | signed in | GET /api/rooms (?all=1 includes rooms no longer in use) |
+| POST | `/api/rooms` | `treatments.write` |  |
+| PUT | `/api/rooms/:id` | `treatments.write` |  |
+
+## settings
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/settings/invoice` | `billing.read` |  |
+| PUT | `/api/settings/invoice` | `users.manage` |  |
+| DELETE | `/api/settings/invoice/location` | `users.manage` | DELETE /api/settings/invoice/location: this location goes back to the clinic-wide seller details. |
+| GET | `/api/settings/patient-number` | `patients.view` |  |
+| PUT | `/api/settings/patient-number` | `users.manage` |  |
+| GET | `/api/settings/prescription` | `prescriptions.read` |  |
+| PUT | `/api/settings/prescription` | `users.manage` |  |
+| GET | `/api/settings/reviews` | `clinical.read` | Review schedule (weeks after the start of treatment). |
+| PUT | `/api/settings/reviews` | `users.manage` |  |
+
+## stats
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/stats/patients` | `patients.view` | Registration counts for the dashboard, computed over all patients (the directory list is capped at 100). |
+
+## suppliers
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/suppliers` | `pharmacy.read` |  |
+| POST | `/api/suppliers` | `pharmacy.write` |  |
+| PUT | `/api/suppliers/:id` | `pharmacy.write` | PUT /api/suppliers/:id: edit, or { active } alone to stop / resume using the supplier. |
+
+## system
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/system/health` | `users.manage` |  |
+
+## therapists
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/therapists` | signed in | GET /api/therapists: staff at this location who can be booked as the therapist of a session. |
+
+## therapy-schedule
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/therapy-schedule` | `appointments.read` | GET /api/therapy-schedule?date=YYYY-MM-DD: every therapy session of the day, with patient, room and therapist. |
+
+## treatment-master
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/treatment-master` | `treatments.read` | rate is the standard price; location_rate is this location's own price, when it has one. |
+| POST | `/api/treatment-master` | `treatments.write` |  |
+| DELETE | `/api/treatment-master/:id` | `treatments.delete` |  |
+| PUT | `/api/treatment-master/:id` | `treatments.write` |  |
+| PUT | `/api/treatment-master/:id/location-price` | `treatments.write` | PUT /api/treatment-master/:id/location-price { rate }: this location's own price; rate null/empty goes back to the standard rate. |
+
+## treatment-sessions
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| PATCH | `/api/treatment-sessions/:id` | `sessions.write` | PATCH /api/treatment-sessions/:id: change a planned session (move it, change room or therapist, cancel it, or record it as done). Completed and cancelled sessions are part of the record and stay as they are. |
+
+## users
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/users` | `users.manage` |  |
+| POST | `/api/users` | `users.manage` |  |
+| PUT | `/api/users/:id` | `users.manage` |  |
+| PUT | `/api/users/:id/locations` | `users.manage` | PUT /api/users/:id/locations { locationIds: [...] }: where a staff member works. |
+| POST | `/api/users/:id/reset-password` | `users.manage` |  |
+
+## Waflo connector API
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/integration/v1/appointments/:id` | connector key (Waflo) |  |
+| GET | `/api/integration/v1/doctors` | connector key (Waflo) |  |
+| GET | `/api/integration/v1/doctors/:id/slots` | connector key (Waflo) |  |
+| GET | `/api/integration/v1/events` | connector key (Waflo) |  |
+| GET | `/api/integration/v1/health` | connector key (Waflo) |  |
+| GET | `/api/integration/v1/patients/lookup` | connector key (Waflo) |  |
+| GET | `/api/integration/v1/services` | connector key (Waflo) |  |

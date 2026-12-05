@@ -31,6 +31,8 @@
     "products.read",
     "products.write",
     "integration.manage",
+    "billing.refund",
+    "reports.read",
     "users.manage",
     "audit.read"
   ],
@@ -45,6 +47,7 @@
     "pharmacy.read",
     "treatments.read",
     "products.read",
+    "reports.read",
     "audit.read"
   ],
   "DOCTOR": [
@@ -235,7 +238,9 @@
   "FINANCE": [
     "patients.view",
     "billing.read",
-    "billing.write"
+    "billing.write",
+    "billing.refund",
+    "reports.read"
   ],
   "MANAGER": [
     "patients.view",
@@ -246,6 +251,7 @@
     "treatments.read",
     "products.read",
     "integration.manage",
+    "reports.read",
     "audit.read"
   ],
   "AUDITOR": [

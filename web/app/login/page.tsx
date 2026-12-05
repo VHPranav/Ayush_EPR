@@ -1,5 +1,5 @@
 "use client";
-import { Eye, EyeOff, ScrollText, ShieldCheck, Stethoscope } from "lucide-react";
+import { Eye, EyeOff, MapPin, ScrollText, ShieldCheck, Stethoscope } from "lucide-react";
 import Image from "next/image";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
@@ -71,7 +71,8 @@ export default function LoginPage() {
   }, []);
 
   useEffect(() => {
-    if (!(ready && user)) return;
+    // Signed in: go on, unless the location is still to be chosen (shown below).
+    if (!(ready && user) || user.chooseLocation) return;
     let back = "/dashboard";
     try {
       const p = sessionStorage.getItem(EXPIRED_KEY);
@@ -110,7 +111,7 @@ export default function LoginPage() {
         </div>
 
         <div className="flex flex-1 items-center justify-center py-10">
-          <form onSubmit={submit} className="w-full max-w-[400px]">
+          {user?.chooseLocation ? <LocationChoice /> : <form onSubmit={submit} className="w-full max-w-[400px]">
             {DEMO ? (<>
               <h1 className="m-0 text-center text-[30px] font-semibold tracking-tight text-ink">Ayush EPR demo</h1>
               <p className="mb-2 mt-2 text-center text-sm text-muted">No sign-in needed. Pick a role to explore.</p>
@@ -155,7 +156,7 @@ export default function LoginPage() {
               {DEMO ? "Demo build: use the role cards below, or any username above with the password demo." : "Forgot your password? Ask your administrator to reset it."}
             </p>
             </>)}
-          </form>
+          </form>}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
@@ -192,6 +193,44 @@ export default function LoginPage() {
           </ul>
         </div>
       </aside>
+    </div>
+  );
+}
+
+/** After signing in, a user who works at more than one location picks where they are working today. */
+function LocationChoice() {
+  const { user, setLocation, logout } = useAuth();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  async function choose(id: string) {
+    setBusy(id);
+    setError("");
+    try {
+      await setLocation(id);
+    } catch (err) {
+      setError(errMsg(err));
+      setBusy(null);
+    }
+  }
+  return (
+    <div className="w-full max-w-[400px]">
+      <h1 className="m-0 text-center text-[30px] font-semibold tracking-tight text-ink">Where are you working?</h1>
+      <p className="mb-8 mt-2 text-center text-sm text-muted">Hello {user?.name}. Choose the location for this session; you can change it later from the top bar.</p>
+      <div className="space-y-3">
+        {(user?.locations ?? []).map(l => (
+          <button key={l.id} type="button" disabled={!!busy} onClick={() => choose(l.id)}
+            className="flex w-full items-center gap-3 rounded-2xl border border-line bg-white px-4 py-4 text-left shadow-xs transition hover:border-brand hover:bg-brand-soft disabled:opacity-60">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand"><MapPin size={20} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold text-ink">{l.name}</span>
+              <span className="block text-xs text-muted">{l.code}</span>
+            </span>
+            {busy === l.id && <span className="text-sm text-muted">Opening…</span>}
+          </button>
+        ))}
+      </div>
+      {error && <div role="alert" className="mt-4 rounded-xl bg-danger-soft px-4 py-3 text-sm font-medium text-danger">{error}</div>}
+      <button type="button" onClick={() => logout()} className="mx-auto mt-6 block text-sm text-muted hover:text-ink hover:underline">Sign out</button>
     </div>
   );
 }

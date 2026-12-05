@@ -14,7 +14,7 @@ import { errMsg, fmtDateTime } from "@/lib/format";
 import { generatePassword, MIN_PASSWORD } from "@/lib/password";
 import { ROLE_INFO, ROLE_ORDER, roleLabel } from "@/lib/roles";
 import { useToast } from "@/lib/toast";
-import type { ManagedUser } from "@/lib/types";
+import type { LocationRecord, ManagedUser } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 
 type Dialog =
@@ -26,6 +26,10 @@ type Dialog =
 export default function UsersPage() {
   const { user: me } = useAuth();
   const { data, loading, error, reload } = useFetch<ManagedUser[]>("/api/users");
+  const { data: locations } = useFetch<LocationRecord[]>("/api/locations");
+  // With a single location there is nothing to choose, so the column and the checkboxes stay hidden.
+  const multi = (locations?.length ?? 0) > 1;
+  const locationNames = (u: ManagedUser) => (locations ?? []).filter(l => u.location_ids?.includes(l.location_id)).map(l => l.name);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const close = () => setDialog(null);
   const done = () => { close(); reload(); };
@@ -39,7 +43,7 @@ export default function UsersPage() {
       />
       <Card>
         {error ? <Empty>Could not load users: {error}</Empty> : loading ? <Empty>Loading…</Empty> : data?.length ? (
-          <Table head={["User", "Roles", "Status", "Last sign-in", ""]}>
+          <Table head={["User", "Roles", ...(multi ? ["Locations"] : []), "Status", "Last sign-in", ""]}>
             {data.map(u => (
               <tr key={u.user_id}>
                 <Td>
@@ -54,6 +58,7 @@ export default function UsersPage() {
                 <Td>
                   <div className="flex flex-wrap gap-1.5">{u.roles.map(r => <Pill key={r} tone={ROLE_TONE[r] ?? "gray"}>{roleLabel(r)}</Pill>)}</div>
                 </Td>
+                {multi && <Td><span className="text-sm">{u.roles.includes("SUPER_ADMIN") ? "All (administrator)" : locationNames(u).join(", ") || "—"}</span></Td>}
                 <Td>
                   <div className="flex flex-wrap gap-1.5">
                     <Pill tone={u.active ? "green" : "gray"}>{u.active ? "Active" : "Deactivated"}</Pill>
@@ -132,6 +137,11 @@ function UserForm({ dialog, onClose, onSaved }: { dialog: Extract<Dialog, { kind
   const [name, setName] = useState(editing?.display_name ?? "");
   const [password, setPassword] = useState("");
   const [roles, setRoles] = useState<string[]>(editing?.roles ?? []);
+  const { data: allLocations } = useFetch<LocationRecord[]>("/api/locations");
+  const [locationIds, setLocationIds] = useState<string[] | null>(editing?.location_ids ?? null);
+  // New users start at the main location; the boxes only show when there is more than one location.
+  const chosenLocations = locationIds ?? (allLocations ?? []).filter(l => l.is_default).map(l => l.location_id);
+  const toggleLocation = (id: string) => setLocationIds(() => (chosenLocations.includes(id) ? chosenLocations.filter(x => x !== id) : [...chosenLocations, id]));
   const [busy, setBusy] = useState(false);
   const toggle = (r: string) => setRoles(rs => (rs.includes(r) ? rs.filter(x => x !== r) : [...rs, r]));
 
@@ -140,10 +150,14 @@ function UserForm({ dialog, onClose, onSaved }: { dialog: Extract<Dialog, { kind
     if (!roles.length) return toast("Choose at least one role");
     if (!editing && !/^[a-z0-9][a-z0-9._-]{2,31}$/i.test(username)) return toast("Username: 3–32 letters, numbers, dot, dash or underscore");
     if (!editing && password.length < MIN_PASSWORD) return toast(`Password must be at least ${MIN_PASSWORD} characters`);
+    if ((allLocations?.length ?? 0) > 1 && !chosenLocations.length) return toast("Choose at least one location");
     setBusy(true);
     try {
-      if (editing) await api(`/api/users/${editing.user_id}`, { method: "PUT", body: { displayName: name, roles } });
-      else await api("/api/users", { body: { username, displayName: name, password, roles } });
+      if (editing) {
+        await api(`/api/users/${editing.user_id}`, { method: "PUT", body: { displayName: name, roles } });
+        const before = [...(editing.location_ids ?? [])].sort().join(), after = [...chosenLocations].sort().join();
+        if (before !== after && chosenLocations.length) await api(`/api/users/${editing.user_id}/locations`, { method: "PUT", body: { locationIds: chosenLocations } });
+      } else await api("/api/users", { body: { username, displayName: name, password, roles, locationIds: chosenLocations } });
       toast(editing ? "User updated" : "User created");
       onSaved();
     } catch (e) {
@@ -181,6 +195,24 @@ function UserForm({ dialog, onClose, onSaved }: { dialog: Extract<Dialog, { kind
           })}
         </div>
       </fieldset>
+
+      {(allLocations?.length ?? 0) > 1 && (
+        <fieldset className="mt-4 min-w-0 border-0 p-0">
+          <legend className="mb-1.5 text-sm font-medium text-ink-2">Works at</legend>
+          {roles.includes("SUPER_ADMIN") && <p className="mb-2 mt-0 text-xs text-muted">A Super Administrator may switch to every location; these are the ones they are listed and bookable at.</p>}
+          <div className="flex flex-wrap gap-2">
+            {allLocations!.map(l => {
+              const on = chosenLocations.includes(l.location_id);
+              return (
+                <label key={l.location_id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${on ? "border-brand bg-brand-soft" : "border-line hover:bg-subtle"}`}>
+                  <input type="checkbox" checked={on} onChange={() => toggleLocation(l.location_id)} className="h-4 w-4 accent-[var(--color-brand)]" />
+                  <span className="font-medium text-ink">{l.name}</span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+      )}
 
       <div className="sticky bottom-0 -mx-6 -mb-5 mt-5 flex justify-end gap-2 border-t border-line bg-white px-6 py-4">
         <Button onClick={onClose}>Cancel</Button>

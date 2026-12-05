@@ -39,6 +39,11 @@ export const session = {
     } catch {}
     emit();
   },
+  /** Replaces the stored user (e.g. after switching location) without closing the open patients. */
+  updateUser(user: unknown) {
+    try { sessionStorage.setItem(USER_KEY, JSON.stringify(user)); } catch {}
+    emit();
+  },
   clear() {
     try { sessionStorage.clear(); } catch {}
     emit();

@@ -7,7 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpenText, CalendarDays, ChevronDown, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
-  NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, type LucideIcon,
+  NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, TrendingUp, ShieldAlert, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDateEU } from "@/lib/format";
@@ -32,6 +32,8 @@ const MODULES: { href: string; label: string; icon: LucideIcon; perm: Perm; more
   { href: "/doctor", label: "Doctor", icon: Stethoscope, perm: "clinical.read" },
   { href: "/prescription", label: "Prescription", icon: FileText, perm: "prescriptions.read" },
   { href: "/sessions", label: "Therapy sessions", icon: Leaf, perm: "clinical.read" },
+  { href: "/progress", label: "Progress & reviews", icon: TrendingUp, perm: "clinical.read", more: true },
+  { href: "/safety", label: "Red flags & privacy", icon: ShieldAlert, perm: "patients.view", more: true },
   { href: "/billing", label: "Billing", icon: Receipt, perm: "billing.read" },
   { href: "/documents", label: "Documents", icon: FolderOpen, perm: "documents.read" },
   { href: "/clinical", label: "Clinical modules", icon: ClipboardList, perm: "clinical.read", more: true },
@@ -119,7 +121,18 @@ function usePatientInfo() {
   const age = ageOf(p.dob);
   const openVisits = p.encounters?.filter(e => e.status === "OPEN") ?? [];
   const allergies = p.allergies?.filter((a, i, all) => all.findIndex(b => b.allergen.toLowerCase() === a.allergen.toLowerCase() && b.severity === a.severity) === i) ?? [];
-  return { p, age, openVisits, allergies };
+  return { p, age, openVisits, allergies, alerts: p.alerts ?? [] };
+}
+
+/** Active red flags: shown on every patient screen until resolved (Progress & safety page). */
+function RedFlagAlert({ alerts, className = "" }: { alerts: NonNullable<Patient["alerts"]>; className?: string }) {
+  if (!alerts.length) return null;
+  return (
+    <Link href="/safety" role="alert" className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-danger/40 bg-danger-soft px-3.5 py-2 text-sm text-danger hover:border-danger ${className}`}>
+      <b>Red flag{alerts.length === 1 ? "" : "s"}:</b>
+      {alerts.map(a => <span key={a.alert_id} className="font-medium">{a.severity === "WARNING" ? "⚠ " : ""}{a.title}</span>)}
+    </Link>
+  );
 }
 
 function AllergyAlert({ allergies, className = "" }: { allergies: NonNullable<Patient["allergies"]>; className?: string }) {
@@ -162,7 +175,7 @@ export function PatientHead() {
   const { can } = useAuth();
   const pathname = usePathname();
   if (!info) return null;
-  const { p, age, openVisits, allergies } = info;
+  const { p, age, openVisits, allergies, alerts } = info;
   const modules = MODULES.filter(m => can(m.perm));
   const main = modules.filter(m => !m.more);
   const more = modules.filter(m => m.more);
@@ -189,6 +202,7 @@ export function PatientHead() {
               <button type="button" onClick={close} aria-label="Close patient" title="Close patient" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink"><X size={17} /></button>
             </div>
           </div>
+          <RedFlagAlert alerts={alerts} className="mx-4 mb-2" />
           <AllergyAlert allergies={allergies} className="mx-4 mb-3" />
         </div>
         <nav aria-label="Patient pages" className="flex flex-wrap border-t border-line px-2 min-[1440px]:border-t-0">
@@ -261,7 +275,7 @@ export function PatientCard() {
   const info = usePatientInfo();
   const { close } = usePatient();
   if (!info) return null;
-  const { p, age, openVisits, allergies } = info;
+  const { p, age, openVisits, allergies, alerts } = info;
   const rows: [string, string | null | undefined][] = [
     ["Sex", p.sex], ["Age", age !== null ? `${age} years` : null], ["Date of birth", p.dob ? fmtDateEU(p.dob) : null],
     ["Phone", p.phone], ["Email", p.email], ["Address", p.address],
@@ -279,7 +293,8 @@ export function PatientCard() {
           <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand">{p.uhid}</span>
           {openVisits.length > 0 && <span className="rounded-md bg-good-soft px-2 py-0.5 text-xs font-medium text-good">Open visit: {openVisits.map(e => e.encounter_type).join(", ")}</span>}
         </div>
-        <AllergyAlert allergies={allergies} className="mt-4" />
+        <RedFlagAlert alerts={alerts} className="mt-4" />
+        <AllergyAlert allergies={allergies} className="mt-2" />
         <dl className="m-0 mt-4 space-y-2.5 border-t border-line pt-4 text-sm">
           {rows.map(([k, v]) => (
             <div key={k} className="grid grid-cols-[96px_1fr] gap-2">

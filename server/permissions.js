@@ -50,6 +50,10 @@ export const PERMISSIONS = {
   'products.write': [...DOCTORS, 'PHARMACIST'],
   // administration (Super Admin only: it is granted every permission)
   'integration.manage': ['MANAGER'],
+  // money back to a patient (Finance; Super Admin has every permission)
+  'billing.refund': ['FINANCE'],
+  // management dashboard and reports: revenue, receipts, utilisation, programmes, outcomes, KPIs
+  'reports.read': ['MANAGER', 'FINANCE', 'MEDICAL_DIRECTOR'],
   'users.manage': [],
   // governance
   'audit.read': ['AUDITOR', 'MANAGER', 'MEDICAL_DIRECTOR'],

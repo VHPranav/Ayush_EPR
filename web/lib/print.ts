@@ -1,6 +1,12 @@
+import { api } from "./api";
 import { currencySymbol } from "./format";
 import type { BillingAccount, BillingItem, InvoiceParty, InvoiceSeller, Patient, Prescription, PrescriptionSettings } from "./types";
 import { LABELS, prescriptionItems, segHtml, type Lang } from "./prescription-text";
+
+/** Records in the audit log that something was printed (who, what, for which patient). Never blocks printing. */
+export function logPrint(kind: "INVOICE" | "PRESCRIPTION" | "LABELS" | "REPORT", info: { recordId?: string; patientId?: string; title?: string } = {}) {
+  api("/api/audit/print", { body: { kind, ...info } }).catch(() => {});
+}
 
 /** Text for a CSS string literal (page footer), so a name cannot break out of the quotes. */
 const cssStr = (v: string) => v.replace(/[\\"\n<>]/g, c => (c === "\n" ? " " : `\\${c.charCodeAt(0).toString(16)} `));
@@ -19,6 +25,7 @@ const contactHtml = (line: string) => esc(line)
 export function printPrescription(patient: Patient, rx: Prescription, settings: PrescriptionSettings, lang: Lang = rx.language ?? "en") {
   const w = window.open("", "_blank", "width=900,height=1000");
   if (!w) return false;
+  logPrint("PRESCRIPTION", { recordId: rx.prescription_id, patientId: patient.patient_id });
   const t = settings[lang], L = LABELS[lang];
   const lines = (s: string) => s.split("\n").map(x => x.trim()).filter(Boolean);
   const head = lines(t.letterhead), doc = lines(t.doctor);
@@ -100,6 +107,7 @@ const vatLabel = (rate: number | string | null | undefined) => (rate === null ||
 export function printInvoice(patient: Patient, inv: BillingAccount, items: BillingItem[], fallbackSeller?: InvoiceSeller) {
   const w = window.open("", "_blank", "width=900,height=1000");
   if (!w) return false;
+  logPrint("INVOICE", { recordId: inv.id, patientId: patient.patient_id, title: inv.invoice_number });
   const s: InvoiceSeller = inv.seller ?? fallbackSeller ?? { name: "" };
   const b: InvoiceParty = inv.buyer ?? { name: patient.name, address: patient.address ?? "" };
   const issued = inv.issued_at ?? inv.created_at ?? inv.account_date ?? new Date().toISOString();
@@ -195,6 +203,25 @@ ${s.phone ? `<br>${esc(s.phone)} ☎` : ""}${s.email ? `<br>${esc(s.email)} ✉`
   <div>Važno!<br><br>Pri plaćanju kao vrijednost za polje "poziv na broj" obavezno unesite vrijednost: <b>${esc(inv.seq_no ?? inv.invoice_number)}</b></div>
 </div>
 ${fiscal ? `<div class="fiscal">Fiskalni račun: <b>${esc(inv.fiscal_number || "")}</b>${inv.fiscal_ikof ? ` · IKOF: ${esc(inv.fiscal_ikof)}` : ""}${inv.fiscal_jikr ? ` · JIKR: ${esc(inv.fiscal_jikr)}` : ""}</div>` : ""}
+<script>window.onload=()=>window.print()</script></body></html>`);
+  w.document.close();
+  return true;
+}
+
+/** A plain printed report (daily receipts, summaries): a title, a subtitle line and simple tables. Cells are escaped. */
+export function printReport(title: string, subtitle: string, sections: { heading?: string; head: string[]; rows: (string | number)[][]; foot?: (string | number)[] }[]) {
+  const w = window.open("", "_blank", "width=900,height=1000");
+  if (!w) return false;
+  logPrint("REPORT", { title: `${title} · ${subtitle}` });
+  const cell = (v: string | number, tag: "td" | "th") => `<${tag}${typeof v === "number" ? ' class="r"' : ""}>${esc(typeof v === "number" ? num(v) : v)}</${tag}>`;
+  const body = sections.map(s => `${s.heading ? `<h2>${esc(s.heading)}</h2>` : ""}<table><thead><tr>${s.head.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+<tbody>${s.rows.map(r => `<tr>${r.map(v => cell(v, "td")).join("")}</tr>`).join("") || `<tr><td colspan="${s.head.length}">Nothing recorded.</td></tr>`}</tbody>
+${s.foot ? `<tfoot><tr>${s.foot.map(v => cell(v, "th")).join("")}</tr></tfoot>` : ""}</table>`).join("");
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+body{font:12px/1.45 Arial,Helvetica,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0}h2{font-size:13px;margin:18px 0 6px}.sub{color:#555;margin:2px 0 12px}
+table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left}thead th{background:#f3f3f3}tfoot th{border-top:2px solid #111}.r{text-align:right}
+.cur{color:#555;font-size:11px;margin-top:14px}</style></head><body><h1>${esc(title)}</h1><div class="sub">${esc(subtitle)}</div>${body}
+<div class="cur">Amounts in ${esc(currencySymbol())}. Printed ${esc(dmyTime(new Date().toISOString()))}.</div>
 <script>window.onload=()=>window.print()</script></body></html>`);
   w.document.close();
   return true;

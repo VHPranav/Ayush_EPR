@@ -109,10 +109,10 @@ export function registerPatientImport({ app, pool, auth, audit }) {
     let allergies = 0;
     for (const { row } of good) {
       const p = (await c.query(
-        `INSERT INTO patients(uhid,name,dob,sex,phone,email,nationality,blood_group,insurance,emergency_contact,referral,primary_physician,address,registration_user,registered_at)
-         VALUES(COALESCE($1,generate_ayush_uhid()),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE($15::date::timestamptz,now())) RETURNING patient_id,uhid`,
+        `INSERT INTO patients(uhid,name,dob,sex,phone,email,nationality,blood_group,insurance,emergency_contact,referral,primary_physician,address,registration_user,registered_at,location_id)
+         VALUES(COALESCE($1,generate_ayush_uhid()),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE($15::date::timestamptz,now()),$16) RETURNING patient_id,uhid`,
         [row.uhid || null, row.name, row.dob || null, row.sex || null, row.phone || null, row.email || null, row.nationality || null, row.blood || null,
-          row.insurance || null, row.emergency || null, row.referral || null, row.physician || null, row.address || null, req.auth.user_id, row.registeredAt || null])).rows[0];
+          row.insurance || null, row.emergency || null, row.referral || null, row.physician || null, row.address || null, req.auth.user_id, row.registeredAt || null, req.auth.location_id])).rows[0];
       if (row.allergies) {
         await c.query(`INSERT INTO allergies(patient_id,allergen,reaction,recorded_by) VALUES($1,$2,$3,$4)`, [p.patient_id, row.allergies, 'Imported from the previous EPR', req.auth.user_id]);
         allergies++;

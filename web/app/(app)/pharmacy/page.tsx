@@ -7,6 +7,7 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import type { StockItem } from "@/lib/types";
 import { Button, Card, Empty, Grid, PageHead, Pill, Table, TextField, Td } from "@/components/ui";
+import { PharmacyReport, PurchasesView, SuppliersView } from "@/components/pharmacy-extras";
 
 const blank = { medicineName: "", form: "", strength: "", batchNo: "", expiryDate: "", quantity: "", unit: "", reorderLevel: "", supplier: "", location: "", salePrice: "" };
 
@@ -18,6 +19,7 @@ export default function PharmacyPage() {
   const [showForm, setShowForm] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<"all" | "low" | "expiring">("all");
+  const [tab, setTab] = useState<"stock" | "purchases" | "suppliers" | "report">("stock");
   // Wall-clock time can't be read during prerender, so "now" is set once mounted.
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => { const t = setTimeout(() => setNow(Date.now()), 0); return () => clearTimeout(t); }, []);
@@ -79,8 +81,18 @@ export default function PharmacyPage() {
       <PageHead
         title="Pharmacy Stock"
         subtitle={can("pharmacy.write") ? "Search, edit and remove stock. Low-stock and expiring items are flagged." : "Central stock database (read-only for your role)."}
-        actions={can("pharmacy.write") && !showForm && !editing ? <Button variant="primary" onClick={() => setShowForm(true)}>+ Add stock</Button> : undefined}
+        actions={tab === "stock" && can("pharmacy.write") && !showForm && !editing ? <Button variant="primary" onClick={() => setShowForm(true)}>+ Add stock</Button> : undefined}
       />
+      <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="View">
+        {([["stock", "Stock"], ["purchases", "Purchases"], ["suppliers", "Suppliers"], ["report", "Report"]] as const).map(([k, label]) => (
+          <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? "bg-brand text-white" : "bg-hover text-ink-2 hover:text-ink"}`}>{label}</button>
+        ))}
+      </div>
+      {tab === "purchases" && <PurchasesView onReceived={reload} />}
+      {tab === "suppliers" && <SuppliersView />}
+      {tab === "report" && <PharmacyReport />}
+      {tab === "stock" && <>
       {can("pharmacy.write") && (showForm || editing) && (
       <Card title={editing ? "Edit stock item" : "Add stock"}>
         <Grid cols={4}>
@@ -97,7 +109,7 @@ export default function PharmacyPage() {
         </Grid>
         <Grid cols={3}>
           <TextField label="Supplier" value={f.supplier} onChange={set("supplier")} />
-          <TextField label="Location" value={f.location} onChange={set("location")} />
+          <TextField label="Storage place (shelf)" value={f.location} onChange={set("location")} />
           <TextField label="Selling price per unit" type="number" min={0} step="0.01" value={f.salePrice} onChange={set("salePrice")} />
         </Grid>
         <div className="flex gap-2">
@@ -128,6 +140,7 @@ export default function PharmacyPage() {
           </Table>
         ) : <Empty>{stock.length ? "No stock matches your search or filter." : "No stock recorded."}</Empty>}
       </Card>
+      </>}
     </>
   );
 }

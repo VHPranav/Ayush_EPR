@@ -2,7 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { setBillingCurrency } from "./format";
 import { api, EXPIRED_KEY, session, UNAUTHORIZED_EVENT } from "./api";
-import type { LoginResponse, Perm, SessionUser } from "./types";
+import type { ClinicLocation, LoginResponse, Perm, SessionUser } from "./types";
 
 interface AuthState {
   user: SessionUser | null;
@@ -13,6 +13,8 @@ interface AuthState {
   hasRole: (...roles: string[]) => boolean;
   /** True when the signed-in user holds the permission (decided by the server, see server/permissions.js). */
   can: (perm: Perm) => boolean;
+  /** Moves the session to another of the user's locations. */
+  setLocation: (locationId: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -68,5 +70,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const can = useCallback((perm: Perm) => !!user?.permissions.includes(perm), [user]);
 
-  return <AuthContext.Provider value={{ user, ready, login, logout, hasRole, can }}>{children}</AuthContext.Provider>;
+  const setLocation = useCallback(async (locationId: string) => {
+    const r = await api<{ location: ClinicLocation; locations: ClinicLocation[] }>("/api/auth/location", { body: { locationId } });
+    if (user) session.updateUser({ ...user, location: r.location, locations: r.locations, chooseLocation: false });
+  }, [user]);
+
+  return <AuthContext.Provider value={{ user, ready, login, logout, hasRole, can, setLocation }}>{children}</AuthContext.Provider>;
 }

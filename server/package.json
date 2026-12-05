@@ -9,6 +9,7 @@
     "test": "node --test permissions.test.js patient-import.test.js",
     "smoke": "node role-smoke.mjs",
     "export:permissions": "node export-permissions.mjs",
+    "docs:generate": "node gen-docs.mjs",
     "test:integration": "node --test integration.test.js"
   },
   "dependencies": {

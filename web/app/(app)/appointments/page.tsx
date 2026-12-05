@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDateTime } from "@/lib/format";
@@ -26,6 +26,7 @@ export default function AppointmentsPage() {
   const [tab, setTab] = useState<"calendar" | "list">("calendar");
   const [booked, setBooked] = useState<{ id: string; text: string } | null>(null);
   const [onlyThis, setOnlyThis] = useState(true);
+  const [historyOf, setHistoryOf] = useState<string | null>(null);
   const rowRef = useRef<HTMLTableRowElement | null>(null);
   const confirmRef = useRef<HTMLDivElement | null>(null);
   // Minimum date for the picker. Wall-clock time can't be read during prerender, so it is set once mounted.
@@ -117,22 +118,60 @@ export default function AppointmentsPage() {
         {error ? <Empty>Could not load appointments: {error}</Empty> : list === null ? <Empty>Loading…</Empty> : shown.length ? (
           <Table head={[...(single ? ["Date/time"] : ["Date/time", "Patient", "UHID"]), "Type", "Doctor", "Reason", ...(can("appointments.write") ? [""] : [])]}>
             {shown.map((x, i) => (
-              <tr key={x.appointment_id ?? i} ref={x.appointment_id === booked?.id ? rowRef : undefined} className={x.appointment_id === booked?.id ? "[&>td]:bg-good-soft" : undefined}>
+              <Fragment key={x.appointment_id ?? i}>
+              <tr ref={x.appointment_id === booked?.id ? rowRef : undefined} className={x.appointment_id === booked?.id ? "[&>td]:bg-good-soft" : undefined}>
                 <Td>{fmtDateTime(x.appointment_at)}</Td>{!single && <><Td>{x.name}</Td><Td>{x.uhid}</Td></>}<Td>{x.type}</Td><Td>{x.provider_name || "—"}</Td><Td>{x.reason}</Td>
                 {can("appointments.write") && (
                   <Td>
                     <span className="flex gap-1.5">
                       <Button onClick={() => setStatus(x, "COMPLETED")}>Complete</Button>
                       <Button variant="danger" onClick={() => setStatus(x, "CANCELLED")}>Cancel</Button>
+                      {x.appointment_id && <Button onClick={() => setHistoryOf(h => h === x.appointment_id ? null : x.appointment_id!)}>{historyOf === x.appointment_id ? "Hide history" : "History"}</Button>}
                     </span>
                   </Td>
                 )}
               </tr>
+              {historyOf && historyOf === x.appointment_id && (
+                <tr><td colSpan={(single ? 1 : 3) + 3 + (can("appointments.write") ? 1 : 0)} className="px-4 pb-3"><AppointmentHistory id={historyOf} /></td></tr>
+              )}
+              </Fragment>
             ))}
           </Table>
         ) : <Empty>{onlyThis && patient ? "No upcoming appointments for this patient." : "No upcoming appointments."}</Empty>}
       </Card>
       </>}
     </>
+  );
+}
+
+interface AppointmentChange {
+  change_id: string; changed_at: string; changed_by_name: string | null; reason: string | null;
+  old_at: string | null; new_at: string | null; old_status: string | null; new_status: string | null;
+  old_duration: number | null; new_duration: number | null; old_provider_name: string | null; new_provider_name: string | null;
+  old_provider: string | null; new_provider: string | null;
+}
+
+/** Every change to one appointment (time, doctor, length, status), newest first, with who made it and why. */
+function AppointmentHistory({ id }: { id: string }) {
+  const { data, error } = useFetch<AppointmentChange[]>(`/api/appointments/${id}/history`);
+  if (error) return <div className="text-sm text-danger">Could not load the history: {error}</div>;
+  if (!data) return <div className="text-sm text-muted">Loading…</div>;
+  if (!data.length) return <div className="rounded-xl bg-subtle px-4 py-3 text-sm text-muted">No changes since it was booked.</div>;
+  return (
+    <div className="divide-y divide-line rounded-xl bg-subtle px-4">
+      {data.map(c => {
+        const parts: string[] = [];
+        if (c.old_at !== c.new_at) parts.push(`Moved from ${c.old_at ? fmtDateTime(c.old_at) : "—"} to ${c.new_at ? fmtDateTime(c.new_at) : "—"}`);
+        if (c.old_provider !== c.new_provider) parts.push(`Doctor ${c.old_provider_name ?? "any"} → ${c.new_provider_name ?? "any"}`);
+        if (c.old_duration !== c.new_duration) parts.push(`Length ${c.old_duration ?? "—"} → ${c.new_duration ?? "—"} min`);
+        if (c.old_status !== c.new_status) parts.push(`Status ${(c.old_status ?? "—").toLowerCase()} → ${(c.new_status ?? "—").toLowerCase()}`);
+        return (
+          <div key={c.change_id} className="py-2.5 text-sm">
+            <div className="font-medium text-ink">{parts.join(" · ") || "Changed"}</div>
+            <div className="text-xs text-muted">{fmtDateTime(c.changed_at)} · {c.changed_by_name ?? "Online booking sync"}{c.reason ? ` · ${c.reason}` : ""}</div>
+          </div>
+        );
+      })}
+    </div>
   );
 }

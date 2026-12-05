@@ -1,0 +1,176 @@
+// Retreats and multi-day programmes (e.g. a 7-day Panchakarma retreat): a template lists which therapies are given on
+// which days; enrolling a patient books all of those sessions on the room schedule at once. Attendance and completion
+// come from the sessions (done / missed / still planned).
+import { requirePerm } from './permissions.js';
+import { transactional } from './transaction.js';
+import { checkBooking, isUuid } from './therapy-rooms.js';
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const text = (v, max = 2000) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+const toMin = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const toTime = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const addDays = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+
+/** Checks a programme template from the request; returns { error } or { value }. */
+function readProgramme(b) {
+  const name = text(b.name, 150);
+  if (!name) return { error: 'Programme name is required' };
+  const days = Number(b.days);
+  if (!Number.isInteger(days) || days < 1 || days > 90) return { error: 'Number of days must be 1 to 90' };
+  let price = null;
+  if (b.price !== undefined && b.price !== null && String(b.price).trim() !== '') {
+    price = Number(b.price);
+    if (!Number.isFinite(price) || price < 0) return { error: 'Price is not valid' };
+  }
+  if (!Array.isArray(b.items) || !b.items.length) return { error: 'Add at least one therapy to the programme' };
+  if (b.items.length > 100) return { error: 'At most 100 therapy lines' };
+  const items = [];
+  for (const [i, it] of b.items.entries()) {
+    const line = `Line ${i + 1}`;
+    const treatmentName = text(it?.treatmentName, 200);
+    const dayFrom = Number(it?.dayFrom), dayTo = Number(it?.dayTo ?? it?.dayFrom), duration = Number(it?.durationMinutes);
+    if (!treatmentName) return { error: `${line}: choose the therapy` };
+    if (!Number.isInteger(dayFrom) || !Number.isInteger(dayTo) || dayFrom < 1 || dayTo < dayFrom || dayTo > days) return { error: `${line}: days must be within 1–${days}` };
+    if (!TIME.test(it?.startTime || '')) return { error: `${line}: give a start time` };
+    if (!Number.isInteger(duration) || duration < 5 || duration > 600) return { error: `${line}: duration must be 5–600 minutes` };
+    if (toMin(it.startTime) + duration >= 24 * 60) return { error: `${line}: the therapy must end before midnight` };
+    if (it.roomId && !isUuid(it.roomId)) return { error: `${line}: that room does not exist` };
+    items.push({ treatmentName, dayFrom, dayTo, startTime: it.startTime, duration, roomId: it.roomId || null });
+  }
+  return { value: { name, description: text(b.description), days, price, items } };
+}
+
+async function saveItems(c, programmeId, items) {
+  // Rooms must be at the programme's location. Returns an error message, or null once saved.
+  const roomIds = items.map(i => i.roomId).filter(Boolean);
+  const known = (await c.query('SELECT room_id FROM treatment_rooms WHERE room_id=ANY($1::uuid[]) AND location_id=(SELECT location_id FROM programmes WHERE programme_id=$2)', [roomIds, programmeId])).rows.map(r => r.room_id);
+  if (roomIds.some(id => !known.includes(id))) return 'A chosen room is not at this location';
+  await c.query('DELETE FROM programme_items WHERE programme_id=$1', [programmeId]);
+  for (const [i, it] of items.entries()) {
+    await c.query(`INSERT INTO programme_items(programme_id,treatment_name,day_from,day_to,start_time,duration_minutes,room_id,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [programmeId, it.treatmentName, it.dayFrom, it.dayTo, it.startTime, it.duration, it.roomId, i]);
+  }
+  return null;
+}
+
+const PROGRAMME_SELECT = `SELECT p.*, COALESCE((SELECT json_agg(json_build_object('item_id',i.item_id,'treatment_name',i.treatment_name,'day_from',i.day_from,'day_to',i.day_to,
+    'start_time',to_char(i.start_time,'HH24:MI'),'duration_minutes',i.duration_minutes,'room_id',i.room_id,'room_name',r.name) ORDER BY i.sort_order)
+    FROM programme_items i LEFT JOIN treatment_rooms r ON r.room_id=i.room_id WHERE i.programme_id=p.programme_id),'[]') AS items FROM programmes p`;
+
+export function registerProgrammes({ app, pool, auth, audit }) {
+  // ── Templates ───────────────────────────────────────────────────────────────
+  app.get('/api/programmes', auth, async (req, res) => {
+    const { rows } = await pool.query(`${PROGRAMME_SELECT} WHERE p.location_id=$1 ${req.query.all ? '' : 'AND p.active'} ORDER BY p.active DESC, lower(p.name)`, [req.auth.location_id]);
+    res.json(rows);
+  });
+
+  app.post('/api/programmes', auth, requirePerm('treatments.write'), transactional(pool, async (req, res, c) => {
+    const { error, value: v } = readProgramme(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const p = (await c.query('INSERT INTO programmes(name,description,days,price,location_id) VALUES($1,$2,$3,$4,$5) RETURNING programme_id', [v.name, v.description, v.days, v.price, req.auth.location_id])).rows[0];
+    const bad = await saveItems(c, p.programme_id, v.items);
+    if (bad) return res.status(400).json({ error: bad });
+    await audit(req, 'CREATE_PROGRAMME', 'programmes', p.programme_id);
+    res.status(201).json((await c.query(`${PROGRAMME_SELECT} WHERE p.programme_id=$1`, [p.programme_id])).rows[0]);
+  }));
+
+  // PUT /api/programmes/:id  (the same body as POST; { active: false } alone removes it from use)
+  app.put('/api/programmes/:id', auth, requirePerm('treatments.write'), transactional(pool, async (req, res, c) => {
+    const b = req.body || {};
+    if (b.active === false && b.name === undefined) {
+      const r = await c.query('UPDATE programmes SET active=false WHERE programme_id=$1 AND location_id=$2 RETURNING programme_id', [req.params.id, req.auth.location_id]);
+      if (!r.rowCount) return res.status(404).json({ error: 'Programme not found' });
+      await audit(req, 'REMOVE_PROGRAMME', 'programmes', req.params.id);
+      return res.json({ ok: true });
+    }
+    const { error, value: v } = readProgramme(b);
+    if (error) return res.status(400).json({ error });
+    const r = await c.query('UPDATE programmes SET name=$1,description=$2,days=$3,price=$4 WHERE programme_id=$5 AND active AND location_id=$6 RETURNING programme_id', [v.name, v.description, v.days, v.price, req.params.id, req.auth.location_id]);
+    if (!r.rowCount) return res.status(404).json({ error: 'Programme not found' });
+    const bad = await saveItems(c, req.params.id, v.items);
+    if (bad) return res.status(400).json({ error: bad });
+    await audit(req, 'UPDATE_PROGRAMME', 'programmes', req.params.id);
+    res.json((await c.query(`${PROGRAMME_SELECT} WHERE p.programme_id=$1`, [req.params.id])).rows[0]);
+  }));
+
+  // ── A patient's programmes ──────────────────────────────────────────────────
+  app.get('/api/patients/:id/programmes', auth, requirePerm('clinical.read'), async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT e.*, to_char(e.start_date,'YYYY-MM-DD') AS start_date, to_char(e.end_date,'YYYY-MM-DD') AS end_date, l.name AS location_name,
+              count(ts.id) FILTER (WHERE ts.status<>'CANCELLED')::int AS total,
+              count(ts.id) FILTER (WHERE ts.status='COMPLETED')::int AS completed,
+              count(ts.id) FILTER (WHERE ts.status='MISSED')::int AS missed,
+              count(ts.id) FILTER (WHERE ts.status='PLANNED')::int AS planned,
+              count(ts.id) FILTER (WHERE ts.status='PLANNED' AND ts.room_id IS NULL)::int AS without_room
+         FROM patient_programmes e JOIN locations l ON l.location_id=e.location_id LEFT JOIN treatment_sessions ts ON ts.enrolment_id=e.enrolment_id
+        WHERE e.patient_id=$1 GROUP BY e.enrolment_id, l.name ORDER BY e.start_date DESC, e.created_at DESC`, [req.params.id]);
+    await audit(req, 'VIEW_PATIENT_MODULE', 'patients', req.params.id, req.params.id, { module: 'programmes' });
+    res.json(rows);
+  });
+
+  // POST /api/patients/:id/programmes { programmeId, startDate, therapistId?, price?, notes? }
+  // Books every therapy of the programme. A room or therapist that is taken (or blocked) at that time is left empty on
+  // that session and reported back, so the booking never fails half-way and the gaps can be fixed on the schedule.
+  app.post('/api/patients/:id/programmes', auth, requirePerm('sessions.write'), transactional(pool, async (req, res, c) => {
+    const b = req.body || {};
+    if (!isUuid(b.programmeId)) return res.status(400).json({ error: 'Choose a programme' });
+    if (!DATE.test(b.startDate || '')) return res.status(400).json({ error: 'Choose a start date' });
+    if (b.therapistId && !isUuid(b.therapistId)) return res.status(400).json({ error: 'That therapist cannot be chosen' });
+    const p = (await c.query(`${PROGRAMME_SELECT} WHERE p.programme_id=$1 AND p.active AND p.location_id=$2`, [b.programmeId, req.auth.location_id])).rows[0];
+    if (!p) return res.status(404).json({ error: 'Programme not found' });
+    let price = p.price;
+    if (b.price !== undefined && b.price !== null && String(b.price).trim() !== '') {
+      price = Number(b.price);
+      if (!Number.isFinite(price) || price < 0) return res.status(400).json({ error: 'Price is not valid' });
+    }
+    const endDate = addDays(b.startDate, p.days - 1);
+    const e = (await c.query(
+      `INSERT INTO patient_programmes(patient_id,programme_id,name,start_date,end_date,price,notes,created_by,location_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       RETURNING *, to_char(start_date,'YYYY-MM-DD') AS start_date, to_char(end_date,'YYYY-MM-DD') AS end_date`,
+      [req.params.id, p.programme_id, p.name, b.startDate, endDate, price, text(b.notes), req.auth.user_id, req.auth.location_id])).rows[0];
+
+    const therapistId = b.therapistId || null;
+    const conflicts = [];
+    let booked = 0;
+    for (const it of p.items) {
+      for (let day = it.day_from; day <= it.day_to; day++) {
+        const slot = { sessionDate: addDays(b.startDate, day - 1), startTime: it.start_time, endTime: toTime(toMin(it.start_time) + it.duration_minutes), status: 'PLANNED', locationId: req.auth.location_id };
+        // Try the planned room and therapist; drop whichever is not free.
+        let roomId = it.room_id, tid = therapistId, problem = await checkBooking(c, { ...slot, roomId, therapistId: tid });
+        const notes = [];
+        if (problem && roomId && tid) {
+          const roomOnly = await checkBooking(c, { ...slot, roomId, therapistId: null });
+          if (!roomOnly) { notes.push(problem); tid = null; problem = null; }
+          else if (!(await checkBooking(c, { ...slot, roomId: null, therapistId: tid }))) { notes.push(roomOnly); roomId = null; problem = null; }
+        }
+        if (problem) { notes.push(problem); roomId = null; tid = null; }
+        await c.query(
+          `INSERT INTO treatment_sessions(patient_id,session_date,start_time,end_time,practitioner_id,status,room_id,therapist_id,enrolment_id,treatment_name,location_id)
+           VALUES($1,$2,$3,$4,$5,'PLANNED',$6,$7,$8,$9,$10)`,
+          [req.params.id, slot.sessionDate, slot.startTime, slot.endTime, req.auth.user_id, roomId, tid, e.enrolment_id, it.treatment_name, req.auth.location_id]);
+        booked++;
+        if (notes.length) conflicts.push({ date: slot.sessionDate, time: `${slot.startTime}–${slot.endTime}`, treatment: it.treatment_name, problem: notes.join('; ') });
+      }
+    }
+    await audit(req, 'ENROL_PROGRAMME', 'patient_programmes', e.enrolment_id, req.params.id, { programme: p.name, startDate: b.startDate, sessions: booked, conflicts: conflicts.length });
+    res.status(201).json({ enrolment: e, booked, conflicts });
+  }));
+
+  // PATCH /api/patient-programmes/:id { status: 'COMPLETED' | 'CANCELLED', notes? }
+  // Cancelling also cancels the sessions not yet given; completing leaves any still planned as they are.
+  app.patch('/api/patient-programmes/:id', auth, requirePerm('sessions.write'), transactional(pool, async (req, res, c) => {
+    const b = req.body || {};
+    if (!['COMPLETED', 'CANCELLED', 'ACTIVE'].includes(b.status)) return res.status(400).json({ error: 'Invalid programme status' });
+    const cur = (await c.query('SELECT * FROM patient_programmes WHERE enrolment_id=$1 FOR UPDATE', [req.params.id])).rows[0];
+    if (!cur) return res.status(404).json({ error: 'Programme not found' });
+    if (cur.location_id !== req.auth.location_id) return res.status(403).json({ error: 'This programme is at another location: switch to it to change the programme' });
+    if (cur.status === 'CANCELLED') return res.status(409).json({ error: 'This programme was cancelled' });
+    if (b.status === 'ACTIVE' && cur.status !== 'COMPLETED') return res.status(409).json({ error: 'Only a completed programme can be reopened' });
+    const r = (await c.query('UPDATE patient_programmes SET status=$1, notes=COALESCE($2,notes) WHERE enrolment_id=$3 RETURNING *', [b.status, text(b.notes), cur.enrolment_id])).rows[0];
+    let cancelled = 0;
+    if (b.status === 'CANCELLED') cancelled = (await c.query("UPDATE treatment_sessions SET status='CANCELLED' WHERE enrolment_id=$1 AND status='PLANNED'", [cur.enrolment_id])).rowCount;
+    await audit(req, 'UPDATE_PROGRAMME_ENROLMENT', 'patient_programmes', cur.enrolment_id, cur.patient_id, { status: b.status, cancelledSessions: cancelled });
+    res.json({ ...r, cancelledSessions: cancelled });
+  }));
+}
