@@ -2,12 +2,24 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { errMsg, fmtDate } from "@/lib/format";
+import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
-import type { StockItem } from "@/lib/types";
-import { Button, Card, Empty, Grid, PageHead, Pill, Table, TextField, Td } from "@/components/ui";
+import type { StockAdjustment, StockItem } from "@/lib/types";
+import { Button, Card, Empty, Field, Grid, PageHead, Pill, Select, Table, TextField, Td } from "@/components/ui";
 import { PharmacyReport, PurchasesView, SuppliersView } from "@/components/pharmacy-extras";
+
+/** Adjustment reasons: which way each one moves stock. BATCH_EDIT is recorded when a batch is edited. */
+const REASONS = {
+  EXPIRED: { label: "Expired — write-off", dir: "out" }, DAMAGED: { label: "Damaged — write-off", dir: "out" },
+  LOST: { label: "Lost / missing", dir: "out" }, RETURNED_TO_SUPPLIER: { label: "Returned to supplier", dir: "out" },
+  FOUND: { label: "Found in count", dir: "in" }, PATIENT_RETURN: { label: "Returned by patient", dir: "in" },
+  COUNT_CORRECTION: { label: "Stock count correction", dir: "either" }, OTHER: { label: "Other", dir: "either" },
+  BATCH_EDIT: { label: "Batch edited", dir: "either" },
+} as const;
+type Reason = keyof typeof REASONS;
+const CHOOSABLE = (Object.keys(REASONS) as Reason[]).filter(r => r !== "BATCH_EDIT");
+const blankAdj = { reason: "" as Reason | "", direction: "out" as "out" | "in", quantity: "", note: "" };
 
 const blank = { medicineName: "", form: "", strength: "", batchNo: "", expiryDate: "", quantity: "", unit: "", reorderLevel: "", supplier: "", location: "", salePrice: "" };
 
@@ -19,7 +31,9 @@ export default function PharmacyPage() {
   const [showForm, setShowForm] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<"all" | "low" | "expiring">("all");
-  const [tab, setTab] = useState<"stock" | "purchases" | "suppliers" | "report">("stock");
+  const [tab, setTab] = useState<"stock" | "adjustments" | "purchases" | "suppliers" | "report">("stock");
+  const [adjusting, setAdjusting] = useState<StockItem | null>(null);
+  const [adj, setAdj] = useState(blankAdj);
   // Wall-clock time can't be read during prerender, so "now" is set once mounted.
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => { const t = setTimeout(() => setNow(Date.now()), 0); return () => clearTimeout(t); }, []);
@@ -57,6 +71,28 @@ export default function PharmacyPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function startAdjust(x: StockItem) {
+    setAdjusting(x);
+    setAdj(blankAdj);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function saveAdjust() {
+    if (!adjusting) return;
+    if (!adj.reason) return toast("Choose a reason");
+    const qty = Number(adj.quantity);
+    if (!adj.quantity.trim() || !Number.isFinite(qty) || qty <= 0) return toast("Enter a positive quantity");
+    const dir = REASONS[adj.reason].dir === "either" ? adj.direction : REASONS[adj.reason].dir;
+    try {
+      await api(`/api/pharmacy/stock/${adjusting.stock_id}/adjust`, { body: { change: dir === "out" ? -qty : qty, reason: adj.reason, note: adj.note } });
+      toast(dir === "out" ? `${qty} removed from ${adjusting.medicine_name}` : `${qty} added to ${adjusting.medicine_name}`);
+      setAdjusting(null);
+      reload();
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  }
+
   async function remove(x: StockItem) {
     if (!window.confirm(`Remove ${x.medicine_name}${x.batch_no ? ` (batch ${x.batch_no})` : ""} from stock?`)) return;
     try {
@@ -84,13 +120,14 @@ export default function PharmacyPage() {
         actions={tab === "stock" && can("pharmacy.write") && !showForm && !editing ? <Button variant="primary" onClick={() => setShowForm(true)}>+ Add stock</Button> : undefined}
       />
       <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="View">
-        {([["stock", "Stock"], ["purchases", "Purchases"], ["suppliers", "Suppliers"], ["report", "Report"]] as const).map(([k, label]) => (
+        {([["stock", "Stock"], ["adjustments", "Adjustments"], ["purchases", "Purchases"], ["suppliers", "Suppliers"], ["report", "Report"]] as const).map(([k, label]) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? "bg-brand text-white" : "bg-hover text-ink-2 hover:text-ink"}`}>{label}</button>
         ))}
       </div>
       {tab === "purchases" && <PurchasesView onReceived={reload} />}
       {tab === "suppliers" && <SuppliersView />}
+      {tab === "adjustments" && <AdjustmentsView />}
       {tab === "report" && <PharmacyReport />}
       {tab === "stock" && <>
       {can("pharmacy.write") && (showForm || editing) && (
@@ -118,6 +155,27 @@ export default function PharmacyPage() {
         </div>
       </Card>
       )}
+      {can("pharmacy.write") && adjusting && (
+      <Card title={`Adjust stock — ${adjusting.medicine_name}${adjusting.batch_no ? ` · batch ${adjusting.batch_no}` : ""}`} aside={<Pill tone="gray">{adjusting.quantity} {adjusting.unit || "units"} now</Pill>}>
+        <Grid cols={4}>
+          <Field label="Reason*">
+            <Select value={adj.reason} onChange={e => setAdj(s => ({ ...s, reason: e.target.value as Reason }))}>
+              <option value="">Select…</option>
+              {CHOOSABLE.map(r => <option key={r} value={r}>{REASONS[r].label}</option>)}
+            </Select>
+          </Field>
+          {adj.reason && REASONS[adj.reason].dir === "either"
+            ? <Field label="Add or remove"><Select value={adj.direction} onChange={e => setAdj(s => ({ ...s, direction: e.target.value as "out" | "in" }))}><option value="out">Remove from stock</option><option value="in">Add to stock</option></Select></Field>
+            : <TextField label="Add or remove" value={!adj.reason ? "" : REASONS[adj.reason].dir === "out" ? "Remove from stock" : "Add to stock"} onChange={() => {}} readOnly />}
+          <TextField label={`Quantity${adjusting.unit ? ` (${adjusting.unit})` : ""}*`} type="number" min={0} step="0.001" value={adj.quantity} onChange={v => setAdj(s => ({ ...s, quantity: v }))} />
+          <TextField label={adj.reason === "OTHER" || adj.reason === "COUNT_CORRECTION" ? "Note*" : "Note"} value={adj.note} onChange={v => setAdj(s => ({ ...s, note: v }))} placeholder="e.g. Jar broken on the shelf" />
+        </Grid>
+        <div className="flex gap-2">
+          <Button variant="primary" onClick={saveAdjust}>Save adjustment</Button>
+          <Button onClick={() => setAdjusting(null)}>Cancel</Button>
+        </div>
+      </Card>
+      )}
       <Card
         title="Current stock"
         aside={<input value={q} onChange={e => setQ(e.target.value)} placeholder="Search medicine or batch" aria-label="Search stock" className="w-full max-w-[260px] rounded-xl border border-line-strong bg-white px-3.5 py-2 text-sm placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand-ring" />}
@@ -134,7 +192,7 @@ export default function PharmacyPage() {
               <tr key={x.stock_id}>
                 <Td>{x.medicine_name}</Td><Td>{x.form || "—"}</Td><Td>{x.batch_no || "—"}</Td><Td>{fmtDate(x.expiry_date)}{daysLeft(x.expiry_date) <= 30 && <span className="ml-2"><Pill tone="red">{daysLeft(x.expiry_date) < 0 ? "Expired" : `${daysLeft(x.expiry_date)}d left`}</Pill></span>}</Td>
                 <Td>{x.quantity}{x.low_stock && <span className="ml-2"><Pill tone="amber">Low</Pill></span>}</Td><Td>{x.unit || "—"}</Td><Td>{x.reorder_level}</Td>
-                {can("pharmacy.write") && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button><Button variant="danger" onClick={() => remove(x)}>Remove</Button></span></Td>}
+                {can("pharmacy.write") && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button><Button onClick={() => startAdjust(x)}>Adjust</Button><Button variant="danger" onClick={() => remove(x)}>Remove</Button></span></Td>}
               </tr>
             ))}
           </Table>
@@ -142,5 +200,26 @@ export default function PharmacyPage() {
       </Card>
       </>}
     </>
+  );
+}
+
+/** Every stock adjustment at this location, newest first: write-offs, corrections and batch edits. */
+function AdjustmentsView() {
+  const { data, error } = useFetch<StockAdjustment[]>("/api/pharmacy/adjustments");
+  return (
+    <Card title="Stock adjustments" aside={<span className="text-sm text-muted">Write-offs, corrections and batch edits · latest 500</span>}>
+      {error ? <Empty>Could not load adjustments: {error}</Empty> : data === null ? <Empty>Loading…</Empty> : data.length ? (
+        <Table head={["When", "Medicine", "Batch", "Reason", "Change", "Before → after", "Note", "By"]}>
+          {data.map(a => (
+            <tr key={a.adjustment_id}>
+              <Td>{fmtDateTime(a.created_at)}</Td><Td>{a.medicine_name}{a.form ? ` · ${a.form}` : ""}</Td><Td>{a.batch_no || "—"}</Td>
+              <Td>{REASONS[a.reason as Reason]?.label ?? a.reason}</Td>
+              <Td><Pill tone={Number(a.change) < 0 ? "red" : "green"}>{Number(a.change) > 0 ? "+" : ""}{Number(a.change)} {a.unit ?? ""}</Pill></Td>
+              <Td>{Number(a.quantity_before)} → {Number(a.quantity_after)}</Td><Td>{a.note || "—"}</Td><Td>{a.created_by_name ?? "—"}</Td>
+            </tr>
+          ))}
+        </Table>
+      ) : <Empty>No stock adjustments recorded yet.</Empty>}
+    </Card>
   );
 }

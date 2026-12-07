@@ -20,7 +20,7 @@ const fields = (body,allowed) => {
 const hash = s => crypto.createHash('sha256').update(s).digest();
 const one = async (db,sql,args=[]) => (await db.query(sql,args)).rows[0];
 const appointment = async (db,id) => {
- const row=await one(db,`SELECT appointment_id AS id, COALESCE(integration_status,CASE status WHEN 'SCHEDULED' THEN 'booked' WHEN 'CHECKED_IN' THEN 'checked_in' WHEN 'COMPLETED' THEN 'completed' WHEN 'NO_SHOW' THEN 'no_show' ELSE 'cancelled' END) AS status,
+ const row=await one(db,`SELECT appointment_id AS id, COALESCE(integration_status,CASE status WHEN 'SCHEDULED' THEN 'booked' WHEN 'CHECKED_IN' THEN 'checked_in' WHEN 'IN_CONSULTATION' THEN 'checked_in' WHEN 'COMPLETED' THEN 'completed' WHEN 'NO_SHOW' THEN 'no_show' ELSE 'cancelled' END) AS status,
  jsonb_build_object('doctor_id',provider_user,'start_at',appointment_at,'end_at',appointment_at+make_interval(mins=>duration_minutes)) AS slot FROM appointments WHERE appointment_id=$1 AND provider_user IS NOT NULL`,[uuid(id)]);
  return row || fail(404,'not_found');
 };
@@ -174,7 +174,7 @@ export function registerWaflo({app,pool,auth}) {
   if(id) await c.query("UPDATE appointments SET appointment_at=$2,provider_user=$3,duration_minutes=$4,status='SCHEDULED' WHERE appointment_id=$1",[id,start,doctor,minutes]);
   else {
    if(!['video','in_person'].includes(b.mode)) fail(422,'invalid_mode');
-   id=(await one(c,"INSERT INTO appointments(patient_id,appointment_at,provider_user,duration_minutes,mode,external_source) VALUES($1,$2,$3,$4,$5,'waflo') RETURNING appointment_id",[uuid(b.patient_id),start,doctor,minutes,b.mode])).appointment_id;
+   id=(await one(c,"INSERT INTO appointments(patient_id,appointment_at,provider_user,duration_minutes,mode,external_source) VALUES(COALESCE((SELECT merged_into FROM patients WHERE patient_id=$1),$1),$2,$3,$4,$5,'waflo') RETURNING appointment_id",[uuid(b.patient_id),start,doctor,minutes,b.mode])).appointment_id;
   }
   return appointment(c,id);
  };

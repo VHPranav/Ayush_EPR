@@ -7,6 +7,7 @@ import { useState, type ReactNode } from "react";
 import { FileText, Leaf, MessageSquareText, NotebookPen, Pencil, Stethoscope, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtDateTime } from "@/lib/format";
+import { ayurvedaRows } from "@/lib/ayurveda";
 import { usePatient } from "@/lib/patient";
 import { medicineSentence, treatmentSentence } from "@/lib/prescription-text";
 import { usePatientData } from "@/lib/use-patient-data";
@@ -204,8 +205,10 @@ function DoctorEntry({ r }: { r: ClinicalRecord }) {
         <Rows rows={[["History of Present Illness (HPI)", p.hpi], ["Past medical/surgical history", p.pastHistory]]} />
         {vitals.length > 0 && <div className="flex flex-wrap gap-2 text-sm">{vitals.map(([k, x]) => <Pill key={k} tone="gray">{k} {x}</Pill>)}</div>}
         <Rows rows={[["Family/social/lifestyle", p.familyHistory], ["Modern diagnosis / assessment", p.modernDiagnosis]]} />
+        <Rows cols={1} rows={[["Differential diagnosis", p.differentialDiagnosis]]} />
         {ayur.length > 0 && <div className="flex flex-wrap gap-2 text-sm">{ayur.map(([k, x]) => <Pill key={k} tone="sky">{k}: {x}</Pill>)}</div>}
-        <Rows rows={[["Ashtavidha Pariksha", p.ashtavidha], ["Ayurvedic diagnosis / assessment", p.ayurvedaDiagnosis], ["Modern findings", p.modernFindings], ["Ayurveda findings", p.ayurvedaFindings]]} />
+        <Rows rows={ayurvedaRows(p)} />
+        <Rows rows={[[Object.values(p.ashtavidhaParts ?? {}).some(Boolean) ? "Ashtavidha notes" : "Ashtavidha Pariksha", p.ashtavidha], ["Ayurvedic diagnosis / assessment", p.ayurvedaDiagnosis], ["Modern findings", p.modernFindings], ["Ayurveda findings", p.ayurvedaFindings]]} />
         <Rows cols={1} rows={[["Correlation", p.correlation]]} />
         <Rows rows={[["Integrated impression", p.integratedImpression], ["Goals / safety / monitoring", p.goalsSafety]]} />
       </div>

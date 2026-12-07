@@ -5,7 +5,7 @@ const fail = (status, message) => { throw Object.assign(new Error(message), { st
 const normalized = value => String(value ?? '').trim().toLowerCase();
 
 export async function dispensePrescription(client, prescriptionId, items, userId, locationId = null) {
-  const rx = (await client.query(`SELECT prescription_id,patient_id,prescription_no,status FROM prescriptions
+  const rx = (await client.query(`SELECT prescription_id,patient_id,prescription_no,status,review_status FROM prescriptions
     WHERE prescription_id=$1 FOR UPDATE`, [prescriptionId])).rows[0];
   if (!rx || rx.status !== 'ISSUED') fail(409, 'This prescription was already dispensed or does not exist');
   const medicines = (await client.query('SELECT * FROM prescription_medicines WHERE prescription_id=$1', [prescriptionId])).rows;
@@ -26,6 +26,10 @@ export async function dispensePrescription(client, prescriptionId, items, userId
     covered.add(item.prescriptionMedicineId);
   }
   if (covered.size !== medicines.length) fail(400, 'Choose a stock batch and quantity for every prescribed medicine');
+  // The pharmacist validates the prescription (allergies, doses, interactions) before anything leaves the shelf.
+  if (rx.review_status !== 'VALIDATED') fail(409, rx.review_status === 'QUERIED'
+    ? 'This prescription is queried with the prescriber; validate it before dispensing'
+    : 'Review and validate this prescription before dispensing');
   const stockIds = [...new Set(items.map(i => i.stockId))].sort();
   // Lock shared batches in a stable order, preventing concurrent dispensing from overselling stock.
   const stock = new Map((await client.query(`SELECT *, (expiry_date IS NOT NULL AND expiry_date < CURRENT_DATE) AS expired

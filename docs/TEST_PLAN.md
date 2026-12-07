@@ -19,10 +19,12 @@ Use only synthetic patients ("Test …") on test servers. Never copy live patien
 1. `/api/health` returns ok; System health shows database connected, documents readable, no new errors.
 2. Sign in as reception at each location; the location chooser appears for multi-location users.
 3. Register a test patient; search for them by name and number.
-4. Book an appointment, move it, open **History** — the move shows with your name and reason.
+4. Book an appointment, move it, open **History** — the move shows with your name and reason. In **Waiting room**,
+   check the patient in, call them in and complete the visit.
 5. Add a red flag; it shows on the patient card and the Dashboard; resolve it with a note.
 6. Record a pain score and plan reviews (2/4/12 weeks); the review appears on the Dashboard when due.
-7. Write and print a prescription; dispense it from a batch; stock decreases.
+7. Write and print a prescription; validate it in Dispensing, then dispense it from a batch; stock decreases. Write off
+   one unit as damaged; it shows under Pharmacy → Adjustments.
 8. Create an invoice, take a payment (receipt number), print it; Finance → Daily receipts shows it.
 9. At the second location: invoice number uses that location's series; the location price applies.
 10. Record a purchase; the batch quantity increases. Reports load for this month.
@@ -42,9 +44,14 @@ only permitted pages; a forbidden page or API call is refused (403); the main ta
 | Progress | Scores on each scale, out-of-range value | Out of range refused; charts correct; reviews due/overdue correct |
 | Reports | Month with known data | Counts and revenue match the source lists |
 | Pharmacy | Purchase, dispensing, expiry, other location's batch | Batches per location; other location's batch refused |
+| Pharmacist review | Dispense without validating; query with a note; validate; dispense | Dispensing refused until validated; query note shows; both steps in the audit log |
+| Stock adjustments | Write-off (expired, damaged), add (found), count correction without note, remove more than on hand, edit quantity | Reason direction enforced; note required for correction/other; never below zero; edit recorded as batch edit; ledger shows user and before/after |
+| Doctor assessment | Fill Differential diagnosis, Koshta, Ojas, Nidra, Dhatu, Srotas and the eight Ashtavidha boxes; open an older assessment | All show in the Patient record; older free-text Ashtavidha still shown |
 | Locations | Prices and invoice series per location | Correct price and number at each location |
 | Safety | Red flag lifecycle, privacy preferences, export | Visible everywhere until resolved; export complete and logged |
 | Appointments | Reschedule by staff and by Waflo | History shows both, with who and why |
+| Waiting room | Check in, call in, back to waiting, complete, no-show; second computer and the waiting-room screen | Times and order correct; other computer updates within 20 s; screen shows initials only; online booking sync receives checked_in once and completed |
+| Patient merge | Two test records of one person: request, approve by a second person, reject, cancel | Requester cannot approve; all linked records on the kept record; old number opens it; nothing can be added to the duplicate; all steps in the audit log |
 | Portal | Create link, open on a phone, change preferences, revoke, expired link | Correct data only (no notes/red flags); staff see the change; revoked/expired link refused |
 | Monitoring | Force a browser error (test system) | Appears in System health with page and user |
 | Backup | Backup, verify, restore test, full restore on another machine | Verify passes; restored charts/documents match |

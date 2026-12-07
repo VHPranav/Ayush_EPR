@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, joinPhone } from "@/lib/intake-form";
 import { api } from "@/lib/api";
-import { errMsg } from "@/lib/format";
+import { errMsg, fmtDateEU } from "@/lib/format";
 import { useToast } from "@/lib/toast";
 import type { Patient, PatientSummary } from "@/lib/types";
 import { AreaField, Button, Field, Grid, Select, SelectField, TextField } from "./ui";
@@ -72,10 +72,14 @@ export function RegistrationForm({ onSaved, submitLabel = "Save & generate UHID"
     const phone = joinPhone(f.phoneCode, f.phone);
     setSaving(true);
     try {
-      // Warn before creating a second record for the same person (same name + date of birth, or same phone).
-      const found = await api<PatientSummary[]>("/api/patients?q=" + encodeURIComponent(f.phone.trim() || f.last.trim()));
-      const dup = found.find(p => (phone && (p.phone === phone || p.phone === f.phone.trim())) || (p.name.toLowerCase() === fullName.toLowerCase() && !!dob && p.dob === dob));
-      if (dup && !window.confirm(`${dup.name} (${dup.uhid}) looks like the same person. Register a new record anyway?`)) return;
+      // Warn before creating a second record for the same person: same phone (any format) or email, same name (with the
+      // same or a missing date of birth), or same surname and date of birth. Checked by the server across all patients.
+      const params = new URLSearchParams({ name: fullName, dob, phone: f.phone.trim() ? phone : "", email: f.email.trim() });
+      const found = await api<(PatientSummary & { reasons: string[] })[]>(`/api/patients/possible-duplicates?${params}`);
+      if (found.length) {
+        const list = found.slice(0, 3).map(p => `• ${p.name} (${p.uhid}${p.dob ? `, born ${fmtDateEU(p.dob)}` : ""}): ${p.reasons.join(", ")}`).join("\n");
+        if (!window.confirm(`This may be a patient who is already registered:\n\n${list}\n\nOpen the existing record instead if it is the same person. Register a new record anyway?`)) return;
+      }
       const p = await api<Patient>("/api/patients", {
         body: {
           name: [f.first, f.middle, f.last].filter(Boolean).join(" "),

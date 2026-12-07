@@ -13,6 +13,7 @@ import { roleLabel } from "@/lib/roles";
 import { useToast } from "@/lib/toast";
 import type { AuditEntry, ActiveAlert, DueReview, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, StockItem } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
+import { useQueue } from "@/lib/queue";
 
 type Range = 6 | 12;
 const monthKey = (d: Date) => d.getFullYear() * 12 + d.getMonth();
@@ -59,7 +60,8 @@ export default function DashboardPage() {
   const dispenser = can("pharmacy.write"); // pharmacist: the dashboard is about dispensing and stock, not registrations
   const showMoney = can("billing.read");
   // Finance and the pharmacist have no patient-flow duties, so their dashboards skip registration figures.
-  const showPatients = can("patients.view") && !dispenser && !(showMoney && !can("appointments.read"));
+  const admin = can("users.manage"); // administrators hold every permission, pharmacy included, but need the clinic overview
+  const showPatients = can("patients.view") && (admin || (!dispenser && !(showMoney && !can("appointments.read"))));
   const showChart = showPatients && (can("patients.register") || can("billing.read"));
   const showAppts = can("appointments.read");
   const showStock = can("pharmacy.read");
@@ -73,7 +75,10 @@ export default function DashboardPage() {
   const money = useFetch<{ summary: InvoiceSummary; invoices: InvoiceRow[] }>(showMoney ? "/api/billing/invoices?status=OPEN" : null);
   const audit = useFetch<AuditEntry[]>(showAudit ? "/api/audit" : null);
   const reviews = useFetch<DueReview[]>(showAppts && can("clinical.read") ? "/api/reviews/due?days=14" : null);
+  // Administrators see when the last backup was written (same check as System health).
+  const health = useFetch<{ checkedAt: string; backups: { latest: string | null } | null }>(admin ? "/api/system/health" : null);
   const flags = useFetch<ActiveAlert[]>(can("clinical.read") ? "/api/alerts/active" : null);
+  const waiting = useQueue(showAppts);
 
   const series = useMemo(() => (stats.data ? monthlySeries(stats.data.months, range) : null), [stats.data, range]);
   const thisMonth = series?.[series.length - 1]?.value ?? 0;
@@ -94,12 +99,28 @@ export default function DashboardPage() {
   const cards: ReactNode[] = [];
   if (showPatients) {
     cards.push(<StatCard key="p" label="Patients" value={num(stats, stats.data?.total ?? 0)} />);
-    cards.push(
+    if (!admin) cards.push(
       <StatCard key="n" label="New this month" value={num(stats, thisMonth)}
         hint={!stats.loading && !stats.error ? <Delta value={thisMonth - lastMonth} label=" vs last month" /> : null} />,
     );
   }
-  if (showAppts) cards.push(<StatCard key="a" label="Appointments · 14 days" value={num(followups, followups.data?.length ?? 0)} />);
+  if (admin) {
+    const latest = health.data?.backups?.latest;
+    const ageH = latest ? (new Date(health.data!.checkedAt).getTime() - new Date(latest).getTime()) / 36e5 : null;
+    const label = !health.data ? null : !health.data.backups ? "Not monitored here" : ageH == null ? "No backup found" : ageH > 26 ? "Older than a day" : "Recent";
+    cards.push(
+      <StatCard key="bk" label="Last backup" value={health.loading ? "…" : latest ? fmtDateTime(latest) : "—"}
+        hint={label ? <Link href="/system"><Pill tone={!health.data!.backups ? "gray" : ageH == null ? "red" : ageH > 26 ? "amber" : "green"}>{label}</Pill></Link> : null} />,
+    );
+  }
+  if (showAppts) {
+    // Today at this location: who is in the waiting room now, out of all of today's appointments.
+    const g = waiting.groups;
+    cards.push(
+      <StatCard key="a" label="Waiting now" value={num(waiting, g.waiting.length)}
+        hint={waiting.data ? <Link href="/queue" className="font-semibold text-brand hover:underline">{g.total} today · {g.consulting.length} with doctor · {g.expected.length} expected</Link> : null} />,
+    );
+  }
   if (showMoney) {
     const s = money.data?.summary;
     cards.push(<StatCard key="out" label="Outstanding" value={num(money, s ? fmtMoney(s.open_total) : 0)} hint={s?.open_count ? <Link href="/billing" className="font-semibold text-brand hover:underline">{s.open_count} open invoice{s.open_count === 1 ? "" : "s"}</Link> : null} />);

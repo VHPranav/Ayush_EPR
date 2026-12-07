@@ -232,6 +232,8 @@ for (const medicine of queued.medicines) {
   dispensingItems.push({ prescriptionMedicineId: medicine.row_id, stockId: batch.j.stock_id, quantity: 1 });
 }
 ok((await call(tok.AYURVEDA_PHYSICIAN, 'POST', `/api/prescriptions/${rxId}/dispense`, {})).s === 403, 'doctor cannot dispense');
+ok((await call(tok.AYURVEDA_PHYSICIAN, 'POST', `/api/prescriptions/${rxId}/review`, { decision: 'VALIDATED' })).s === 403, 'doctor cannot validate for the pharmacy');
+ok((await call(tok.PHARMACIST, 'POST', `/api/prescriptions/${rxId}/review`, { decision: 'VALIDATED' })).s === 200, 'pharmacist validates');
 ok((await call(tok.PHARMACIST, 'POST', `/api/prescriptions/${rxId}/dispense`, { items: dispensingItems })).s === 200, 'pharmacist dispenses');
 ok((await call(tok.PHARMACIST, 'POST', `/api/prescriptions/${rxId}/dispense`, { items: dispensingItems })).s === 409, 'cannot dispense twice');
 ok(!(await call(tok.PHARMACIST, 'GET', '/api/pharmacy/queue')).j.some(r => r.prescription_id === rxId), 'dispensed prescription leaves the queue');

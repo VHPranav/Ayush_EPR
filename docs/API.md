@@ -1,6 +1,6 @@
 # API reference
 
-_Generated 2026-12-05 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-07 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 All endpoints are under `/api` and take and return JSON. Sign in with `POST /api/auth/login` and send the returned token as `Authorization: Bearer <token>`.
 
@@ -130,6 +130,18 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | GET | `/healthz` | public |  |
 
+## patient-merges
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/patient-merges` | `patients.merge` | GET /api/patient-merges?status=REQUESTED\|ALL |
+| POST | `/api/patient-merges` | `patients.merge` | POST /api/patient-merges { keepId, duplicateId, reason } |
+| POST | `/api/patient-merges/:id/approve` | `patients.merge_approve` | POST /api/patient-merges/:id/approve { note? }  Carries out the merge. The approver must not be the requester. |
+| POST | `/api/patient-merges/:id/cancel` | `patients.merge` | POST /api/patient-merges/:id/cancel  The requester withdraws the request (or an approver clears it). |
+| POST | `/api/patient-merges/:id/reject` | `patients.merge_approve` | POST /api/patient-merges/:id/reject { note } |
+| GET | `/api/patient-merges/candidates` | `patients.merge` | GET /api/patient-merges/candidates Pairs of active records that look like the same person: same mobile number, same email, or the same name with the same (or a missing) date of birth. Pairs with an open request are left out. |
+| GET | `/api/patient-merges/compare` | `patients.merge` | GET /api/patient-merges/compare?keep=&duplicate=  Both records side by side with what is linked to each. |
+
 ## patient-programmes
 
 | Method | Path | Access | Notes |
@@ -200,16 +212,19 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | POST | `/api/patients/:id/treatment-sessions` | `sessions.write` |  |
 | GET | `/api/patients/export` | `users.manage` | GET /api/patients/export  -> CSV (UTF-8 with BOM so Excel shows č, ć, đ, š, ž), the same columns the import reads. |
 | POST | `/api/patients/import` | `users.manage` | POST /api/patients/import  { rows: [{ uhid?, name, dob?, sex?, phone?, … }], dryRun?: boolean, skipDuplicates?: boolean } dryRun checks the rows and changes nothing; otherwise every row without an error is imported in one transaction. |
+| GET | `/api/patients/possible-duplicates` | `patients.register` | GET /api/patients/possible-duplicates?name=&dob=&phone=&email=  Checked before registering a new patient: existing records with the same phone (in any format) or email, the same name with the same or a missing date of birth, or the same surname and date of birth. |
 
 ## pharmacy
 
 | Method | Path | Access | Notes |
 |---|---|---|---|
+| GET | `/api/pharmacy/adjustments` | `pharmacy.read` | GET /api/pharmacy/adjustments?from=&to=&stockId=: this location's adjustments, newest first. |
 | GET | `/api/pharmacy/queue` | `pharmacy.write` | Prescriptions waiting to be dispensed, oldest first, with each patient's active allergies for the safety check. |
 | GET | `/api/pharmacy/stock` | `pharmacy.read` |  |
 | POST | `/api/pharmacy/stock` | `pharmacy.write` |  |
 | DELETE | `/api/pharmacy/stock/:id` | `pharmacy.write` |  |
 | PUT | `/api/pharmacy/stock/:id` | `pharmacy.write` |  |
+| POST | `/api/pharmacy/stock/:id/adjust` | `pharmacy.write` | POST /api/pharmacy/stock/:id/adjust { change, reason, note }: change is signed (−5 writes off five units). |
 
 ## portal
 
@@ -229,6 +244,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | POST | `/api/prescriptions/:id/dispense` | `pharmacy.write` |  |
+| POST | `/api/prescriptions/:id/review` | `pharmacy.write` | POST /api/prescriptions/:id/review { decision: VALIDATED \| QUERIED, note }: the pharmacist's check before dispensing. A query needs a note for the prescriber. Validating again after a query clears it. |
 
 ## programmes
 
@@ -242,7 +258,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 
 | Method | Path | Access | Notes |
 |---|---|---|---|
-| GET | `/api/providers` | `appointments.write` |  |
+| GET | `/api/providers` | `appointments.write` | Who an appointment can be booked with: doctors, then therapists (kind tells them apart). |
 
 ## purchases
 
@@ -250,6 +266,12 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | GET | `/api/purchases` | `pharmacy.read` | GET /api/purchases?from=&to=: purchases received at this location, newest first, with their lines. |
 | POST | `/api/purchases` | `pharmacy.write` | POST /api/purchases { supplierId, purchaseDate, supplierReference, notes, items: [{ medicineName, batchNo, expiryDate, quantity, unit, unitCost, salePrice, form, strength, reorderLevel, stockId? }] }. Each line is added to the matching batch at this location (same medicine and batch number), or beco |
+
+## queue
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/queue` | `appointments.read` | Reception waiting queue: the day's appointments at this location with arrival and consultation times. ?from=&to= are the start and end of the clinic day in the browser's time zone (at most two days apart). |
 
 ## reception
 

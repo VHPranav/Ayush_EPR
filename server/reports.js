@@ -32,7 +32,7 @@ export function registerReports({ app, pool, auth, audit }) {
                 (SELECT count(*)::int FROM appointments a WHERE a.location_id=$1 AND a.appointment_at >= d AND a.appointment_at < d + interval '1 day' AND a.status NOT IN ('CANCELLED','NO_SHOW')) AS appointments,
                 (SELECT count(*)::int FROM treatment_sessions s WHERE s.location_id=$1 AND s.session_date=d::date AND upper(COALESCE(s.status,'COMPLETED'))='COMPLETED') AS sessions,
                 (SELECT count(DISTINCT x.patient_id)::int FROM (
-                   SELECT patient_id FROM appointments a WHERE a.location_id=$1 AND a.appointment_at >= d AND a.appointment_at < d + interval '1 day' AND a.status IN ('CHECKED_IN','COMPLETED')
+                   SELECT patient_id FROM appointments a WHERE a.location_id=$1 AND a.appointment_at >= d AND a.appointment_at < d + interval '1 day' AND a.status IN ('CHECKED_IN','IN_CONSULTATION','COMPLETED')
                    UNION SELECT patient_id FROM treatment_sessions s WHERE s.location_id=$1 AND s.session_date=d::date AND upper(COALESCE(s.status,'COMPLETED'))='COMPLETED') x) AS patients
            FROM generate_series($2::date, $3::date, interval '1 day') d ORDER BY d`),
       q(`SELECT (SELECT COALESCE(sum(total),0)::float FROM billing_accounts WHERE location_id=$1 AND status<>'VOID' AND account_date BETWEEN $2 AND $3) AS invoiced,
@@ -90,7 +90,7 @@ export function registerReports({ app, pool, auth, audit }) {
 
     const count = (rows, status) => rows.find(r => r.status === status)?.n ?? 0;
     const apptTotal = appts.reduce((n, r) => n + r.n, 0);
-    const attended = count(appts, 'COMPLETED') + count(appts, 'CHECKED_IN');
+    const attended = count(appts, 'COMPLETED') + count(appts, 'CHECKED_IN') + count(appts, 'IN_CONSULTATION');
     const noShow = count(appts, 'NO_SHOW');
     const wd = workingDays(from, to);
     const util = (hours, offDays) => {

@@ -85,6 +85,8 @@ const TABLES = {
   patient_alerts: 'Red flags and alerts on a patient, until resolved.', patient_contacts: 'Next of kin and other contacts.', patient_number_sequence: 'Patient number counter.',
   patient_privacy: 'Patient contact and data-sharing preferences (GDPR).', patient_problems: 'Problem list / diagnoses.', patient_programmes: 'Programmes and retreats sold to a patient.',
   portal_links: 'Private expiring links for the patient portal (only a hash of the token is stored).',
+  patient_merges: 'Requests to merge a duplicate patient record into another, with reason, second-person approval and what moved.',
+  stock_adjustments: 'Append-only ledger of stock write-offs and corrections (expired, damaged, lost, returned, count corrections, batch edits) with reason, quantity before and after, and who made it.',
   patients: 'Registered patients (demographics). Not updated directly: changes go through corrections.', payments: 'Older payment records.',
   pharmacy_stock: 'Medicine batches in stock per location (expiry, quantity, supplier).', prescription_medicines: 'Medicines on a prescription.',
   prescription_treatments: 'Therapies on a prescription.', prescriptions: 'Prescriptions.', programme_items: 'Contents of a programme.', programmes: 'Retreats and treatment programmes.',

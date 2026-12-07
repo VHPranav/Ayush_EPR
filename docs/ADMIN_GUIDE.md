@@ -60,6 +60,11 @@ Rehearse a full restore on a separate machine at least twice a year (DEPLOYMENT.
 - **Subject access request**: open the patient → Red flags & privacy → Download all data. Send uploaded documents
   separately. The export is logged.
 - Patient privacy preferences are on the same page. Deletion of a patient record is a legal decision; it is not done in the EPR.
+- **Duplicate patients**: reception and doctors ask for a merge; the medical director or a manager approves it, and the
+  approver must be a different person from the one who asked. The duplicate is archived with a link to the kept record;
+  nothing is deleted. Audit entries: REQUEST_PATIENT_MERGE, MERGE_PATIENT (on the kept record, with the list of what moved),
+  MERGED_INTO_OTHER_RECORD (on the duplicate), REJECT_PATIENT_MERGE, CANCEL_PATIENT_MERGE. Nothing new can be added to a
+  merged duplicate, including by the online booking sync (Waflo bookings for the old record go to the kept one).
 
 ## Updates
 

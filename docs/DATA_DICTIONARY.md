@@ -1,6 +1,6 @@
 # Data dictionary
 
-_Generated 2026-12-05 from the database schema (migrations applied) by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-07 from the database schema (migrations applied) by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown in the clinic time zone); dates are calendar dates; money is `numeric(12,2)` in the clinic currency. PK = primary key, → = references.
 
@@ -44,6 +44,7 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 - [`outcomes`](#outcomes): Outcome measures and scale scores, with timepoints.
 - [`patient_alerts`](#patient_alerts): Red flags and alerts on a patient, until resolved.
 - [`patient_contacts`](#patient_contacts): Next of kin and other contacts.
+- [`patient_merges`](#patient_merges): Requests to merge a duplicate patient record into another, with reason, second-person approval and what moved.
 - [`patient_number_sequence`](#patient_number_sequence): Patient number counter.
 - [`patient_privacy`](#patient_privacy): Patient contact and data-sharing preferences (GDPR).
 - [`patient_problems`](#patient_problems): Problem list / diagnoses.
@@ -68,6 +69,7 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 - [`roles`](#roles): Staff roles.
 - [`schema_migrations`](#schema_migrations): Applied database migrations and checksums.
 - [`sessions`](#sessions): Staff sign-in sessions (location, expiry).
+- [`stock_adjustments`](#stock_adjustments): Append-only ledger of stock write-offs and corrections (expired, damaged, lost, returned, count corrections, batch edits) with reason, quantity before and after, and who made it.
 - [`suppliers`](#suppliers): Suppliers of medicines and products.
 - [`system_errors`](#system_errors): Error log for monitoring (server failures and browser errors), kept 90 days.
 - [`treatment_location_prices`](#treatment_location_prices): Treatment prices that differ at a location.
@@ -146,6 +148,9 @@ Booked visits per patient, location and doctor.
 | mode | text | yes |  |  |
 | integration_status | text | yes |  |  |
 | location_id | uuid |  | default_location_id() | → locations.location_id |
+| checked_in_at | timestamp with time zone | yes |  |  |
+| consultation_started_at | timestamp with time zone | yes |  |  |
+| completed_at | timestamp with time zone | yes |  |  |
 
 ### assessment_scales
 
@@ -722,6 +727,26 @@ Next of kin and other contacts.
 | outcome | text | yes |  |  |
 | created_by | uuid | yes |  | → users.user_id |
 
+### patient_merges
+
+Requests to merge a duplicate patient record into another, with reason, second-person approval and what moved.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| merge_id | uuid |  | gen_random_uuid() | PK |
+| keep_id | uuid |  |  | → patients.patient_id |
+| duplicate_id | uuid |  |  | → patients.patient_id |
+| keep_uhid | text |  |  |  |
+| duplicate_uhid | text |  |  |  |
+| reason | text |  |  |  |
+| status | text |  | 'REQUESTED'::text |  |
+| requested_by | uuid |  |  | → users.user_id |
+| requested_at | timestamp with time zone |  | now() |  |
+| decided_by | uuid | yes |  | → users.user_id |
+| decided_at | timestamp with time zone | yes |  |  |
+| decision_note | text | yes |  |  |
+| moved | jsonb | yes |  |  |
+
 ### patient_number_sequence
 
 Patient number counter.
@@ -813,6 +838,8 @@ Registered patients (demographics). Not updated directly: changes go through cor
 | external_source | text | yes |  |  |
 | external_id | text | yes |  |  |
 | location_id | uuid | yes | default_location_id() | → locations.location_id |
+| merged_into | uuid | yes |  | → patients.patient_id |
+| merged_at | timestamp with time zone | yes |  |  |
 
 ### payments
 
@@ -928,6 +955,10 @@ Prescriptions.
 | language | text |  | 'en'::text |  |
 | medication_changes | text | yes |  |  |
 | diet | text | yes |  |  |
+| review_status | text | yes |  |  |
+| reviewed_by | uuid | yes |  | → users.user_id |
+| reviewed_at | timestamp with time zone | yes |  |  |
+| review_note | text | yes |  |  |
 
 ### programme_items
 
@@ -1123,6 +1154,23 @@ Staff sign-in sessions (location, expiry).
 | ip_address | inet | yes |  |  |
 | user_agent | text | yes |  |  |
 | location_id | uuid | yes |  | → locations.location_id |
+
+### stock_adjustments
+
+Append-only ledger of stock write-offs and corrections (expired, damaged, lost, returned, count corrections, batch edits) with reason, quantity before and after, and who made it.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| adjustment_id | uuid |  | gen_random_uuid() | PK |
+| stock_id | uuid |  |  | → pharmacy_stock.stock_id |
+| location_id | uuid |  |  | → locations.location_id |
+| change | numeric |  |  |  |
+| quantity_before | numeric |  |  |  |
+| quantity_after | numeric |  |  |  |
+| reason | text |  |  |  |
+| note | text | yes |  |  |
+| created_by | uuid |  |  | → users.user_id |
+| created_at | timestamp with time zone |  | now() |  |
 
 ### suppliers
 

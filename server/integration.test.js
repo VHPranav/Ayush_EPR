@@ -357,6 +357,13 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const route = `/api/prescriptions/${rx.body.prescription_id}/dispense`;
       const allocation = { prescriptionMedicineId: medicine, stockId: stock.body.stock_id, quantity: 2.5 };
       assert.equal((await call('POST', route, {})).status, 400);
+      // Nothing is dispensed before the pharmacist validates the prescription; a query needs a note.
+      const review = `/api/prescriptions/${rx.body.prescription_id}/review`;
+      assert.equal((await call('POST', route, { items: [allocation] })).status, 409);
+      assert.equal((await call('POST', review, { decision: 'QUERIED' })).status, 400);
+      assert.equal((await call('POST', review, { decision: 'QUERIED', note: 'Check the dose' })).status, 200);
+      assert.equal((await call('POST', route, { items: [allocation] })).status, 409);
+      assert.equal((await call('POST', review, { decision: 'VALIDATED' })).status, 200);
       for (const [extra, status] of [
         [{ quantity: 0 }, 400], [{ quantity: 11 }, 409], [{ quantity: 'NaN' }, 400], [{ quantity: 0.0001 }, 400],
         [{ stockId: expired.body.stock_id }, 409], [{ stockId: wrong.body.stock_id }, 400],
@@ -368,11 +375,28 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal(Number((await pool.query('SELECT quantity FROM pharmacy_stock WHERE stock_id=$1', [stock.body.stock_id])).rows[0].quantity), 7.5);
       assert.equal((await pool.query('SELECT quantity FROM dispensing_items WHERE prescription_id=$1', [rx.body.prescription_id])).rows.length, 1);
     });
+    await t.test('stock adjustments need a reason, cannot go below zero, and are kept in an append-only ledger', async () => {
+      const batch = await call('POST', '/api/pharmacy/stock', { medicineName: 'Adjusted medicine', quantity: 10 });
+      const route = `/api/pharmacy/stock/${batch.body.stock_id}/adjust`;
+      for (const [body, status] of [
+        [{ change: -2 }, 400], [{ change: 0, reason: 'DAMAGED' }, 400], [{ change: 2, reason: 'EXPIRED' }, 400],
+        [{ change: -2, reason: 'FOUND' }, 400], [{ change: -1, reason: 'OTHER' }, 400], [{ change: -11, reason: 'LOST' }, 409],
+      ]) assert.equal((await call('POST', route, body)).status, status, JSON.stringify(body));
+      assert.equal((await call('POST', route, { change: -3, reason: 'DAMAGED', note: 'Broken jar' })).status, 201);
+      assert.equal((await call('POST', route, { change: 1, reason: 'COUNT_CORRECTION', note: 'Recount' })).status, 201);
+      const edit = await call('PUT', `/api/pharmacy/stock/${batch.body.stock_id}`, { medicineName: 'Adjusted medicine', quantity: 5 });
+      assert.equal(edit.status, 200);
+      const ledger = (await call('GET', `/api/pharmacy/adjustments?stockId=${batch.body.stock_id}`)).body;
+      assert.deepEqual(ledger.map(a => [a.reason, Number(a.change), Number(a.quantity_after)]),
+        [['BATCH_EDIT', -3, 5], ['COUNT_CORRECTION', 1, 8], ['DAMAGED', -3, 7]]);
+      await assert.rejects(pool.query('DELETE FROM stock_adjustments WHERE stock_id=$1', [batch.body.stock_id]), /append-only/);
+    });
     await t.test('concurrent prescriptions cannot oversell a shared batch', async () => {
       const batch = await call('POST', '/api/pharmacy/stock', { medicineName: 'Limited medicine', quantity: 3 });
       async function prepare() {
         const r = await call('POST', `/api/patients/${a}/prescriptions`, { medicines: [{ name: 'Limited medicine', dose: '1 g', frequency: 'Once daily' }] });
         const m = (await pool.query('SELECT row_id FROM prescription_medicines WHERE prescription_id=$1', [r.body.prescription_id])).rows[0].row_id;
+        assert.equal((await call('POST', `/api/prescriptions/${r.body.prescription_id}/review`, { decision: 'VALIDATED' })).status, 200);
         return { id: r.body.prescription_id, medicineId: m };
       }
       const prescriptions = [await prepare(), await prepare()];
@@ -386,6 +410,7 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const batch = await call('POST', '/api/pharmacy/stock', { medicineName: 'Rollback medicine', quantity: 3 });
       const r = await call('POST', `/api/patients/${a}/prescriptions`, { medicines: [{ name: 'Rollback medicine', dose: '1 g', frequency: 'Once daily' }] });
       const m = (await pool.query('SELECT row_id FROM prescription_medicines WHERE prescription_id=$1', [r.body.prescription_id])).rows[0].row_id;
+      assert.equal((await call('POST', `/api/prescriptions/${r.body.prescription_id}/review`, { decision: 'VALIDATED' })).status, 200);
       await pool.query(`CREATE FUNCTION reject_test_audit() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN RAISE EXCEPTION 'injected audit failure'; END $$;
         CREATE TRIGGER reject_test_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION reject_test_audit()`);

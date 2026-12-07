@@ -4,7 +4,7 @@ export type Perm =
   | "sessions.write" | "allergies.read" | "allergies.write" | "medrec.read" | "prescriptions.read" | "prescriptions.write"
   | "discharge.write" | "templates.write" | "documents.read" | "documents.write" | "appointments.read" | "appointments.write"
   | "billing.read" | "billing.write" | "contacts.read" | "contacts.write" | "pharmacy.read" | "pharmacy.write"
-  | "treatments.read" | "treatments.write" | "treatments.delete" | "integration.manage" | "users.manage" | "audit.read" | "intake.write" | "products.read" | "products.write" | "billing.refund" | "reports.read";
+  | "treatments.read" | "treatments.write" | "treatments.delete" | "integration.manage" | "users.manage" | "audit.read" | "intake.write" | "products.read" | "products.write" | "billing.refund" | "reports.read" | "patients.merge" | "patients.merge_approve";
 
 export type Role =
   | "SUPER_ADMIN" | "DOCTOR" | "AYURVEDA_PHYSICIAN" | "RECEPTION" | "PHARMACIST" | "NURSE"
@@ -51,6 +51,10 @@ export interface ClinicalPayload {
   modernDiagnosis?: string; prakriti?: string; vikriti?: string; agni?: string; ama?: string;
   ashtavidha?: string; ayurvedaDiagnosis?: string; modernFindings?: string; ayurvedaFindings?: string;
   correlation?: string; integratedImpression?: string; goalsSafety?: string;
+  differentialDiagnosis?: string;
+  /** Ashtavidha Pariksha, one entry per examination (nadi, mutra, mala, jihwa, shabda, sparsha, drik, akriti). */
+  ashtavidhaParts?: Partial<Record<"nadi" | "mutra" | "mala" | "jihwa" | "shabda" | "sparsha" | "drik" | "akriti", string>>;
+  koshta?: string; dhatu?: string; srotas?: string; ojas?: string; nidra?: string;
 }
 
 export interface ClinicalRecord {
@@ -99,6 +103,10 @@ export interface Patient extends PatientSummary {
   letters?: unknown[];
   discharges?: unknown[];
   appointments?: unknown[];
+  /** Duplicate records merged into this one; their old numbers still open it. */
+  merged_records?: { patient_id: string; uhid: string; merged_at: string }[];
+  /** Set when the record was opened by the id or number of a merged duplicate. */
+  opened_as?: string | null;
 }
 
 export interface TimelineEvent { event_time: string; event_type: string; event_id: string; title: string | null; detail: string | null }
@@ -167,7 +175,15 @@ export interface BillingItem {
   unit?: string | null; discount_pct?: number | string | null; vat_rate?: number | string | null; vat_amount?: number | string | null;
 }
 export interface InvoiceSettings { seller: InvoiceSeller; place: string; dueDays: number; defaultUnit: string; defaultVat: number | null; note: string; vatRates?: number[]; ownForLocation?: boolean; invoicePrefix?: string }
-export interface Discharge { id?: string; summary_date?: string; discharge_date?: string; followup_plan: string | null }
+/** A signed discharge summary. Older rows used the second set of columns (final_diagnosis…); both are printed. */
+export interface Discharge {
+  id?: string; summary_date?: string; discharge_date?: string | null; admission_date?: string | null; created_at?: string; signed_at?: string | null;
+  author_name?: string | null; followup_plan: string | null;
+  admission_summary?: string | null; diagnoses?: unknown; procedures_data?: unknown; medicines?: unknown; treatment_course?: string | null;
+  condition_at_discharge?: string | null; warnings?: string | null;
+  reason?: string | null; final_diagnosis?: string | null; clinical_course?: string | null; procedures?: string | null; discharge_medicines?: string | null;
+  diet_lifestyle?: string | null; warning_signs?: string | null; remarks?: string | null; attending_provider?: string | null;
+}
 export interface StockItem {
   stock_id: string;
   medicine_name: string; form: string | null; strength?: string | null; batch_no: string | null; expiry_date: string | null;
@@ -221,4 +237,38 @@ export interface ManagedUser {
 export interface CalAppt {
   appointment_id: string; patient_id: string; appointment_at: string; duration_minutes: number; type: string | null; reason: string | null;
   status: string; provider_user: string | null; provider_name: string | null; name: string; uhid: string;
+}
+
+/** A pair of records that look like the same person (Duplicate patients page). */
+export interface MergeCandidate {
+  a_id: string; a_uhid: string; a_name: string; a_dob: string | null; a_phone: string | null; a_registered: string;
+  b_id: string; b_uhid: string; b_name: string; b_dob: string | null; b_phone: string | null; b_registered: string;
+  reasons: string[];
+}
+export interface MergeRecord {
+  patient_id: string; uhid: string; name: string; dob: string | null; sex: string | null; phone: string | null; email: string | null;
+  address: string | null; nationality: string | null; registered_at: string; archived_at: string | null; merged_into: string | null;
+  /** Rows linked to the record, by table (only tables with any). */
+  linked: Record<string, number>;
+}
+export interface MergeRequest {
+  merge_id: string; keep_id: string; duplicate_id: string; keep_uhid: string; duplicate_uhid: string; keep_name: string; duplicate_name: string;
+  reason: string; status: "REQUESTED" | "APPROVED" | "REJECTED" | "CANCELLED";
+  requested_by: string; requested_by_name: string; requested_at: string;
+  decided_by: string | null; decided_by_name: string | null; decided_at: string | null; decision_note: string | null;
+  moved: { records: Record<string, number>; filled: string[]; revokedPortalLinks: number } | null;
+}
+
+/** One appointment of the day on the reception waiting queue. */
+export interface QueueEntry extends CalAppt {
+  status: "SCHEDULED" | "CHECKED_IN" | "IN_CONSULTATION" | "COMPLETED" | "NO_SHOW" | string;
+  checked_in_at: string | null; consultation_started_at: string | null; completed_at: string | null;
+  dob: string | null; sex: string | null; red_flags: number; critical_flags: number;
+}
+
+/** One row of the stock adjustment ledger (GET /api/pharmacy/adjustments). */
+export interface StockAdjustment {
+  adjustment_id: string; stock_id: string; change: string; quantity_before: string; quantity_after: string;
+  reason: string; note: string | null; created_at: string; created_by_name: string | null;
+  medicine_name: string; form: string | null; strength: string | null; batch_no: string | null; unit: string | null;
 }

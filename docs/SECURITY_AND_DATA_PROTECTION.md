@@ -22,6 +22,9 @@ storage must both be covered, including temporary files and snapshots; full-volu
 - Sessions expire; sign-in is per location.
 - Audit log of reads of patient charts, every change, prints, exports and corrections; the audit log cannot be altered
   through the application, and saved clinical records reject updates and deletes at database level.
+- Duplicate patient records are merged only with a reason and a second person's approval; the duplicate is archived, not
+  deleted, and the merge (with what moved) is in the audit log. Saved clinical records stay unchanged apart from their
+  patient link, which only an approved merge may change.
 - Appointment change history records who moved or cancelled an appointment, including online bookings.
 - **Patient portal**: access only with a private random link (192-bit token) created by staff for one patient. The token
   is in the part of the address after `#`, so it is not sent to servers in the URL or in referrer headers; only its

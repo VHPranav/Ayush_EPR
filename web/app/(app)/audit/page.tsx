@@ -50,7 +50,7 @@ export default function AuditPage() {
           <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Search user, action or record" aria-label="Search" />
           <Select aria-label="Action" value={action} onChange={e => setAction(e.target.value)}>
             <option value="">All actions</option>
-            {Object.entries(AUDIT_ACTIONS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            {Object.entries(AUDIT_ACTIONS).sort((x, y) => x[1].localeCompare(y[1])).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </Select>
           <label className="flex items-center gap-2 text-sm text-ink-2">From <Input type="date" aria-label="From date" value={from} onChange={e => setFrom(e.target.value)} /></label>
           <label className="flex items-center gap-2 text-sm text-ink-2">To <Input type="date" aria-label="To date" value={to} onChange={e => setTo(e.target.value)} /></label>

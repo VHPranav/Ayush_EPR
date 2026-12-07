@@ -9,6 +9,7 @@ import { INTAKE_FIELDS } from "@/lib/intake-form";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import type { ClinicalPayload, ClinicalRecord, Patient } from "@/lib/types";
+import { ASHTAVIDHA, KOSHTA, NIDRA, OJAS } from "@/lib/ayurveda";
 import { AreaField, Button, Card, Empty, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, ViewOnly } from "@/components/ui";
 
 const PRAKRITI = ["Vata", "Pitta", "Kapha", "Vata-Pitta", "Pitta-Kapha", "Vata-Kapha", "Tridoshic"];
@@ -27,9 +28,12 @@ function fromRecord(p: ClinicalPayload = {}) {
     cc: p.chiefComplaints ?? "", hpi: p.hpi ?? "", past: p.pastHistory ?? "", family: p.familyHistory ?? "",
     bp: v.bp ?? "", pulse: v.pulse ?? "", temp: v.temp ?? "", spo2: v.spo2 ?? "",
     height: v.height ?? "", weight: v.weight ?? "", bmi: v.bmi ?? "", rr: v.rr ?? "",
-    modernDx: p.modernDiagnosis ?? "",
+    modernDx: p.modernDiagnosis ?? "", diffDx: p.differentialDiagnosis ?? "",
     // No silent defaults: a constitution the doctor did not choose must not be recorded.
     prakriti: p.prakriti ?? "", vikriti: p.vikriti ?? "", agni: p.agni ?? "", ama: p.ama ?? "",
+    koshta: p.koshta ?? "", dhatu: p.dhatu ?? "", srotas: p.srotas ?? "", ojas: p.ojas ?? "", nidra: p.nidra ?? "",
+    // Ashtavidha Pariksha, one box per examination; the older single free-text box stays as "Ashtavidha notes".
+    ...Object.fromEntries(ASHTAVIDHA.map(([k]) => [k, p.ashtavidhaParts?.[k] ?? ""])) as Record<(typeof ASHTAVIDHA)[number][0], string>,
     ashta: p.ashtavidha ?? "", ayurDx: p.ayurvedaDiagnosis ?? "",
     modernFind: p.modernFindings ?? "", ayurFind: p.ayurvedaFindings ?? "", corr: p.correlation ?? "",
     impression: p.integratedImpression ?? "", goals: p.goalsSafety ?? "",
@@ -40,7 +44,9 @@ function toPayload(f: Form) {
   return {
     chiefComplaints: f.cc, hpi: f.hpi, pastHistory: f.past, familyHistory: f.family,
     vitals: { bp: f.bp, pulse: f.pulse, temp: f.temp, spo2: f.spo2, height: f.height, weight: f.weight, bmi: f.bmi, rr: f.rr },
-    modernDiagnosis: f.modernDx, prakriti: f.prakriti, vikriti: f.vikriti, agni: f.agni, ama: f.ama,
+    modernDiagnosis: f.modernDx, differentialDiagnosis: f.diffDx, prakriti: f.prakriti, vikriti: f.vikriti, agni: f.agni, ama: f.ama,
+    koshta: f.koshta, dhatu: f.dhatu, srotas: f.srotas, ojas: f.ojas, nidra: f.nidra,
+    ashtavidhaParts: Object.fromEntries(ASHTAVIDHA.map(([k]) => [k, f[k]]).filter(([, v]) => v)),
     ashtavidha: f.ashta, ayurvedaDiagnosis: f.ayurDx, modernFindings: f.modernFind, ayurvedaFindings: f.ayurFind,
     correlation: f.corr, integratedImpression: f.impression, goalsSafety: f.goals,
   };
@@ -134,6 +140,7 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
           <AreaField className={NOTE_BOX} label="Family/social/lifestyle" value={f.family} onChange={set("family")} />
           <AreaField className={NOTE_BOX} label="Modern diagnosis / assessment" value={f.modernDx} onChange={set("modernDx")} />
         </Grid>
+        <AreaField label="Differential diagnosis (optional)" value={f.diffDx} onChange={set("diffDx")} placeholder="Other conditions considered, and why they are less likely…" />
       </Card>
 
       <Card title="Ayurveda Assessment">
@@ -143,8 +150,22 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
           <SelectField label="Agni" value={f.agni} onChange={set("agni")} options={AGNI} placeholder="Select…" />
           <SelectField label="Ama" value={f.ama} onChange={set("ama")} options={AMA} placeholder="Select…" />
         </Grid>
+        <Grid cols={4}>
+          <SelectField label="Koshta" value={f.koshta} onChange={set("koshta")} options={KOSHTA} placeholder="Select…" />
+          <SelectField label="Ojas" value={f.ojas} onChange={set("ojas")} options={OJAS} placeholder="Select…" />
+          <SelectField label="Nidra (sleep)" value={f.nidra} onChange={set("nidra")} options={NIDRA} placeholder="Select…" />
+          <div />
+        </Grid>
         <Grid cols={2}>
-          <AreaField className={NOTE_BOX} label="Ashtavidha Pariksha" value={f.ashta} onChange={set("ashta")} />
+          <TextField label="Dhatu" value={f.dhatu} onChange={set("dhatu")} placeholder="Dhatus affected (e.g. Rasa, Rakta…)" />
+          <TextField label="Srotas" value={f.srotas} onChange={set("srotas")} placeholder="Srotas involved" />
+        </Grid>
+        <div className="mb-1 mt-2 text-sm font-semibold text-ink-2">Ashtavidha Pariksha</div>
+        <Grid cols={4}>
+          {ASHTAVIDHA.map(([k, label]) => <TextField key={k} label={label} value={f[k]} onChange={set(k)} />)}
+        </Grid>
+        <Grid cols={2}>
+          <AreaField className={NOTE_BOX} label="Ashtavidha notes" value={f.ashta} onChange={set("ashta")} />
           <AreaField className={NOTE_BOX} label="Ayurvedic diagnosis / assessment" value={f.ayurDx} onChange={set("ayurDx")} />
         </Grid>
       </Card>
@@ -220,7 +241,7 @@ function PreviousAssessments() {
         <details key={r.record_id} className="border-b border-line py-2 last:border-0">
           <summary className="cursor-pointer text-sm"><b>{fmtDateTime(r.created_at)}</b>{r.author_name ? ` · ${r.author_name}` : ""}{r.payload?.modernDiagnosis ? ` — ${r.payload.modernDiagnosis}` : ""}</summary>
           <dl className="m-0 mt-2 grid grid-cols-1 gap-x-6 gap-y-1 text-sm text-ink-2 md:grid-cols-2">
-            {([["Chief complaints", r.payload?.chiefComplaints], ["History of Present Illness (HPI)", r.payload?.hpi], ["Modern diagnosis", r.payload?.modernDiagnosis], ["Prakriti", r.payload?.prakriti], ["Agni", r.payload?.agni], ["Ama", r.payload?.ama], ["Ayurvedic diagnosis", r.payload?.ayurvedaDiagnosis], ["Integrated impression", r.payload?.integratedImpression], ["Goals / safety", r.payload?.goalsSafety]] as const)
+            {([["Chief complaints", r.payload?.chiefComplaints], ["History of Present Illness (HPI)", r.payload?.hpi], ["Modern diagnosis", r.payload?.modernDiagnosis], ["Differential diagnosis", r.payload?.differentialDiagnosis], ["Prakriti", r.payload?.prakriti], ["Agni", r.payload?.agni], ["Ama", r.payload?.ama], ["Ayurvedic diagnosis", r.payload?.ayurvedaDiagnosis], ["Integrated impression", r.payload?.integratedImpression], ["Goals / safety", r.payload?.goalsSafety]] as const)
               .filter(([, v]) => v).map(([k, v]) => <div key={k}><dt className="inline font-medium text-ink">{k}: </dt><dd className="inline">{v}</dd></div>)}
           </dl>
         </details>

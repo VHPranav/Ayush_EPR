@@ -191,6 +191,7 @@ export function PatientHead() {
               <div className="flex flex-wrap items-center gap-2">
                 <b className="truncate text-base font-semibold text-ink">{p.name}</b>
                 <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand">{p.uhid}</span>
+                <MergedNumbers p={p} />
                 {openVisits.length > 0 && <span className="rounded-md bg-good-soft px-2 py-0.5 text-xs font-medium text-good">Open visit: {openVisits.map(e => e.encounter_type).join(", ")}</span>}
               </div>
               <div className="mt-0.5 text-sm text-muted">
@@ -291,6 +292,7 @@ export function PatientCard() {
         <div className="mt-3 break-words text-lg font-semibold leading-tight text-ink">{p.name}</div>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand">{p.uhid}</span>
+                <MergedNumbers p={p} />
           {openVisits.length > 0 && <span className="rounded-md bg-good-soft px-2 py-0.5 text-xs font-medium text-good">Open visit: {openVisits.map(e => e.encounter_type).join(", ")}</span>}
         </div>
         <RedFlagAlert alerts={alerts} className="mt-4" />
@@ -335,7 +337,9 @@ function patientHistory(p: Patient): HistoryItem[] {
   for (const a of (p.appointments ?? []) as AppointmentRow[]) {
     const status: Status = a.status === "COMPLETED" ? { label: "Completed", tone: "done" }
       : a.status === "CANCELLED" ? { label: "Cancelled", tone: "cancelled" }
-      : a.status === "CHECKED_IN" ? { label: "Checked in", tone: "open" }
+      : a.status === "CHECKED_IN" ? { label: "Waiting", tone: "open" }
+      : a.status === "IN_CONSULTATION" ? { label: "In consultation", tone: "open" }
+      : a.status === "NO_SHOW" ? { label: "No-show", tone: "cancelled" }
       : +new Date(a.appointment_at) > now ? { label: "Upcoming", tone: "upcoming" }
       : { label: "Not completed", tone: "open" };
     items.push({ key: `a${a.appointment_id}`, at: a.appointment_at, title: `Appointment${a.type ? ` · ${titleCase(a.type)}` : ""}`, detail: a.reason, status, href: "/appointments" });
@@ -351,8 +355,11 @@ function patientHistory(p: Patient): HistoryItem[] {
   }
   const records = p.clinicalRecords ?? [];
   const replaced = new Set(records.map(r => r.amended_from).filter(Boolean));
+  // The initial exam is one document: each save is a newer version of it, so only the latest is listed (records are newest first).
+  let examListed = false;
   for (const r of records) {
     if (replaced.has(r.record_id)) continue;
+    if (r.section === "INITIAL_EXAM") { if (examListed) continue; examListed = true; }
     if (r.section === "NOTE") items.push({ key: `r${r.record_id}`, at: r.created_at, title: `Clinical note · ${r.payload?.type ?? "Note"}`, detail: r.author_name, href: "/notes" });
     else if (r.section === "INITIAL_EXAM") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Initial exam", detail: r.author_name, status: { label: "Completed", tone: "done" }, href: "/exam" });
     else if (r.section === "INTEGRATED_CLINICAL_ASSESSMENT") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Doctor's assessment", detail: r.author_name, status: r.signed_at ? { label: "Signed", tone: "done" } : undefined, href: "/doctor" });
@@ -392,6 +399,17 @@ function RecentHistory({ patient }: { patient: Patient }) {
       )}
     </section>
   );
+}
+
+/** Numbers of duplicate records merged into this one (they still open it). */
+function MergedNumbers({ p }: { p: Patient }) {
+  if (!p.merged_records?.length) return null;
+  return <>{p.merged_records.map(m => (
+    <span key={m.patient_id} title={`Duplicate record merged on ${fmtDateEU(m.merged_at)}; this number opens this record`}
+      className={`rounded-md px-2 py-0.5 text-xs font-medium ${p.opened_as === m.uhid ? "bg-warn-soft text-warn" : "bg-hover text-ink-2"}`}>
+      {p.opened_as === m.uhid ? `Opened by merged number ${m.uhid}` : `Also ${m.uhid}`}
+    </span>
+  ))}</>;
 }
 
 interface TodayAppointment { appointment_id: string; patient_id: string; appointment_at: string; type: string | null; status: string; provider_name: string | null; name: string; uhid: string }

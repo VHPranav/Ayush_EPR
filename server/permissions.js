@@ -16,6 +16,9 @@ export const PERMISSIONS = {
   // registry
   'patients.view': ALL_ROLES.filter(r => r !== 'AUDITOR'),
   'patients.register': ['RECEPTION', ...DOCTORS],
+  // duplicate records: anyone who registers patients may ask for a merge; a second, senior person approves it
+  'patients.merge': ['RECEPTION', ...DOCTORS, 'MANAGER', 'MEDICAL_DIRECTOR'],
+  'patients.merge_approve': ['MEDICAL_DIRECTOR', 'MANAGER'],
   // chart
   'clinical.read': CLINICAL_READERS,
   'clinical.write': CLINICAL_STAFF,           // assessments and notes

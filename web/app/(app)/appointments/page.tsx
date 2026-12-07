@@ -21,7 +21,7 @@ export default function AppointmentsPage() {
   const [type, setType] = useState("FOLLOW-UP");
   const [reason, setReason] = useState("");
   const { data: list, error, reload } = useFetch<FollowUp[]>("/api/reception/followups?days=365");
-  const { data: providers } = useFetch<{ user_id: string; display_name: string }[]>(can("appointments.write") ? "/api/providers" : null);
+  const { data: providers } = useFetch<{ user_id: string; display_name: string; kind?: "DOCTOR" | "THERAPIST" }[]>(can("appointments.write") ? "/api/providers" : null);
   const [provider, setProvider] = useState("");
   const [tab, setTab] = useState<"calendar" | "list">("calendar");
   const [booked, setBooked] = useState<{ id: string; text: string } | null>(null);
@@ -98,10 +98,12 @@ export default function AppointmentsPage() {
           </Grid>
           {providers?.length ? (
             <div className="max-w-sm">
-              <label className="my-2 block"><span className="mb-1.5 block text-sm font-medium text-ink-2">Doctor (optional)</span>
+              <label className="my-2 block"><span className="mb-1.5 block text-sm font-medium text-ink-2">Doctor or therapist (optional)</span>
                 <Select aria-label="Doctor" value={provider} onChange={e => setProvider(e.target.value)}>
-                  <option value="">Any available doctor</option>
-                  {providers.map(p => <option key={p.user_id} value={p.user_id}>{p.display_name}</option>)}
+                  <option value="">Any available</option>
+                  {([["DOCTOR", "Doctors"], ["THERAPIST", "Therapists"]] as const).map(([k, label]) => providers.some(p => (p.kind ?? "DOCTOR") === k) && (
+                    <optgroup key={k} label={label}>{providers.filter(p => (p.kind ?? "DOCTOR") === k).map(p => <option key={p.user_id} value={p.user_id}>{p.display_name}</option>)}</optgroup>
+                  ))}
                 </Select>
               </label>
             </div>

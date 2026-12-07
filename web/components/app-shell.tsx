@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import {
   BookOpenText, MapPin, CalendarDays, CalendarRange, ClipboardList, DoorOpen, FileCheck2, FileSpreadsheet, FileText, FlaskConical, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
   LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, Wallet, TrendingUp, ChartColumn, ShieldAlert, Activity, type LucideIcon,
+  GitMerge, Armchair,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { PatientProvider, usePatient } from "@/lib/patient";
@@ -29,6 +30,8 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       // Opens full screen, without this sidebar, so the tablet can be handed to the patient.
       { href: "/intake", label: "Intake form (tablet)", icon: Tablet, perm: "intake.write" },
       { href: "/record-management", label: "Record management", icon: FileCheck2, perm: "patients.view" },
+      { href: "/patient-merge", label: "Duplicate patients", icon: GitMerge, perm: "patients.merge" },
+      { href: "/queue", label: "Waiting room", icon: Armchair, perm: "appointments.read" },
       { href: "/appointments", label: "Appointments", icon: CalendarDays, perm: "appointments.read" },
       { href: "/therapy-schedule", label: "Room schedule", icon: DoorOpen, perm: "appointments.read" },
       { href: "/billing", label: "Billing", icon: Receipt, perm: "billing.read" },

@@ -27,6 +27,8 @@ const READ_PERMS: [RegExp, Perm][] = [
   [/^\/api\/alerts\/active$/, "clinical.read"],
   [/^\/api\/appointments\/[^/]+\/history$/, "appointments.read"],
   [/^\/api\/system\/health$/, "users.manage"],
+  [/^\/api\/queue$/, "appointments.read"],
+  [/^\/api\/patient-merges(\/candidates|\/compare)?$/, "patients.merge"],
   [/^\/api\/patients\/[^/]+\/allergies$/, "allergies.read"],
   [/^\/api\/patients\/[^/]+\/medication-reconciliation$/, "medrec.read"],
   [/^\/api\/patients\/[^/]+\/billing$/, "billing.read"],
@@ -34,6 +36,7 @@ const READ_PERMS: [RegExp, Perm][] = [
   [/^\/api\/billing\/catalog$/, "billing.write"],
   [/^\/api\/patients\/[^/]+\/documents$/, "documents.read"],
   [/^\/api\/pharmacy\/stock$/, "pharmacy.read"],
+  [/^\/api\/pharmacy\/adjustments$/, "pharmacy.read"],
   [/^\/api\/treatment-master$/, "treatments.read"],
   [/^\/api\/reception\/followups$/, "appointments.read"],
   [/^\/api\/audit$/, "audit.read"],
@@ -94,7 +97,7 @@ export async function demoRequest<T>(path: string, method: string, body: unknown
     const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
     return d.summaries.filter(p => !q || [p.uhid, p.name, p.phone ?? ""].some(v => v.toLowerCase().includes(q))).slice(0, 100) as T;
   }
-  if (["/api/providers", "/api/pharmacy/queue", "/api/rooms", "/api/therapists", "/api/therapy-schedule", "/api/resource-blocks", "/api/programmes"].includes(route)) return [] as T;
+  if (["/api/providers", "/api/pharmacy/queue", "/api/pharmacy/adjustments", "/api/rooms", "/api/therapists", "/api/therapy-schedule", "/api/resource-blocks", "/api/programmes"].includes(route)) return [] as T;
   if (route === "/api/appointments") {
     const from = new Date(url.searchParams.get("from") ?? 0).getTime(), to = new Date(url.searchParams.get("to") ?? 0).getTime();
     return d.followups.filter(a => { const t = new Date(a.appointment_at).getTime(); return t >= from && t < to; })
@@ -132,7 +135,12 @@ export async function demoRequest<T>(path: string, method: string, body: unknown
       outbox: { pending: 0, dead: 0 }, errors: { day: 0, week: 0, web_day: 0, recent: [] } } as T;
   }
   if (route === "/api/alerts/active" || /^\/api\/appointments\/[^/]+\/history$/.test(route)) return [] as T;
-  if (route === "/api/settings/reviews") return { weeks: [2, 4, 12] } as T;
+  if (route === "/api/patients/possible-duplicates") return [] as T;
+  if (route === "/api/queue") return { serverTime: new Date().toISOString(), appointments: [] } as T;
+  if (route === "/api/patient-merges/candidates") return [] as T;
+  if (route === "/api/patient-merges") return { requests: [], labels: {} } as T;
+  if (route === "/api/patient-merges/compare") throw new ApiError(DEMO_WRITE_MESSAGE, 400);
+  if (route === "/api/settings/reviews")return { weeks: [2, 4, 12] } as T;
   if (route === "/api/suppliers" || route === "/api/purchases") return [] as T;
   if (route === "/api/reports/pharmacy") {
     return {

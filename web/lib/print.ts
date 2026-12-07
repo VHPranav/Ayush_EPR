@@ -1,10 +1,10 @@
 import { api } from "./api";
 import { currencySymbol } from "./format";
-import type { BillingAccount, BillingItem, InvoiceParty, InvoiceSeller, Patient, Prescription, PrescriptionSettings } from "./types";
+import type { BillingAccount, BillingItem, Discharge, InvoiceParty, InvoiceSeller, Patient, Prescription, PrescriptionSettings } from "./types";
 import { LABELS, prescriptionItems, segHtml, type Lang } from "./prescription-text";
 
 /** Records in the audit log that something was printed (who, what, for which patient). Never blocks printing. */
-export function logPrint(kind: "INVOICE" | "PRESCRIPTION" | "LABELS" | "REPORT", info: { recordId?: string; patientId?: string; title?: string } = {}) {
+export function logPrint(kind: "INVOICE" | "PRESCRIPTION" | "LABELS" | "REPORT" | "DISCHARGE", info: { recordId?: string; patientId?: string; title?: string } = {}) {
   api("/api/audit/print", { body: { kind, ...info } }).catch(() => {});
 }
 
@@ -222,6 +222,67 @@ body{font:12px/1.45 Arial,Helvetica,sans-serif;color:#111;margin:24px}h1{font-si
 table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left}thead th{background:#f3f3f3}tfoot th{border-top:2px solid #111}.r{text-align:right}
 .cur{color:#555;font-size:11px;margin-top:14px}</style></head><body><h1>${esc(title)}</h1><div class="sub">${esc(subtitle)}</div>${body}
 <div class="cur">Amounts in ${esc(currencySymbol())}. Printed ${esc(dmyTime(new Date().toISOString()))}.</div>
+<script>window.onload=()=>window.print()</script></body></html>`);
+  w.document.close();
+  return true;
+}
+
+// ── Discharge summary ───────────────────────────────────────────────────────────────────────────────────────
+
+/** Text of a stored field: plain text, or a JSON list / string from the structured form. */
+const fieldText = (v: unknown): string => {
+  if (v === null || v === undefined) return "";
+  if (Array.isArray(v)) return v.map(fieldText).filter(Boolean).join("\n");
+  if (typeof v === "object") return Object.values(v as Record<string, unknown>).map(fieldText).filter(Boolean).join(" · ");
+  return String(v).trim();
+};
+
+/**
+ * Opens the discharge summary on the clinic letterhead (the one set for prescriptions) and starts the print dialog,
+ * where it can also be saved as PDF. The print is recorded in the audit log.
+ */
+export function printDischarge(patient: Patient, d: Discharge, letterhead?: { letterhead: string; doctor: string } | null) {
+  const w = window.open("", "_blank", "width=900,height=1000");
+  if (!w) return false;
+  logPrint("DISCHARGE", { recordId: d.id, patientId: patient.patient_id, title: "Discharge summary" });
+  const head = (letterhead?.letterhead ?? "").split("\n").map(x => x.trim()).filter(Boolean);
+  const doc = (letterhead?.doctor ?? "").split("\n").map(x => x.trim()).filter(Boolean);
+  const sections: [string, unknown][] = [
+    ["Reason for admission / presenting summary", d.admission_summary ?? d.reason], ["Diagnoses", d.diagnoses ?? d.final_diagnosis],
+    ["Procedures and treatments", d.procedures_data ?? d.procedures], ["Treatment course", d.treatment_course ?? d.clinical_course],
+    ["Medicines on discharge", d.medicines ?? d.discharge_medicines], ["Condition at discharge", d.condition_at_discharge],
+    ["Diet and lifestyle", d.diet_lifestyle], ["Follow-up plan", d.followup_plan], ["Warnings and safety advice", d.warnings ?? d.warning_signs],
+    ["Remarks", d.remarks],
+  ];
+  const body = sections.map(([h, v]) => [h, fieldText(v)] as const).filter(([, v]) => v)
+    .map(([h, v]) => `<section><h2>${esc(h)}</h2><div class="v">${esc(v).replace(/\n/g, "<br>")}</div></section>`).join("");
+  const date = d.discharge_date ?? d.summary_date ?? d.created_at ?? new Date().toISOString();
+  const footer = `${patient.uhid.split("/")[0]}-${patient.name} · Discharge summary · Page `;
+  const row = (k: string, v: string) => (v ? `<div><span>${esc(k)}</span>${esc(v)}</div>` : "");
+  w.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Discharge summary · ${esc(patient.name)}</title>
+<style>
+@page{size:A4;margin:14mm 14mm 16mm;@bottom-center{content:"${cssStr(footer)}" counter(page);font:10px Arial,sans-serif;color:#555}}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{font:12px/1.5 Calibri,Carlito,"Segoe UI",Arial,sans-serif;color:#111;margin:0}
+.lh{text-align:center;line-height:1.3;border-bottom:1px solid #808080;padding-bottom:8px;margin-bottom:12px}
+.lh .t1{font-size:16px;font-weight:700}.lnk{color:#0563c1;text-decoration:underline}.doc{margin-top:4px;font-weight:700}
+h1{font-size:20px;margin:0 0 10px;text-align:center;letter-spacing:.3px}
+.pat{display:grid;grid-template-columns:1fr 1fr;gap:2px 24px;border:1px solid #808080;padding:8px 10px;margin-bottom:14px}
+.pat span{display:inline-block;min-width:110px;color:#555}
+section{margin:0 0 10px;break-inside:avoid}h2{font-size:12.5px;margin:0 0 2px;color:#1f4d3a;text-transform:uppercase;letter-spacing:.4px}
+.v{white-space:normal}.sign{margin-top:28px;display:flex;justify-content:space-between;align-items:flex-end}
+.sign .line{border-top:1px solid #111;padding-top:3px;min-width:220px;text-align:center}
+</style></head><body>
+${head.length ? `<div class="lh">${head.map((l, i) => `<div class="${i === 0 ? "t1" : ""}">${contactHtml(l)}</div>`).join("")}${doc.length ? `<div class="doc">${doc.map(esc).join("<br>")}</div>` : ""}</div>` : ""}
+<h1>Discharge summary</h1>
+<div class="pat">
+  ${row("Patient", patient.name)}${row("Patient number", patient.uhid)}
+  ${row("Date of birth", patient.dob ? dmy(patient.dob) : "")}${row("Sex", patient.sex ?? "")}
+  ${row("Admitted", d.admission_date ? dmy(d.admission_date) : "")}${row("Discharged", dmy(date))}
+  ${row("Attending", d.attending_provider ?? d.author_name ?? "")}${row("Signed", d.signed_at ? dmyTime(d.signed_at) : "")}
+</div>
+${body || "<p>No details recorded.</p>"}
+<div class="sign"><div>Date: ${esc(dmy(date))}</div><div class="line">${esc(d.author_name ?? "")}<br>Signature</div></div>
 <script>window.onload=()=>window.print()</script></body></html>`);
   w.document.close();
   return true;

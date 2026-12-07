@@ -32,6 +32,9 @@ const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.g
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const titleCase = (v: string) => v.charAt(0).toUpperCase() + v.slice(1).toLowerCase();
+/** Status as reception says it (CHECKED_IN is the waiting room). */
+const STATUS_LABEL: Record<string, string> = { SCHEDULED: "Scheduled", CHECKED_IN: "Waiting", IN_CONSULTATION: "In consultation", COMPLETED: "Completed", CANCELLED: "Cancelled", NO_SHOW: "No-show" };
+const statusLabel = (s: string) => STATUS_LABEL[s] ?? titleCase(s.replace("_", " "));
 const endOf = (a: CalAppt) => new Date(new Date(a.appointment_at).getTime() + a.duration_minutes * 60_000);
 
 type View = "day" | "week" | "month";
@@ -138,10 +141,10 @@ export function AppointmentCalendar() {
 
   const ready = now !== null;
   const { data, error, reload } = useFetch<CalAppt[]>(ready ? `/api/appointments?from=${encodeURIComponent(range[0].toISOString())}&to=${encodeURIComponent(range[1].toISOString())}` : null);
-  const { data: providers } = useFetch<{ user_id: string; display_name: string }[]>(canWrite ? "/api/providers" : null);
+  const { data: providers } = useFetch<{ user_id: string; display_name: string; kind?: "DOCTOR" | "THERAPIST" }[]>(canWrite ? "/api/providers" : null);
   const docs = useMemo(() => {
     const m = new Map<string, string>();
-    providers?.forEach(p => m.set(p.user_id, p.display_name));
+    providers?.forEach(p => m.set(p.user_id, p.kind === "THERAPIST" ? `${p.display_name} · therapist` : p.display_name));
     data?.forEach(a => { if (a.provider_user && !m.has(a.provider_user)) m.set(a.provider_user, a.provider_name ?? "Doctor"); });
     return [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
   }, [providers, data]);
@@ -191,7 +194,7 @@ export function AppointmentCalendar() {
           </div>
           {docs.length > 0 && (
             <Select aria-label="Doctor" className="!w-auto" value={doctor} onChange={e => setDoctor(e.target.value)}>
-              <option value="">All doctors</option>
+              <option value="">All doctors and therapists</option>
               {docs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
             </Select>
           )}
@@ -348,7 +351,7 @@ export function AppointmentCalendar() {
               <button type="button" onClick={() => { setCrowd(null); setSelected(a); }} className="flex w-full items-center gap-3 px-1 py-2.5 text-left hover:bg-subtle">
                 <span className="w-12 shrink-0 text-sm font-semibold text-ink">{hhmm(new Date(a.appointment_at))}</span>
                 <span className="min-w-0 flex-1"><b className="block truncate text-sm">{a.name}</b><span className="block truncate text-xs text-muted">{[a.type?.toLowerCase(), a.provider_name].filter(Boolean).join(" · ")}</span></span>
-                <Pill tone={a.status === "SCHEDULED" ? "green" : a.status === "COMPLETED" ? "gray" : "amber"}>{a.status}</Pill>
+                <Pill tone={a.status === "SCHEDULED" ? "green" : a.status === "COMPLETED" ? "gray" : a.status === "IN_CONSULTATION" ? "sky" : "amber"}>{statusLabel(a.status)}</Pill>
               </button>
             </li>
           ))}
@@ -412,12 +415,14 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
           <span className="flex-1" />
           {can("patients.view") && <Button onClick={openPatient}>Open patient</Button>}
           {canWrite && !editing && <Button onClick={() => setEditing(true)}>Reschedule</Button>}
-          {canWrite && <Button onClick={() => put({ status: "CHECKED_IN" }, "Checked in")}>Check in</Button>}
-          {(canWrite || (can("appointments.write") && appt.status === "CHECKED_IN")) && <Button variant="primary" onClick={() => put({ status: "COMPLETED" }, "Marked as completed")}>Complete</Button>}
+          {canWrite && <Button onClick={() => { if (window.confirm(`Record ${appt.name} as not attended?`)) put({ status: "NO_SHOW" }, "Recorded as no-show"); }}>No-show</Button>}
+          {canWrite && <Button onClick={() => put({ status: "CHECKED_IN" }, "Checked in: waiting")}>Check in</Button>}
+          {can("appointments.write") && appt.status === "CHECKED_IN" && <Button onClick={() => put({ status: "IN_CONSULTATION" }, "Called in")}>Call in</Button>}
+          {(canWrite || (can("appointments.write") && (appt.status === "CHECKED_IN" || appt.status === "IN_CONSULTATION"))) && <Button variant="primary" onClick={() => put({ status: "COMPLETED" }, "Marked as completed")}>Complete</Button>}
         </div>
       }>
       <div className="flex flex-wrap items-center gap-2">
-        <Pill tone={appt.status === "SCHEDULED" ? "green" : appt.status === "COMPLETED" ? "gray" : "amber"}>{titleCase(appt.status.replace("_", " "))}</Pill>
+        <Pill tone={appt.status === "SCHEDULED" ? "green" : appt.status === "COMPLETED" ? "gray" : appt.status === "IN_CONSULTATION" ? "sky" : "amber"}>{statusLabel(appt.status)}</Pill>
         {appt.type && <Pill tone="sky">{titleCase(appt.type)}</Pill>}
       </div>
       {/* The details as labelled boxes, two per row. */}
@@ -425,7 +430,7 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
         {([
           [CalendarDays, "Date", s.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })],
           [Clock, "Time", `${hhmm(s)} – ${hhmm(endOf(appt))} · ${appt.duration_minutes} min`],
-          [Stethoscope, "Doctor", appt.provider_name || "Not set"],
+          [Stethoscope, "Doctor / therapist", appt.provider_name || "Not set"],
           [MessageSquareText, "Reason", appt.reason || "—"],
         ] as const).map(([Icon, label, value]) => (
           <div key={label} className="flex items-start gap-3 rounded-xl bg-subtle px-4 py-3">
@@ -443,7 +448,7 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
             <Field label="Date"><Input type="date" value={f.date} onChange={e => setF(x => ({ ...x, date: e.target.value }))} /></Field>
             <Field label="Time"><Input type="time" value={f.time} onChange={e => setF(x => ({ ...x, time: e.target.value }))} /></Field>
             <Field label="Length"><Select value={f.minutes} onChange={e => setF(x => ({ ...x, minutes: e.target.value }))}>{LENGTHS.map(m => <option key={m} value={m}>{m} min</option>)}</Select></Field>
-            <Field label="Doctor"><Select value={f.provider} onChange={e => setF(x => ({ ...x, provider: e.target.value }))}><option value="">No doctor set</option>{docs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></Field>
+            <Field label="Doctor or therapist"><Select value={f.provider} onChange={e => setF(x => ({ ...x, provider: e.target.value }))}><option value="">Not set</option>{docs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></Field>
           </div>
           <div className="mt-3 flex gap-2">
             <Button variant="primary" onClick={() => {
@@ -517,7 +522,7 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: { date: string; 
         <Field label="Length"><Select value={f.minutes} onChange={e => setF(x => ({ ...x, minutes: e.target.value }))}>{LENGTHS.map(m => <option key={m} value={m}>{m} min</option>)}</Select></Field>
         <Field label="Type"><Select value={f.type} onChange={e => setF(x => ({ ...x, type: e.target.value }))}>{TYPES.map(t => <option key={t}>{t}</option>)}</Select></Field>
       </div>
-      <Field label="Doctor"><Select value={f.provider} onChange={e => setF(x => ({ ...x, provider: e.target.value }))}><option value="">Any available doctor</option>{docs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></Field>
+      <Field label="Doctor or therapist"><Select value={f.provider} onChange={e => setF(x => ({ ...x, provider: e.target.value }))}><option value="">Any available</option>{docs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></Field>
       <Field label="Reason"><Input value={f.reason} onChange={e => setF(x => ({ ...x, reason: e.target.value }))} /></Field>
     </Modal>
   );

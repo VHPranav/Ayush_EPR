@@ -2,6 +2,8 @@
   "SUPER_ADMIN": [
     "patients.view",
     "patients.register",
+    "patients.merge",
+    "patients.merge_approve",
     "clinical.read",
     "clinical.write",
     "chart.write",
@@ -38,6 +40,8 @@
   ],
   "MEDICAL_DIRECTOR": [
     "patients.view",
+    "patients.merge",
+    "patients.merge_approve",
     "clinical.read",
     "allergies.read",
     "medrec.read",
@@ -53,6 +57,7 @@
   "DOCTOR": [
     "patients.view",
     "patients.register",
+    "patients.merge",
     "clinical.read",
     "clinical.write",
     "chart.write",
@@ -81,6 +86,7 @@
   "AYURVEDA_PHYSICIAN": [
     "patients.view",
     "patients.register",
+    "patients.merge",
     "clinical.read",
     "clinical.write",
     "chart.write",
@@ -109,6 +115,7 @@
   "MODERN_MEDICAL_CONSULTANT": [
     "patients.view",
     "patients.register",
+    "patients.merge",
     "clinical.read",
     "clinical.write",
     "chart.write",
@@ -222,6 +229,7 @@
   "RECEPTION": [
     "patients.view",
     "patients.register",
+    "patients.merge",
     "allergies.read",
     "allergies.write",
     "documents.read",
@@ -244,6 +252,8 @@
   ],
   "MANAGER": [
     "patients.view",
+    "patients.merge",
+    "patients.merge_approve",
     "appointments.read",
     "billing.read",
     "billing.write",

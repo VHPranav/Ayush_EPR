@@ -20,15 +20,33 @@ in the audit log under your name, so never share your login.
 - Patient pages: Record, Initial exam, Doctor, Prescription, Therapy sessions, Billing, Documents and, under **More**,
   Progress & reviews, Red flags & privacy, Clinical modules, Timeline, Discharge, Visits & corrections.
 - If you leave a form unsaved and switch patient, the EPR asks first. Unsaved text is not kept.
+- **Duplicate patients** (Front desk): if the same person was registered twice, open Duplicate patients. Possible
+  duplicates (same phone, same email, or same name and date of birth) are listed; or pick the two records yourself.
+  **Compare**, choose the record to keep, give the reason and **Request merge**. A second, senior person (medical director
+  or manager) checks and **Approves** it. Everything on the duplicate — appointments, notes, prescriptions, invoices,
+  documents — then moves to the kept record, and empty details are copied over. The duplicate is archived, never deleted:
+  its old number still opens the kept record (shown as "Also 1234/2026" on the patient card). A merge cannot be undone in
+  the EPR, so check carefully. Portal links sent for the duplicate stop working.
 
 ## 3. Front desk
 
 **Registering**: New patient → fill in identity and contacts → Save. The patient number is given automatically.
+Before saving, the EPR looks for a patient already registered with the same phone (in any format) or email, the same
+name (with the same or no date of birth) or the same surname and date of birth, and asks first. Open the existing record
+if it is the same person.
 The **Intake form (tablet)** opens full screen so the patient can fill in their own details and history.
 
-**Appointments**: Calendar view (click + or a free slot to book; click an appointment for details) or List view (book for
+**Appointments**: Calendar view (click + or a free slot to book with a doctor or a therapist; click an appointment for details) or List view (book for
 the open patient). In the list, **Complete** and **Cancel** change status; **History** shows every change to the
 appointment — moves, change of doctor, cancellations — with who made it and when ("Online booking sync" = changed by Waflo).
+
+**Waiting room** (Front desk): today's patients at your location in four columns — Expected, Waiting, In consultation
+and Finished. When a patient arrives press **Check in** (they join the waiting list in arrival order, with the minutes
+they have waited: amber after 20, red after 40). When the doctor is ready, **Call in**; after the visit, **Complete**.
+**No-show** records a patient who did not come; **Undo** and **Back to waiting** correct a mistake. Red flags show on the
+card. Doctors can filter to **Only my patients**. The list refreshes itself every 20 seconds. **Waiting-room screen**
+opens a full-screen view for a TV in the waiting room: it shows only initials and patient numbers, never full names.
+The Dashboard shows how many are waiting now. The same steps are available from an appointment in the calendar.
 
 **Room schedule**: therapy rooms and therapists by day; book and move sessions.
 
@@ -45,6 +63,11 @@ received, refunded, still owed) for a period. Both print.
 
 - **Initial exam** and **Doctor**: assessments, diagnosis and plan. Saved records are signed and cannot be silently
   changed; corrections are made as amendments with a reason (Visits & corrections).
+  - The Doctor page has an optional **Differential diagnosis** box under the modern diagnosis.
+  - **Ayurveda Assessment**: Prakriti, Vikriti, Agni, Ama, **Koshta**, **Ojas**, **Nidra**, **Dhatu** and **Srotas**,
+    and the **Ashtavidha Pariksha** as eight boxes (Nadi, Mutra, Mala, Jihwa, Shabda, Sparsha, Drik, Akriti).
+    **Ashtavidha notes** keeps anything else (older assessments written as one text show there). All of them show in
+    the Patient record.
 - **Prescription**: medicines and therapies. The pharmacy sees it for dispensing; it can be printed.
 - **Therapy sessions**: record each session given.
 - **Clinical modules**: problems, outcomes, investigations, referrals, care plans.
@@ -54,7 +77,8 @@ received, refunded, still owed) for a period. Both print.
   - *Review points*: plan reviews at the clinic's standard weeks (e.g. 2, 4 and 12 weeks after the start) or a single
     date. Mark them done or missed. Due reviews appear on the Dashboard.
   - The charts show each scale over time.
-- **Discharge**: discharge summary for the patient and their doctor.
+- **Discharge**: discharge summary for the patient and their doctor. **Print / PDF** prints a saved summary on the
+  clinic letterhead (choose "Save as PDF" in the print dialog for a file); the print is recorded in the audit log.
 - **Timeline**: everything about the patient in date order.
 
 ## 5. Red flags and privacy
@@ -75,8 +99,15 @@ Open the patient → More → **Red flags & privacy**.
 
 ## 6. Pharmacy
 
-- **Dispensing**: pick the batches actually handed over for each prescription line. Stock is deducted at once.
+- **Dispensing**: each prescription first needs the pharmacist's review. Tick the checks (patient and allergies, doses,
+  interactions, prescription complete) and press **Validate**, or write a note and press **Query prescriber** if
+  something must be checked — a queried prescription stays in the list, marked Queried, until it is validated.
+  Then **Dispense**: pick the batches actually handed over for each prescription line. Stock is deducted at once.
 - **Pharmacy → Stock**: batches per location with expiry and quantity. "Storage place" is the shelf.
+  **Adjust** writes stock off or corrects it with a reason: expired, damaged, lost, returned to supplier (remove);
+  found in count, returned by patient (add); count correction or other (either way, with a note). Every adjustment,
+  and every change of quantity made with **Edit**, is listed under **Adjustments** with who did it and the quantity
+  before and after. Adjustments cannot be changed or deleted; correct a mistake with another adjustment.
 - **Purchases**: record a delivery from a supplier (number `NAB n/year`); quantities are added to the batch, or a new
   batch is created.
 - **Suppliers**: the supplier list. **Report**: stock value, expiring soon, low stock, purchases and dispensing.
@@ -84,6 +115,7 @@ Open the patient → More → **Red flags & privacy**.
 ## 7. Dashboard and reports
 
 The **Dashboard** shows today's appointments, red flags, reviews due, open invoices and stock alerts for your role.
+Administrators also see when the **last backup** was written (green when within a day; details in System health).
 **Reports** (managers, finance, medical director): appointments and attendance, sessions, new patients, revenue,
 programme sales, therapist and room use, outcomes — for any period up to a year, printable.
 
