@@ -112,7 +112,7 @@ export function registerCalendar({ app, pool, auth, audit }) {
     const b = req.body || {};
     if (!BLOCK_KINDS.includes(b.kind)) fail(400, 'Choose meeting or lunch');
     const times = startTimes(b.startsAt, b.alsoAt);
-    if (times[0].getTime() < Date.now() - 5 * 60e3) fail(400, 'It cannot start in the past');
+    if (times[0].getTime() < Date.now() - 5 * 60e3 && b.allowPast !== true) fail(400, 'This time has already passed. Confirm to add it to the calendar.');
     const minutes = minutesOf(b.durationMinutes, b.kind === 'LUNCH' ? 60 : 30);
     const provider = await providerOk(c, b.providerUser);
     if (provider) await c.query('SELECT doctor_id FROM doctor_availability WHERE doctor_id=$1 FOR UPDATE', [provider]);
@@ -145,7 +145,7 @@ export function registerCalendar({ app, pool, auth, audit }) {
     const kind = b.kind === undefined ? cur.kind : b.kind;
     if (!BLOCK_KINDS.includes(kind)) fail(400, 'Choose meeting or lunch');
     const moved = b.startsAt !== undefined || b.durationMinutes !== undefined || b.providerUser !== undefined;
-    if (moved && b.startsAt !== undefined && start.getTime() < Date.now() - 5 * 60e3) fail(400, 'It cannot be moved into the past');
+    if (moved && b.startsAt !== undefined && start.getTime() < Date.now() - 5 * 60e3 && b.allowPast !== true && start.getTime() !== new Date(cur.starts_at).getTime()) fail(400, 'This time has already passed. Confirm to move it there.');
     if (moved && provider && !b.confirmClash) {
       const clash = await findClash(c, { providerId: provider, start, minutes, locationId: req.auth.location_id, ignoreBlock: cur.block_id });
       if (clash) return res.status(409).json({ error: clashMessage(clash, 'Move it anyway?'), clash: true });

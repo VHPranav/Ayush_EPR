@@ -14,7 +14,7 @@ import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { useToast } from "@/lib/toast";
 import type { CalAppt, CalendarBlock, Patient, PatientSummary } from "@/lib/types";
-import { useFetch } from "@/lib/use-fetch";
+import { announcePatientsChanged, useFetch } from "@/lib/use-fetch";
 import { Button, Field, Input, Modal, Pill, Select } from "./ui";
 
 const START_H = 7, END_H = 20;
@@ -151,13 +151,18 @@ async function withClashCheck<T>(send: (confirmClash: boolean) => Promise<T>): P
   }
 }
 
+/** True when the time has passed (with the same 5-minute grace as the server). */
+const isPast = (t: Date) => t.getTime() < Date.now() - 5 * 60_000;
+/** Times in the past can be added (e.g. a visit that already took place), after staff confirm. */
+const confirmPast = (t: Date, what = "Add it to the calendar") => !isPast(t) || window.confirm(`This time (${t.toLocaleDateString()} ${hhmm(t)}) has already passed. ${what} anyway?`);
+
 /** Moves or resizes an appointment or block on the server (with the double-booking question). True when saved. */
 async function saveTimes(a: CalAppt, start: Date, minutes: number, provider: string | null): Promise<boolean> {
   const body = a.block
     ? { startsAt: start.toISOString(), durationMinutes: minutes, providerUser: provider }
     : { appointmentAt: start.toISOString(), durationMinutes: minutes, providerUser: provider };
   const url = a.block ? `/api/calendar-blocks/${a.block.block_id}` : `/api/appointments/${a.appointment_id}`;
-  const r = await withClashCheck(c => api(url, { method: "PUT", body: { ...body, confirmClash: c } }));
+  const r = await withClashCheck(c => api(url, { method: "PUT", body: { ...body, allowPast: isPast(start), confirmClash: c } }));
   return r !== undefined;
 }
 
@@ -266,11 +271,10 @@ export function AppointmentCalendar() {
   function book(date: Date, minutes: number, provider: string) {
     if (!canWrite) return;
     const start = new Date(date); start.setHours(START_H, 0, 0, 0); start.setMinutes(minutes);
-    if (now && start.getTime() < now.getTime() - 5 * 60_000) return; // the server re-checks
     setSlot({ date: ymd(start), time: hhmm(start), provider });
   }
 
-  /** "New patient" in the toolbar: the booking window opens on the next free half hour (tomorrow 9:00 after hours) ready for a new patient. */
+  /** "Book an appointment" in the toolbar: the booking window opens on the next free half hour (tomorrow 9:00 after hours). */
   function bookNext(newPatient: boolean) {
     const t = new Date();
     const start = new Date(t); start.setSeconds(0, 0);
@@ -336,7 +340,7 @@ export function AppointmentCalendar() {
       if (!d.moved) { setSelected(d.a); return; } // a click, not a drag
       const { start, minutes, provider } = dropOf(d);
       if (start.getTime() === new Date(d.a.appointment_at).getTime() && minutes === d.a.duration_minutes && provider === d.a.provider_user) return;
-      if (start.getTime() < Date.now() - 5 * 60_000) { toast("It cannot be moved into the past"); return; }
+      if (start.getTime() !== new Date(d.a.appointment_at).getTime() && !confirmPast(start, "Move it there")) return;
       try {
         if (await saveTimes(d.a, start, minutes, provider)) {
           toast(d.mode === "resize" ? `Now ${minutes} min` : `Moved to ${start.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ${hhmm(start)}`);
@@ -375,10 +379,8 @@ export function AppointmentCalendar() {
               {docs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
             </Select>
           )}
-          {canWrite && can("patients.register") && (
-            <Button onClick={() => bookNext(true)} title="Register a new patient with basic details and book a slot"><UserPlus size={16} className="mr-1.5 inline" />New patient</Button>
-          )}
-          {canWrite && <Button variant="primary" onClick={() => bookNext(false)} title="Book the next free time"><Plus size={16} className="mr-1 inline" />New</Button>}
+          {/* One button: the booking window opens on the next free time; a new patient is added from inside it. */}
+          {canWrite && <Button variant="primary" onClick={() => bookNext(false)} title="Book the next free time (a new patient can be added in the window)"><Plus size={16} className="mr-1 inline" />Book an appointment</Button>}
         </div>
       </div>
       {/* Row 2: the month, Today, the view switch and the dates shown. */}
@@ -419,13 +421,12 @@ export function AppointmentCalendar() {
               const dayItems = shown.filter(a => sameDay(new Date(a.appointment_at), d) && a.status !== "CANCELLED").sort((x, y) => +new Date(x.appointment_at) - +new Date(y.appointment_at));
               const inMonth = d.getMonth() === cur.getMonth();
               const isToday = ready && sameDay(d, today);
-              const past = ready && d < dayStart(today);
               const weekend = i % 7 > 4;
               // As many appointment lines as the box has room for; the rest behind "+N more".
               const fits = Math.max(1, Math.floor((monthRowH - 40) / 22));
               const visible = dayItems.length > fits ? dayItems.slice(0, fits - 1) : dayItems;
               const patients = dayItems.filter(a => !a.block).length;
-              const bookable = canWrite && !past;
+              const bookable = canWrite; // past days too: staff confirm when saving
               const bookDay = () => book(d, isToday ? Math.max((9 - START_H) * 60, Math.ceil(((today.getHours() - START_H) * 60 + today.getMinutes() + 1) / 30) * 30) : (9 - START_H) * 60, doctor);
               const gutter = i % 7 === 0 ? [<div key={`w${ymd(d)}`} style={{ height: monthRowH }} className={`pt-2.5 text-center text-[11px] font-medium text-muted ${i >= 7 ? "border-t border-line" : ""}`}>W{isoWeek(d)}</div>] : [];
               return [...gutter, (
@@ -507,7 +508,7 @@ export function AppointmentCalendar() {
                     const at = new Date(c.date); at.setHours(START_H, i * 30, 0, 0);
                     const past = !ready || at.getTime() + 30 * 60_000 <= today.getTime();
                     const cls = `absolute left-0 right-0 ${i ? (i % 2 ? "border-t border-dashed border-line/60" : "border-t border-line") : ""}`;
-                    return canWrite && !past ? (
+                    return canWrite && ready ? (
                       <button key={i} type="button" aria-label={`Book ${at.toLocaleDateString()} ${hhmm(at)}`} title={`Book ${hhmm(at)}`} onClick={() => book(c.date, i * 30, c.provider)}
                         style={{ top: (i * hourH) / 2, height: hourH / 2 }} className={`${cls} hover:bg-brand-soft/70`} />
                     ) : (
@@ -684,9 +685,12 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
 
   function saveEdit() {
     if (!f.date || !f.time) return toast("Choose a date and time");
-    const when = new Date(`${f.date}T${f.time}`).toISOString();
-    if (block) return put({ startsAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, kind: f.type, title: f.title }, "Changes saved");
-    put({ appointmentAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, type: f.type || undefined, reason: f.reason }, "Changes saved");
+    const at = new Date(`${f.date}T${f.time}`);
+    const changed = at.getTime() !== new Date(appt!.appointment_at).getTime();
+    if (changed && !confirmPast(at, "Move it there")) return;
+    const when = at.toISOString();
+    if (block) return put({ startsAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, kind: f.type, title: f.title, allowPast: changed && isPast(at) }, "Changes saved");
+    put({ appointmentAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, type: f.type || undefined, reason: f.reason, allowPast: changed && isPast(at) }, "Changes saved");
   }
 
   async function openPatient() {
@@ -831,7 +835,8 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
     }
     if (!f.date || !f.time) return toast("Choose a date and time");
     const when = new Date(`${f.date}T${f.time}`);
-    if (when.getTime() < Date.now() - 5 * 60_000) return toast("It cannot be in the past");
+    if (!confirmPast(when)) return;
+    const allowPast = isPast(when);
     const count = Number(f.count);
     if (f.every && (!Number.isInteger(count) || count < 2 || count > 60)) return toast("Repeat between 2 and 60 times");
     const alsoAt = f.every ? repeatTimes(f.date, f.time, f.every, count) : undefined;
@@ -844,12 +849,14 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
         if (!who) return;
         // Kept as the chosen patient: if the booking itself fails, trying again does not register them twice.
         setPicked(who); setNp(null); registered = true;
+        announcePatientsChanged();
       }
       const r = isBlock
-        ? await withClashCheck(c => api<{ created: number }>("/api/calendar-blocks", { body: { kind: f.type, title: f.title, startsAt: when.toISOString(), durationMinutes: Number(f.minutes), providerUser: f.provider || null, note: f.reason, alsoAt, confirmClash: c } }))
-        : await withClashCheck(c => api<{ created: number }>(`/api/patients/${who!.id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(f.minutes), type: f.type, reason: f.reason, providerUser: f.provider || null, alsoAt, confirmClash: c } }));
+        ? await withClashCheck(c => api<{ created: number }>("/api/calendar-blocks", { body: { kind: f.type, title: f.title, startsAt: when.toISOString(), durationMinutes: Number(f.minutes), providerUser: f.provider || null, note: f.reason, alsoAt, allowPast, confirmClash: c } }))
+        : await withClashCheck(c => api<{ created: number }>(`/api/patients/${who!.id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(f.minutes), type: f.type, reason: f.reason, providerUser: f.provider || null, alsoAt, allowPast, confirmClash: c } }));
       if (r === undefined) { if (registered) toast(`Registered ${who!.name} (${who!.uhid}); choose another time to book`); return; }
       toast(`${isBlock ? (f.title || typeLabel(f.type)) : `${registered ? `Registered ${who!.name} (${who!.uhid}) and booked` : `Booked ${who!.name}`}`} · ${f.time}${r.created > 1 ? ` · ${r.created} days` : ""}`);
+      announcePatientsChanged();
       onSaved();
     } catch (e) {
       toast(errMsg(e));
@@ -894,7 +901,9 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
               <button type="button" onClick={() => setNp(null)} className="text-sm font-medium text-brand hover:underline">Search for an existing patient instead</button>
             </div>
           ) : picked ? (
-            <div className="flex items-center gap-2"><b className="text-sm">{picked.name}</b><Pill>{picked.uhid}</Pill><Button onClick={() => setPicked(null)}>Change</Button></div>
+            <div className="flex flex-wrap items-center gap-2"><b className="text-sm">{picked.name}</b><Pill>{picked.uhid}</Pill><Button onClick={() => setPicked(null)}>Change</Button>
+              {/* The open patient is chosen first; a walk-in who is not registered yet can still be added here. */}
+              {canRegister && <Button onClick={() => { setPicked(null); setNp({ ...BLANK_PATIENT }); }}><UserPlus size={15} className="mr-1.5 inline" />New patient</Button>}</div>
           ) : (
             <>
               <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Search name, UHID or phone" aria-label="Search patient" autoFocus />

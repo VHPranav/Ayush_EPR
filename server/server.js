@@ -768,7 +768,9 @@ app.post('/api/patients/:id/discharge-summaries', auth, requirePerm('discharge.w
 app.post('/api/patients/:id/appointments', auth, requirePerm('appointments.write'), transactional(pool, async (req, res, c) => {
   const b = req.body || {};
   const times = startTimes(b.appointmentAt, b.alsoAt);
-  if (times[0].getTime() < Date.now() - 5 * 60e3) return res.status(400).json({ error: 'The appointment cannot be in the past' });
+  // A time that has passed (e.g. recording a visit that already took place) needs allowPast: staff confirm it first.
+  const backdated = times[0].getTime() < Date.now() - 5 * 60e3;
+  if (backdated && b.allowPast !== true) return res.status(400).json({ error: 'This time has already passed. Confirm to add it to the calendar.' });
   const minutes = minutesOf(b.durationMinutes);
   if (b.providerUser) await c.query('SELECT doctor_id FROM doctor_availability WHERE doctor_id=$1 FOR UPDATE',[b.providerUser]);
   if (!b.confirmClash) {
@@ -783,7 +785,8 @@ app.post('/api/patients/:id/appointments', auth, requirePerm('appointments.write
       [req.params.id, t.toISOString(), b.providerUser || null, b.type || null, b.reason || null, b.receptionReminder !== false, req.auth.user_id, minutes, req.auth.location_id, series]
     );
     made.push(rows[0]);
-    await audit(req, 'CREATE_APPOINTMENT', 'appointments', rows[0].appointment_id, req.params.id, series ? { series: true, count: times.length } : undefined);
+    const details = { ...(series ? { series: true, count: times.length } : {}), ...(backdated ? { backdated: true } : {}) };
+    await audit(req, 'CREATE_APPOINTMENT', 'appointments', rows[0].appointment_id, req.params.id, Object.keys(details).length ? details : undefined);
   }
   res.status(201).json({ ...made[0], created: made.length });
 }));
@@ -814,7 +817,7 @@ app.put('/api/appointments/:id', auth, requirePerm('appointments.write'), transa
   if (b.appointmentAt !== undefined) {
     when = new Date(b.appointmentAt);
     if (Number.isNaN(when.getTime())) return res.status(400).json({ error: 'Choose a valid date and time' });
-    if (when.getTime() < Date.now() - 5 * 60e3) return res.status(400).json({ error: 'The appointment cannot be moved into the past' });
+    if (when.getTime() < Date.now() - 5 * 60e3 && b.allowPast !== true && when.getTime() !== new Date(a.appointment_at).getTime()) return res.status(400).json({ error: 'This time has already passed. Confirm to move it there.' });
   }
   const minutes = b.durationMinutes === undefined ? a.duration_minutes : Number(b.durationMinutes);
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 480) return res.status(400).json({ error: 'Appointment length must be between 5 and 480 minutes' });

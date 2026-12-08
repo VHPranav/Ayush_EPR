@@ -15,7 +15,7 @@ import { usePatient } from "@/lib/patient";
 import { afterRegister, patientHome } from "@/lib/permissions";
 import { useToast } from "@/lib/toast";
 import type { Patient, PatientSummary, Perm } from "@/lib/types";
-import { useFetch } from "@/lib/use-fetch";
+import { PATIENTS_CHANGED, useFetch } from "@/lib/use-fetch";
 import { patientPanelPref } from "@/lib/ui-prefs";
 import { RegistrationForm } from "./registration-form";
 import { ageOf, Avatar, Button, Modal } from "./ui";
@@ -446,6 +446,13 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
   const searching = term.length >= 2;
   const today = useFetch<TodayAppointment[]>(canToday && view === "today" && !searching ? `/api/appointments?${range}` : null);
   const people = useFetch<PatientSummary[]>(can("patients.view") && (searching || view === "recent") ? `/api/patients?q=${encodeURIComponent(searching ? term : "")}` : null);
+  // A patient registered or booked from the calendar shows here at once.
+  const { reload: reloadPeople } = people, { reload: reloadToday } = today;
+  useEffect(() => {
+    const refresh = () => { reloadPeople(); reloadToday(); };
+    window.addEventListener(PATIENTS_CHANGED, refresh);
+    return () => window.removeEventListener(PATIENTS_CHANGED, refresh);
+  }, [reloadPeople, reloadToday]);
 
   const openIds = new Set(tabs.map(t => t.patient_id));
   async function pick(id: string) {

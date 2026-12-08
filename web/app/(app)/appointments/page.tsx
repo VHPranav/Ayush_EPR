@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDateTime } from "@/lib/format";
@@ -30,12 +30,6 @@ export default function AppointmentsPage() {
   const [historyOf, setHistoryOf] = useState<string | null>(null);
   const rowRef = useRef<HTMLTableRowElement | null>(null);
   const confirmRef = useRef<HTMLDivElement | null>(null);
-  // Minimum date for the picker. Wall-clock time can't be read during prerender, so it is set once mounted.
-  const [today, setToday] = useState("");
-  useEffect(() => {
-    const t = setTimeout(() => setToday(new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)), 0);
-    return () => clearTimeout(t);
-  }, []);
 
   const single = onlyThis && !!patient; // one patient's list: the Patient and UHID columns would only repeat the header
   const shown = (list ?? []).filter(x => !(onlyThis && patient) || !x.patient_id || x.patient_id === patient.patient_id);
@@ -55,10 +49,12 @@ export default function AppointmentsPage() {
 
   async function save() {
     if (!date || !time) return toast("Choose a date and time");
-    if (new Date(`${date}T${time}`).getTime() < Date.now() - 5 * 60_000) return toast("The appointment cannot be in the past");
+    const past = new Date(`${date}T${time}`).getTime() < Date.now() - 5 * 60_000;
+    // A past time records a visit that already took place: staff confirm first.
+    if (past && !window.confirm("This time has already passed. Add it to the calendar anyway?")) return;
     try {
       const when = new Date(`${date}T${time}`);
-      const made = await api<{ appointment_id: string }>(`/api/patients/${patient!.patient_id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(minutes), type, reason, providerUser: provider || null } });
+      const made = await api<{ appointment_id: string }>(`/api/patients/${patient!.patient_id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(minutes), type, reason, providerUser: provider || null, allowPast: past } });
       const doc = providers?.find(p => p.user_id === provider)?.display_name;
       setBooked({ id: made.appointment_id, text: `${patient!.name} · ${fmtDateTime(when.toISOString())} · ${minutes} min · ${type.toLowerCase()}${doc ? ` · ${doc}` : ""}` });
       setReason("");
@@ -93,7 +89,7 @@ export default function AppointmentsPage() {
       {!can("appointments.write") ? null : patient ? (
         <Card>
           <Grid cols={4}>
-            <TextField label="Date" type="date" min={today || undefined} value={date} onChange={setDate} />
+            <TextField label="Date" type="date" value={date} onChange={setDate} />
             <TextField label="Time" type="time" value={time} onChange={setTime} />
             <SelectField label="Length (minutes)" value={minutes} onChange={setMinutes} options={["15", "30", "45", "60", "75", "90", "120", "150", "180", "240"]} />
             <SelectField label="Type" value={type} onChange={setType} options={VISIT_TYPES} />
