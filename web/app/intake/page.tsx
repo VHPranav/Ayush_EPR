@@ -248,7 +248,7 @@ function StaffSetup({ canRegister, queue, onAdd, onRemove, onStart, onLeave }: {
       const full = await api<Patient>(`/api/patients/${p.patient_id}`);
       onAdd({ slot: nextSlot++, patientId: full.patient_id, label: `${full.name} · ${full.uhid}`, prefill: {
         name: full.name ?? "",
-        dob: full.dob?.slice(0, 10) ?? "",
+        dob: full.dob_estimated ? "" : full.dob?.slice(0, 10) ?? "",
         phone: full.phone ?? "",
         email: full.email ?? "",
         address: full.address ?? "",

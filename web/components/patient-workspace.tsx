@@ -195,7 +195,7 @@ export function PatientHead() {
                 {openVisits.length > 0 && <span className="rounded-md bg-good-soft px-2 py-0.5 text-xs font-medium text-good">Open visit: {openVisits.map(e => e.encounter_type).join(", ")}</span>}
               </div>
               <div className="mt-0.5 text-sm text-muted">
-                {[p.sex || null, age !== null ? `${age} yrs` : null, p.dob ? `DOB ${fmtDateEU(p.dob)}` : null, p.phone || null].filter(Boolean).join(" · ") || "—"}
+                {[p.sex || null, age !== null ? `${age} yrs` : null, p.dob ? (p.dob_estimated ? "DOB estimated" : `DOB ${fmtDateEU(p.dob)}`) : null, p.phone || null].filter(Boolean).join(" · ") || "—"}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -278,7 +278,7 @@ export function PatientCard() {
   if (!info) return null;
   const { p, age, openVisits, allergies, alerts } = info;
   const rows: [string, string | null | undefined][] = [
-    ["Sex", p.sex], ["Age", age !== null ? `${age} years` : null], ["Date of birth", p.dob ? fmtDateEU(p.dob) : null],
+    ["Sex", p.sex], ["Age", age !== null ? `${age} years${p.dob_estimated ? " (about)" : ""}` : null], ["Date of birth", p.dob ? (p.dob_estimated ? "Not known (estimated from age)" : fmtDateEU(p.dob)) : null],
     ["Phone", p.phone], ["Email", p.email], ["Address", p.address],
   ];
   return (

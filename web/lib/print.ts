@@ -33,7 +33,7 @@ export function printPrescription(patient: Patient, rx: Prescription, settings: 
   const date = dmy(rx.prescribed_at);
   // "4062-Katarina Vukadinovic Page 1": the running number without the year.
   const footer = `${patient.uhid.split("/")[0]}-${patient.name} ${L.page} `;
-  const who = [patient.name, patient.dob ? `( ${dmy(patient.dob)}.)` : "", (patient.address ?? "").replace(/\s*\n\s*/g, ", "), patient.phone ?? ""].filter(Boolean).join(" ");
+  const who = [patient.name, patient.dob ? `( ${patient.dob_estimated ? `~${patient.dob.slice(0, 4)}` : `${dmy(patient.dob)}.`})` : "", (patient.address ?? "").replace(/\s*\n\s*/g, ", "), patient.phone ?? ""].filter(Boolean).join(" ");
   const body = items.map(it => {
     const text = segHtml(it.segs);
     if (!it.heading) return `<li${it.tight ? ' class="t"' : ""}>${text}</li>`;
@@ -277,7 +277,7 @@ ${head.length ? `<div class="lh">${head.map((l, i) => `<div class="${i === 0 ? "
 <h1>Discharge summary</h1>
 <div class="pat">
   ${row("Patient", patient.name)}${row("Patient number", patient.uhid)}
-  ${row("Date of birth", patient.dob ? dmy(patient.dob) : "")}${row("Sex", patient.sex ?? "")}
+  ${row("Date of birth", patient.dob ? (patient.dob_estimated ? `about ${patient.dob.slice(0, 4)} (estimated)` : dmy(patient.dob)) : "")}${row("Sex", patient.sex ?? "")}
   ${row("Admitted", d.admission_date ? dmy(d.admission_date) : "")}${row("Discharged", dmy(date))}
   ${row("Attending", d.attending_provider ?? d.author_name ?? "")}${row("Signed", d.signed_at ? dmyTime(d.signed_at) : "")}
 </div>

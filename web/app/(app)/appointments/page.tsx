@@ -71,7 +71,7 @@ export default function AppointmentsPage() {
 
   return (
     <>
-      <PageHead title="Appointments" subtitle={tab === "calendar" ? "Click + on a day or a free slot to book; click an appointment for details." : "Book a visit for the open patient, and see who is coming next."}
+      <PageHead title="Appointments" subtitle={tab === "calendar" ? "Click a day or a free slot to book; click an appointment for details." : "Book a visit for the open patient, and see who is coming next."}
         actions={
           <div role="tablist" aria-label="Appointments view" className="flex gap-1 rounded-xl bg-hover p-1">
             {([["calendar", "Calendar"], ["list", "List"]] as const).map(([k, label]) => (

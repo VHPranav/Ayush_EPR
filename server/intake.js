@@ -246,9 +246,11 @@ export function registerIntake({ app, pool, auth, audit, storageDir }) {
       if (!patient) fail(404, 'Patient not found');
       // Only empty demographics are filled in; anything already on the record is left for staff to correct deliberately.
       const fill = { dob: answers.dob, phone: answers.phone, email: answers.email, address, referral: answers.referredBy };
-      const set = Object.entries(fill).filter(([k, v]) => v && !patient[k]);
+      // An estimated date of birth (booked with only an age) is replaced by the date the patient gives.
+      const set = Object.entries(fill).filter(([k, v]) => v && (!patient[k] || (k === 'dob' && patient.dob_estimated)));
       if (set.length) {
-        patient = (await c.query(`UPDATE patients SET ${set.map(([k], i) => `${k}=$${i + 2}`).join(',')} WHERE patient_id=$1 RETURNING *`,
+        const clearEstimate = set.some(([k]) => k === 'dob') ? ',dob_estimated=false' : '';
+        patient = (await c.query(`UPDATE patients SET ${set.map(([k], i) => `${k}=${i + 2}`).join(',')}${clearEstimate} WHERE patient_id=$1 RETURNING *`,
           [patient.patient_id, ...set.map(([, v]) => v)])).rows[0];
         await audit(req, 'UPDATE_PATIENT_FROM_INTAKE', 'patients', patient.patient_id, patient.patient_id, { fields: set.map(([k]) => k) });
       }

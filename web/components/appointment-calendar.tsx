@@ -3,45 +3,67 @@
 // visit (meetings and lunch). In week and day views an appointment can be dragged to another time or day (or, in the day
 // view, another doctor's column) and its bottom edge dragged to make it longer or shorter. Bookings can repeat every day
 // or every weekday; an appointment booked by mistake can be deleted (alone or with the rest of its series).
-import { CalendarDays, ChevronLeft, ChevronRight, Clock, MessageSquareText, Plus, Repeat, Stethoscope, Users } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Clock, MessageSquareText, Plus, Repeat, Search, Stethoscope, UserPlus, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg } from "@/lib/format";
+import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, joinPhone } from "@/lib/intake-form";
 import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { useToast } from "@/lib/toast";
-import type { CalAppt, CalendarBlock, PatientSummary } from "@/lib/types";
+import type { CalAppt, CalendarBlock, Patient, PatientSummary } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 import { Button, Field, Input, Modal, Pill, Select } from "./ui";
 
 const START_H = 7, END_H = 20;
-// Hour height is sized so the whole day fits the screen without scrolling; kept within these bounds
-// (84px lets a 30-minute appointment show two lines; below 24px half-hour slots get too small to click).
-const MIN_HOUR_H = 24, MAX_HOUR_H = 84, GRID_HEAD_H = 52, BOTTOM_GAP = 2;
+// Week and day views: an hour is tall enough that even a 30-minute card shows its time band, name and details
+// (the page scrolls instead of squeezing the day onto one screen).
+const HOUR_H = 120, GRID_HEAD_H = 52, BOTTOM_GAP = 2;
 /** Patient visit types offered when booking; MEETING and LUNCH are staff time, not patient visits. */
 export const VISIT_TYPES = ["NEW EXAM", "FOLLOW-UP", "TREATMENT", "CONSULTATION"];
 const BLOCK_TYPES = ["MEETING", "LUNCH"] as const;
 const TYPES = [...VISIT_TYPES, ...BLOCK_TYPES];
 const LENGTHS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 240];
 const SNAP = 15; // minutes: dragging moves and resizes in quarter hours
+// Colours chosen by the clinic: new exam green, follow-up purple, treatment yellow-orange, consultation orange,
+// meeting and lunch a lighter purple (kept apart from follow-up so staff time and visits are not confused).
 const TYPE_STYLE: Record<string, string> = {
-  "NEW EXAM": "border-[#b0305c] bg-[#fde8f0] text-[#8a2348]",
-  "FOLLOW-UP": "border-[#23659c] bg-[#e2f0fd] text-[#174b78]",
-  TREATMENT: "border-[#566b0f] bg-[#eef5d3] text-[#3f500b]",
-  CONSULTATION: "border-good bg-good-soft text-good",
-  MEETING: "border-[#5a49c2] bg-[#ece9fb] text-[#43379a]",
-  LUNCH: "border-warn bg-warn-soft text-warn",
+  "NEW EXAM": "border-[#1e8a4c] bg-[#e1f5e8] text-[#14653a]",
+  "FOLLOW-UP": "border-[#6a3fc1] bg-[#efe8fc] text-[#4f2d96]",
+  TREATMENT: "border-[#e0a100] bg-[#fff6d6] text-[#7a5400]",
+  CONSULTATION: "border-[#e0610e] bg-[#ffeadb] text-[#a3410a]",
+  MEETING: "border-[#b07cc6] bg-[#f6eefa] text-[#7a4793]",
+  LUNCH: "border-[#b07cc6] bg-[#f6eefa] text-[#7a4793]",
   // Types used before (still shown on older bookings).
-  THERAPY: "border-[#566b0f] bg-[#eef5d3] text-[#3f500b]",
-  REVIEW: "border-[#5a49c2] bg-[#ece9fb] text-[#43379a]",
+  THERAPY: "border-[#e0a100] bg-[#fff6d6] text-[#7a5400]",
+  REVIEW: "border-[#6a3fc1] bg-[#efe8fc] text-[#4f2d96]",
 };
+/** Week and day cards: a stronger band on top (the time) over a light body (the name), in the type's colour. */
+const CARD_STYLE: Record<string, { head: string; body: string }> = {
+  "NEW EXAM": { head: "bg-[#cdeed9] text-[#14653a]", body: "bg-[#ebf8f0] text-[#14653a]" },
+  "FOLLOW-UP": { head: "bg-[#ddd0f7] text-[#4f2d96]", body: "bg-[#f3eefd] text-[#4f2d96]" },
+  TREATMENT: { head: "bg-[#fde6a6] text-[#6e4c00]", body: "bg-[#fff7dd] text-[#6e4c00]" },
+  CONSULTATION: { head: "bg-[#ffd3b5] text-[#a3410a]", body: "bg-[#ffefe4] text-[#a3410a]" },
+  MEETING: { head: "bg-[#ecd9f4] text-[#7a4793]", body: "bg-[#f9f2fc] text-[#7a4793]" },
+  LUNCH: { head: "bg-[#ecd9f4] text-[#7a4793]", body: "bg-[#f9f2fc] text-[#7a4793]" },
+  THERAPY: { head: "bg-[#fde6a6] text-[#6e4c00]", body: "bg-[#fff7dd] text-[#6e4c00]" },
+  REVIEW: { head: "bg-[#ddd0f7] text-[#4f2d96]", body: "bg-[#f3eefd] text-[#4f2d96]" },
+};
+const cardOf = (type: string | null) => CARD_STYLE[(type ?? "").toUpperCase()] ?? { head: "bg-line text-ink-2", body: "bg-hover text-ink-2" };
+/** Saturday and Sunday columns: faint diagonal lines, like days the clinic is usually closed. */
+const WEEKEND_BG = { backgroundImage: "repeating-linear-gradient(135deg, transparent 0 7px, rgba(15, 23, 42, 0.035) 7px 8px)" };
+/** What the calendar shows: everything, only patient visits, or only staff time (meetings and lunch). */
+const SCOPES = [["all", "All scheduled", CalendarDays], ["visits", "Patient visits", Stethoscope], ["staff", "Meetings & lunch", Users]] as const;
+type Scope = (typeof SCOPES)[number][0];
 const styleOf = (type: string | null) => TYPE_STYLE[(type ?? "").toUpperCase()] ?? "border-line-strong bg-hover text-ink-2";
 
 const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const weekStart = (d: Date) => addDays(dayStart(d), -((d.getDay() + 6) % 7)); // Monday
+/** ISO week number, shown beside each row of the month view. */
+const isoWeek = (d: Date) => { const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 3 - ((d.getDay() + 6) % 7)); const y1 = new Date(t.getFullYear(), 0, 4); return 1 + Math.round(((+t - +y1) / 86_400_000 - 3 + ((y1.getDay() + 6) % 7)) / 7); };
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -150,7 +172,9 @@ export function AppointmentCalendar() {
   const [doctor, setDoctor] = useState("");
   const [selected, setSelected] = useState<CalAppt | null>(null);
   const [crowd, setCrowd] = useState<CalAppt[] | null>(null);
-  const [slot, setSlot] = useState<{ date: string; time: string; provider: string } | null>(null);
+  const [slot, setSlot] = useState<Slot | null>(null);
+  const [scope, setScope] = useState<Scope>("all");
+  const [search, setSearch] = useState("");
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
 
@@ -188,8 +212,8 @@ export function AppointmentCalendar() {
     if (el.parentElement) ro.observe(el.parentElement);
     return () => ro.disconnect();
   }, [view]);
-  const hourH = fitH ? Math.min(MAX_HOUR_H, Math.max(MIN_HOUR_H, (fitH - GRID_HEAD_H) / (END_H - START_H))) : MAX_HOUR_H;
-  const monthRowH = fitH ? Math.max(104, (fitH - 38) / 6) : 120;
+  const hourH = HOUR_H;
+  const monthRowH = fitH ? Math.max(104, (fitH - GRID_HEAD_H) / 6) : 120;
 
   // Wall-clock time can't be read during prerender: "today" is set once mounted. Doctors start on their own day.
   useEffect(() => {
@@ -229,7 +253,11 @@ export function AppointmentCalendar() {
   const items = useMemo(() => [...(data ?? []), ...(blocks ?? []).map(blockItem)], [data, blocks]);
   // A whole-clinic meeting or lunch (no one set) belongs to everybody: it shows whoever is selected.
   const clinicWide = (a: CalAppt) => !!a.block && !a.provider_user;
-  const shown = items.filter(a => !doctor || a.provider_user === doctor || clinicWide(a));
+  const needle = search.trim().toLowerCase();
+  const shown = items.filter(a => (!doctor || a.provider_user === doctor || clinicWide(a))
+    && (scope === "all" || (scope === "staff" ? !!a.block : !a.block))
+    && (!needle || a.name.toLowerCase().includes(needle) || (a.uhid ?? "").toLowerCase().includes(needle) || (a.reason ?? "").toLowerCase().includes(needle)));
+  const monthTitle = cur.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const move = (dir: -1 | 1) => setAnchor(view === "month" ? new Date(cur.getFullYear(), cur.getMonth() + dir, 1) : addDays(cur, dir * (view === "week" ? 7 : 1)));
   const title = view === "day" ? cur.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
     : view === "week" ? `${range[0].toLocaleDateString(undefined, { day: "numeric", month: "short" })} – ${addDays(range[1], -1).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`
@@ -240,6 +268,18 @@ export function AppointmentCalendar() {
     const start = new Date(date); start.setHours(START_H, 0, 0, 0); start.setMinutes(minutes);
     if (now && start.getTime() < now.getTime() - 5 * 60_000) return; // the server re-checks
     setSlot({ date: ymd(start), time: hhmm(start), provider });
+  }
+
+  /** "New patient" in the toolbar: the booking window opens on the next free half hour (tomorrow 9:00 after hours) ready for a new patient. */
+  function bookNext(newPatient: boolean) {
+    const t = new Date();
+    const start = new Date(t); start.setSeconds(0, 0);
+    start.setMinutes(Math.ceil((start.getMinutes() + 1) / 30) * 30);
+    if (start.getHours() >= END_H || start.getHours() < START_H) {
+      if (start.getHours() >= END_H) start.setDate(start.getDate() + 1);
+      start.setHours(9, 0, 0, 0);
+    }
+    setSlot({ date: ymd(start), time: hhmm(start), provider: doctor, newPatient });
   }
 
   const days = view === "day" ? [dayStart(cur)] : Array.from({ length: 7 }, (_, i) => addDays(range[0], i));
@@ -314,39 +354,68 @@ export function AppointmentCalendar() {
   const legend = TYPES;
   return (
     <div className={drag?.moved ? "cursor-grabbing select-none" : undefined}>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Button onClick={() => setAnchor(new Date())}>Today</Button>
-        <Button aria-label="Previous" onClick={() => move(-1)}><ChevronLeft size={16} /></Button>
-        <Button aria-label="Next" onClick={() => move(1)}><ChevronRight size={16} /></Button>
-        <h2 className="m-0 mx-2 text-lg font-semibold text-ink">{ready ? title : "…"}</h2>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="View" className="flex gap-1 rounded-xl bg-hover p-1">
-            {(["day", "week", "month"] as View[]).map(v => (
-              <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-sm font-medium capitalize ${view === v ? "bg-white text-ink shadow-xs" : "text-ink-2 hover:text-ink"}`}>{v}</button>
-            ))}
-          </div>
+      {/* Row 1: what to show (tabs), search, doctor and the booking buttons. */}
+      <div className="mb-4 flex flex-wrap items-end gap-3 border-b border-line">
+        <div role="tablist" aria-label="Show" className="flex gap-5">
+          {SCOPES.map(([k, label, Icon]) => (
+            <button key={k} role="tab" type="button" aria-selected={scope === k} onClick={() => setScope(k)}
+              className={`-mb-px flex items-center gap-1.5 border-b-2 px-0.5 pb-2.5 text-sm font-medium ${scope === k ? "border-ink text-ink" : "border-transparent text-muted hover:text-ink"}`}>
+              <Icon size={15} />{label}
+            </button>
+          ))}
+        </div>
+        <div className="mb-2 ml-auto flex flex-wrap items-center justify-end gap-2">
+          <label className="flex h-9 items-center gap-2 rounded-lg border border-line bg-white px-2.5 text-sm focus-within:border-brand">
+            <Search size={15} className="text-muted" />
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search patient…" aria-label="Search the calendar" className="w-32 bg-transparent outline-none placeholder:text-muted" />
+          </label>
           {docs.length > 0 && (
-            <Select aria-label="Doctor" className="!w-auto" value={doctor} onChange={e => setDoctor(e.target.value)}>
+            <Select aria-label="Doctor" className="!h-9 !w-auto max-w-56 !py-0 text-sm" value={doctor} onChange={e => setDoctor(e.target.value)}>
               <option value="">All doctors and therapists</option>
               {docs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
             </Select>
           )}
+          {canWrite && can("patients.register") && (
+            <Button onClick={() => bookNext(true)} title="Register a new patient with basic details and book a slot"><UserPlus size={16} className="mr-1.5 inline" />New patient</Button>
+          )}
+          {canWrite && <Button variant="primary" onClick={() => bookNext(false)} title="Book the next free time"><Plus size={16} className="mr-1 inline" />New</Button>}
+        </div>
+      </div>
+      {/* Row 2: the month, Today, the view switch and the dates shown. */}
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="m-0 text-xl font-semibold text-ink">{ready ? monthTitle : "…"}</h2>
+        <Button onClick={() => setAnchor(new Date())}>Today</Button>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="View" className="flex gap-1 rounded-lg bg-hover p-1">
+            {(["day", "week", "month"] as View[]).map(v => (
+              <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`rounded-md px-3 py-1 text-sm font-medium capitalize ${view === v ? "bg-white text-ink shadow-xs" : "text-ink-2 hover:text-ink"}`}>{v}</button>
+            ))}
+          </div>
+          <span className="flex h-9 items-center gap-2 rounded-lg border border-line bg-white px-3 text-sm font-medium text-ink"><CalendarDays size={15} className="text-muted" />{ready ? title : "…"}</span>
         </div>
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
         {legend.map(t => <span key={t} className={`rounded-md border-l-4 px-2 py-0.5 ${styleOf(t)}`}>{typeLabel(t)}</span>)}
         <span className="rounded-md px-2 py-0.5 text-ink-2 line-through decoration-danger decoration-2">No-show</span>
-        {canWrite && <span className="text-muted">{view === "month" ? "Click + on a day to book, or the date to see its hours." : "Click an empty slot to book. Drag an appointment to move it; drag its bottom edge to change the length."}</span>}
+        {canWrite && <span className="text-muted">{view === "month" ? "Click a day to book, or the date to see its hours." : "Click an empty slot to book. Drag an appointment to move it; drag its bottom edge to change the length."}</span>}
       </div>
       {error ? <p className="text-sm text-danger">Could not load appointments: {error}</p> : null}
 
       {view === "month" ? (
-        <div ref={gridRef} className="overflow-hidden rounded-xl border border-line-strong bg-white text-sm">
-          <div className="grid grid-cols-7 border-b border-line-strong bg-subtle">
-            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d, i) => <div key={d} className={`px-3 py-2.5 text-xs font-semibold uppercase tracking-wide ${i > 4 ? "text-muted" : "text-ink-2"}`}>{d}</div>)}
+        <div ref={gridRef} className="overflow-hidden rounded-xl border border-line bg-white text-sm">
+          {/* Same frame as the week view: arrows in the corner, weekday names across, the week number down the side. */}
+          <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-line bg-white" style={{ height: GRID_HEAD_H }}>
+            <div className="flex items-center justify-center gap-0.5">
+              <button type="button" aria-label="Previous" onClick={() => move(-1)} className="rounded-md p-1 text-ink-2 hover:bg-hover hover:text-ink"><ChevronLeft size={16} /></button>
+              <button type="button" aria-label="Next" onClick={() => move(1)} className="rounded-md p-1 text-ink-2 hover:bg-hover hover:text-ink"><ChevronRight size={16} /></button>
+            </div>
+            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d, i) => {
+              const todayCol = ready && cur.getMonth() === today.getMonth() && cur.getFullYear() === today.getFullYear() && (today.getDay() + 6) % 7 === i;
+              return <div key={d} className={`flex items-center justify-center border-l border-line text-xs uppercase tracking-wide ${todayCol ? "bg-subtle font-bold text-ink" : "font-medium text-muted"}`}>{d}</div>;
+            })}
           </div>
-          <div className="grid grid-cols-7">
-            {Array.from({ length: 42 }, (_, i) => addDays(range[0], i)).map((d, i) => {
+          <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))]">
+            {Array.from({ length: 42 }, (_, i) => addDays(range[0], i)).flatMap((d, i) => {
               const dayItems = shown.filter(a => sameDay(new Date(a.appointment_at), d) && a.status !== "CANCELLED").sort((x, y) => +new Date(x.appointment_at) - +new Date(y.appointment_at));
               const inMonth = d.getMonth() === cur.getMonth();
               const isToday = ready && sameDay(d, today);
@@ -356,90 +425,102 @@ export function AppointmentCalendar() {
               const fits = Math.max(1, Math.floor((monthRowH - 40) / 22));
               const visible = dayItems.length > fits ? dayItems.slice(0, fits - 1) : dayItems;
               const patients = dayItems.filter(a => !a.block).length;
-              return (
+              const bookable = canWrite && !past;
+              const bookDay = () => book(d, isToday ? Math.max((9 - START_H) * 60, Math.ceil(((today.getHours() - START_H) * 60 + today.getMinutes() + 1) / 30) * 30) : (9 - START_H) * 60, doctor);
+              const gutter = i % 7 === 0 ? [<div key={`w${ymd(d)}`} style={{ height: monthRowH }} className={`pt-2.5 text-center text-[11px] font-medium text-muted ${i >= 7 ? "border-t border-line" : ""}`}>W{isoWeek(d)}</div>] : [];
+              return [...gutter, (
                 <div
                   key={ymd(d)}
-                  style={{ height: monthRowH }}
-                  className={`group relative flex flex-col overflow-hidden border-line ${i % 7 ? "border-l" : ""} ${i >= 7 ? "border-t" : ""} ${!inMonth ? "bg-subtle/70" : weekend ? "bg-panel" : "bg-white"} ${isToday ? "ring-2 ring-inset ring-brand" : ""}`}
+                  style={{ height: monthRowH, ...(weekend && inMonth ? WEEKEND_BG : {}) }}
+                  // The whole box books on this day (the date opens the day's hours; an appointment opens its details).
+                  role={bookable ? "button" : undefined} tabIndex={bookable ? 0 : undefined}
+                  aria-label={bookable ? `Book on ${d.toLocaleDateString()}` : undefined} title={bookable ? "Click to book on this day" : undefined}
+                  onClick={bookable ? bookDay : undefined}
+                  onKeyDown={bookable ? e => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); bookDay(); } } : undefined}
+                  className={`group relative flex flex-col overflow-hidden border-line ${bookable ? "cursor-pointer hover:bg-brand-soft/40" : ""} border-l ${i >= 7 ? "border-t" : ""} ${!inMonth ? "bg-subtle/70" : isToday ? "bg-subtle/60" : "bg-white"}`}
                 >
                   <div className="flex items-center justify-between px-2 pt-1.5">
-                    <button type="button" title="Open this day" onClick={() => { setAnchor(d); setView("day"); }}
-                      className={`inline-flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-sm font-semibold hover:bg-hover ${isToday ? "bg-brand text-white hover:bg-brand-hover" : inMonth ? "text-ink" : "text-muted"}`}>
+                    <button type="button" title="Open this day" onClick={e => { e.stopPropagation(); setAnchor(d); setView("day"); }}
+                      className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-sm font-semibold hover:bg-hover ${isToday ? "bg-brand text-white hover:bg-brand-hover" : inMonth ? "text-ink" : "text-muted"}`}>
                       {d.getDate()}
                     </button>
                     <span className="flex items-center gap-1">
                       {patients > 0 && <span className="rounded-full bg-brand-soft px-1.5 text-[11px] font-semibold text-brand">{patients}</span>}
-                      {canWrite && !past && (
-                        <button type="button" title="Book on this day" aria-label={`Book on ${d.toLocaleDateString()}`} onClick={() => book(d, isToday ? Math.max((9 - START_H) * 60, Math.ceil(((today.getHours() - START_H) * 60 + today.getMinutes() + 1) / 30) * 30) : (9 - START_H) * 60, doctor)}
-                          className="rounded-md p-0.5 text-muted opacity-0 hover:bg-hover hover:text-brand focus:opacity-100 group-hover:opacity-100">
-                          <Plus size={15} />
-                        </button>
-                      )}
                     </span>
                   </div>
                   <div className="min-h-0 flex-1 space-y-0.5 px-1.5 pb-1.5 pt-1">
                     {visible.map(a => (
-                      <button key={a.appointment_id} type="button" onClick={() => setSelected(a)} title={`${hhmm(new Date(a.appointment_at))} ${a.name}${a.provider_name ? ` · ${a.provider_name}` : ""}${a.status === "NO_SHOW" ? " · no-show" : ""}`}
-                        className={`block w-full truncate rounded-md border-l-[3px] px-1.5 py-0.5 text-left text-xs leading-tight ${styleOf(a.type)} ${markStyle(a)}`}>
-                        <b>{hhmm(new Date(a.appointment_at))}</b> {a.name}
+                      <button key={a.appointment_id} type="button" onClick={e => { e.stopPropagation(); setSelected(a); }} title={`${hhmm(new Date(a.appointment_at))} ${a.name}${a.provider_name ? ` · ${a.provider_name}` : ""}${a.status === "NO_SHOW" ? " · no-show" : ""}`}
+                        className={`flex w-full overflow-hidden rounded-md text-left text-xs leading-tight ring-1 ring-black/5 hover:shadow-xs ${cardOf(a.type).body} ${markStyle(a)}`}>
+                        <span className={`shrink-0 px-1.5 py-0.5 font-semibold ${cardOf(a.type).head}`}>{hhmm(new Date(a.appointment_at))}</span>
+                        <span className="min-w-0 truncate px-1.5 py-0.5 font-medium">{a.name}</span>
                       </button>
                     ))}
                     {dayItems.length > visible.length && (
-                      <button type="button" onClick={() => setCrowd(dayItems)} className="px-1.5 text-xs font-semibold text-ink-2 hover:text-brand">+{dayItems.length - visible.length} more</button>
+                      <button type="button" onClick={e => { e.stopPropagation(); setCrowd(dayItems); }} className="rounded-md px-1.5 text-xs font-semibold text-brand hover:bg-brand-soft">Show {dayItems.length - visible.length} more</button>
                     )}
                   </div>
                 </div>
-              );
+              )];
             })}
           </div>
         </div>
       ) : (
-        <div ref={gridRef} className="overflow-x-auto rounded-xl border border-line-strong bg-white">
+        <div ref={gridRef} className="overflow-x-auto rounded-xl border border-line bg-white">
           <div style={{ minWidth: 56 + columns.length * (view === "day" ? 200 : 110) }}>
-            <div className="flex border-b border-line-strong bg-subtle" style={{ height: GRID_HEAD_H }}>
-              <div className="w-14 shrink-0" />
+            <div className="flex border-b border-line bg-white" style={{ height: GRID_HEAD_H }}>
+              <div className="flex w-14 shrink-0 items-center justify-center gap-0.5">
+                <button type="button" aria-label="Previous" onClick={() => move(-1)} className="rounded-md p-1 text-ink-2 hover:bg-hover hover:text-ink"><ChevronLeft size={16} /></button>
+                <button type="button" aria-label="Next" onClick={() => move(1)} className="rounded-md p-1 text-ink-2 hover:bg-hover hover:text-ink"><ChevronRight size={16} /></button>
+              </div>
               {columns.map(c => {
                 const isToday = ready && sameDay(c.date, today);
                 const count = c.items.filter(a => a.status !== "CANCELLED" && !a.block).length;
                 return view === "week" ? (
                   <button key={c.key} type="button" title="Open this day" onClick={() => { setAnchor(c.date); setView("day"); }}
-                    className={`flex flex-1 items-center justify-center gap-2 border-l border-line-strong hover:bg-hover ${isToday ? "bg-brand-soft" : ""}`}>
-                    <span className={`text-xs font-semibold uppercase tracking-wide ${isToday ? "text-brand" : "text-muted"}`}>{ready ? c.date.toLocaleDateString(undefined, { weekday: "short" }) : " "}</span>
-                    <span className={`inline-flex h-8 min-w-8 items-center justify-center rounded-full px-1.5 text-base font-semibold ${isToday ? "bg-brand text-white" : "text-ink"}`}>{ready ? c.date.getDate() : ""}</span>
+                    className={`flex flex-1 items-center justify-center gap-1.5 border-l border-line text-xs uppercase tracking-wide hover:bg-hover ${isToday ? "bg-subtle font-bold text-ink" : "font-medium text-muted"}`}>
+                    <span>{ready ? c.date.toLocaleDateString(undefined, { weekday: "short" }) : " "}</span>
+                    <span className={isToday ? "rounded-md bg-brand px-1.5 py-0.5 text-white" : "text-ink-2"}>{ready ? c.date.getDate() : ""}</span>
                     {count > 0 && <span className="rounded-full bg-white px-1.5 text-[11px] font-semibold text-brand shadow-xs">{count}</span>}
                   </button>
                 ) : (
-                  <div key={c.key} className="flex flex-1 items-center justify-center gap-2 border-l border-line-strong px-2">
-                    <span className="truncate text-sm font-semibold text-ink">{ready ? c.label : " "}</span>
+                  <div key={c.key} className="flex flex-1 items-center justify-center gap-2 border-l border-line px-2 text-xs font-medium uppercase tracking-wide text-ink-2">
+                    <span className="truncate">{ready ? c.label : " "}</span>
                     {count > 0 && <span className="rounded-full bg-brand-soft px-1.5 text-[11px] font-semibold text-brand">{count}</span>}
                   </div>
                 );
               })}
             </div>
             <div className="flex">
-              <div className="w-14 shrink-0">
-                {Array.from({ length: END_H - START_H }, (_, i) => <div key={i} style={{ height: hourH }} className={`pr-2 pt-1 text-right text-[11px] font-medium text-muted ${i ? "border-t border-line-strong" : ""}`}>{String(START_H + i).padStart(2, "0")}:00</div>)}
+              <div className="relative w-14 shrink-0">
+                {Array.from({ length: END_H - START_H }, (_, i) => <div key={i} style={{ height: hourH }} className="relative pr-2 text-right text-[11px] font-medium text-muted">{i ? <span className="absolute -top-2 right-2">{String(START_H + i).padStart(2, "0")}:00</span> : <span className="absolute top-1 right-2">{String(START_H).padStart(2, "0")}:00</span>}</div>)}
+                {/* The time now, beside the red line in today's column. */}
+                {ready && columns.some(c => sameDay(c.date, today)) && today.getHours() >= START_H && today.getHours() < END_H && (
+                  <span className="pointer-events-none absolute right-1 z-10 -translate-y-1/2 rounded-md bg-danger px-1 py-px text-[10px] font-semibold text-white" style={{ top: ((today.getHours() * 60 + today.getMinutes() - START_H * 60) / 60) * hourH }}>{hhmm(today)}</span>
+                )}
               </div>
               {columns.map(c => (
-                <div key={c.key} data-cal-col={c.key} style={{ height: (END_H - START_H) * hourH }}
-                  className={`relative flex-1 border-l border-line-strong ${view === "week" && ready && sameDay(c.date, today) ? "bg-brand-soft/30" : view === "week" && c.date.getDay() % 6 === 0 ? "bg-panel" : ""}`}>
+                <div key={c.key} data-cal-col={c.key} style={{ height: (END_H - START_H) * hourH, ...(c.date.getDay() % 6 === 0 ? WEEKEND_BG : {}) }}
+                  className={`relative flex-1 border-l border-line ${view === "week" && ready && sameDay(c.date, today) ? "bg-subtle/60" : ""}`}>
                   {/* Half-hour boxes: a solid line on the hour, a dashed one on the half hour. A free future one books on click. */}
                   {Array.from({ length: (END_H - START_H) * 2 }, (_, i) => {
                     const at = new Date(c.date); at.setHours(START_H, i * 30, 0, 0);
                     const past = !ready || at.getTime() + 30 * 60_000 <= today.getTime();
-                    const cls = `absolute left-0 right-0 ${i ? (i % 2 ? "border-t border-dashed border-line" : "border-t border-line-strong") : ""}`;
+                    const cls = `absolute left-0 right-0 ${i ? (i % 2 ? "border-t border-dashed border-line/60" : "border-t border-line") : ""}`;
                     return canWrite && !past ? (
                       <button key={i} type="button" aria-label={`Book ${at.toLocaleDateString()} ${hhmm(at)}`} title={`Book ${hhmm(at)}`} onClick={() => book(c.date, i * 30, c.provider)}
                         style={{ top: (i * hourH) / 2, height: hourH / 2 }} className={`${cls} hover:bg-brand-soft/70`} />
                     ) : (
-                      <div key={i} style={{ top: (i * hourH) / 2, height: hourH / 2 }} className={`${cls} ${past ? "bg-subtle/50" : ""}`} />
+                      <div key={i} style={{ top: (i * hourH) / 2, height: hourH / 2 }} className={`${cls} ${past ? "bg-subtle/30" : ""}`} />
                     );
                   })}
                   {ready && sameDay(c.date, today) && today.getHours() >= START_H && today.getHours() < END_H && (
-                    <div className="pointer-events-none absolute left-0 right-0 z-10 border-t-2 border-danger" style={{ top: ((today.getHours() * 60 + today.getMinutes() - START_H * 60) / 60) * hourH }} />
+                    <div className="pointer-events-none absolute left-0 right-0 z-10 border-t-2 border-danger" style={{ top: ((today.getHours() * 60 + today.getMinutes() - START_H * 60) / 60) * hourH }}>
+                      <span className="absolute -left-1 -top-[5px] h-2 w-2 rounded-full bg-danger" />
+                    </div>
                   )}
                   {(() => {
-                    const { drawn, more } = visibleLayout(c.items, view === "week" ? 1 : 2);
+                    const { drawn, more } = visibleLayout(c.items, view === "week" ? 1 : 3);
                     const yOf = (t: number) => { const d = new Date(t); return ((d.getHours() * 60 + d.getMinutes() - START_H * 60) / 60) * hourH; };
                     const ghost = drag?.moved ? dropOf(drag) : null;
                     return (
@@ -448,7 +529,9 @@ export function AppointmentCalendar() {
                           const s = new Date(a.appointment_at);
                           const top = yOf(+s);
                           if (top < -hourH || top > (END_H - START_H) * hourH) return null;
-                          const h = Math.max((a.duration_minutes / 60) * hourH - 2, 24);
+                          const h = Math.max((a.duration_minutes / 60) * hourH - 4, 22);
+                          const card = cardOf(a.type);
+                          const range = `${hhmm(s)} – ${hhmm(endOf(a))}`;
                           // The type unless the name already says it (a block called "Lunch").
                           const kind = typeLabel(a.type).toLowerCase();
                           const sub = [a.name.toLowerCase() === kind ? null : kind, view === "week" || a.block ? a.provider_name : null, a.status === "NO_SHOW" ? "no-show" : null].filter(Boolean).join(" · ");
@@ -459,17 +542,31 @@ export function AppointmentCalendar() {
                               onPointerDown={e => (canDrag ? startDrag(e, a, "move", c.key) : undefined)}
                               onClick={e => { e.stopPropagation(); if (!canDrag) setSelected(a); }}
                               onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(a); } }}
-                              style={{ top: Math.max(top, 0), height: h, left: `calc(${(lane / lanes) * 100}% + 2px)`, width: `calc(${100 / lanes}% - ${more.length ? 30 : 4}px)`, touchAction: canDrag ? "none" : undefined }}
-                              className={`absolute z-5 flex flex-col justify-center overflow-hidden rounded-md border-l-4 px-1.5 text-left text-xs leading-tight shadow-xs ${canDrag ? "cursor-grab" : "cursor-pointer"} ${a.block ? "border-dashed" : ""} ${styleOf(a.type)} ${markStyle(a)} ${dragging ? "opacity-30" : ""}`}>
-                              {h >= 38 ? (
+                              style={{ top: Math.max(top, 0) + 1, height: h, left: `calc(${(lane / lanes) * 100}% + 3px)`, width: `calc(${100 / lanes}% - 6px)`, touchAction: canDrag ? "none" : undefined }}
+                              className={`absolute z-5 flex flex-col overflow-hidden rounded-lg text-left text-xs leading-tight ring-1 ring-black/5 transition-shadow hover:shadow-pop ${canDrag ? "cursor-grab" : "cursor-pointer"} ${a.block ? "outline-1 outline-dashed -outline-offset-2 outline-current/40" : ""} ${card.body} ${markStyle(a)} ${dragging ? "opacity-30" : ""}`}>
+                              {h >= 44 ? (
                                 <>
-                                  <b className="block truncate">{hhmm(s)} {a.name}</b>
-                                  {sub && <span className="block truncate opacity-80">{sub}</span>}
+                                  {/* Time band on top, then the name and details on the lighter body. */}
+                                  <span className={`block shrink-0 truncate px-2 py-0.5 text-[11px] font-semibold ${card.head} `}>{range}</span>
+                                  <span className="block min-h-0 px-2 pt-1">
+                                    <b className="block truncate">{a.name}</b>
+                                    {sub && <span className="block truncate opacity-75">{sub}</span>}
+                                    {a.reason && h >= 76 && <span className="mt-0.5 block truncate opacity-75">{a.reason}</span>}
+                                  </span>
                                 </>
                               ) : (
-                                // Too short for two lines: keep everything on one line rather than clipping the second.
-                                <span className="block truncate"><b>{hhmm(s)} {a.name}</b>{sub ? <span className="opacity-80"> · {sub}</span> : null}</span>
+                                // Too short for the band: one line, the time on its coloured chip, then the name.
+                                <span className="flex h-full min-w-0 items-center gap-1.5 pr-2"><span className={`flex h-full shrink-0 items-center px-1.5 font-semibold ${card.head}`}>{hhmm(s)}</span><b className="min-w-0 truncate">{a.name}</b>{sub && view === "day" ? <span className="min-w-0 truncate opacity-75">· {sub}</span> : null}</span>
                               )}
+                              {(() => {
+                                // The first card of a crowded time carries the button that lists them all.
+                                const g = more.find(x => x.all[0] === a);
+                                return g ? (
+                                  <button type="button" title={`Show the ${g.all.length} appointments at this time`}
+                                    onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setCrowd(g.all); }}
+                                    className="absolute bottom-1.5 right-1.5 z-10 rounded-md bg-white px-1.5 py-px text-[11px] font-semibold text-brand shadow-xs ring-1 ring-brand/30 hover:bg-brand-soft">Show {g.hidden} more</button>
+                                ) : null;
+                              })()}
                               {canDrag && (
                                 <span aria-hidden onPointerDown={e => startDrag(e, a, "resize", c.key)}
                                   className="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize hover:bg-black/10" />
@@ -487,10 +584,6 @@ export function AppointmentCalendar() {
                             </div>
                           );
                         })()}
-                        {more.map(g => (
-                          <button key={g.top} type="button" aria-label={`${g.hidden} more appointments`} onClick={e => { e.stopPropagation(); setCrowd(g.all); }}
-                            style={{ top: Math.max(yOf(g.top), 0) }} className="absolute right-0.5 z-10 rounded-md bg-ink px-1.5 py-0.5 text-[11px] font-semibold text-white shadow-xs hover:bg-ink-2">+{g.hidden}</button>
-                        ))}
                       </>
                     );
                   })()}
@@ -680,13 +773,22 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
   );
 }
 
-function BookingModal({ slot, onClose, onSaved, docs }: { slot: { date: string; time: string; provider: string } | null; onClose: () => void; onSaved: () => void; docs: { id: string; name: string }[] }) {
+/** A slot clicked on the calendar; newPatient opens the booking with the new-patient details already showing. */
+type Slot = { date: string; time: string; provider: string; newPatient?: boolean };
+/** Basic details for a patient registered while booking (the full record is completed later, e.g. on the tablet form). */
+type NewPatient = { name: string; code: string; phone: string; age: string; place: string };
+const BLANK_PATIENT: NewPatient = { name: "", code: DEFAULT_COUNTRY_CODE, phone: "", age: "", place: "" };
+
+function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onClose: () => void; onSaved: () => void; docs: { id: string; name: string }[] }) {
   const { can } = useAuth();
   const toast = useToast();
   const { patient } = usePatient();
   const [picked, setPicked] = useState<{ id: string; name: string; uhid: string } | null>(null);
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
+  const [np, setNp] = useState<NewPatient | null>(null);
+  const [saving, setSaving] = useState(false);
+  const canRegister = can("patients.register");
   const [f, setF] = useState({ date: "", time: "", minutes: "30", type: "CONSULTATION", provider: "", reason: "", title: "", every: "", count: "5" });
   const isBlock = (BLOCK_TYPES as readonly string[]).includes(f.type);
 
@@ -694,37 +796,74 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: { date: string; 
     if (!slot) return;
     const t = setTimeout(() => {
       setF({ date: slot.date, time: slot.time, minutes: "30", type: "CONSULTATION", provider: slot.provider, reason: "", title: "", every: "", count: "5" });
-      setPicked(patient ? { id: patient.patient_id, name: patient.name, uhid: patient.uhid } : null);
+      setPicked(patient && !slot.newPatient ? { id: patient.patient_id, name: patient.name, uhid: patient.uhid } : null);
+      setNp(slot.newPatient ? { ...BLANK_PATIENT } : null);
       setQ(""); setTerm("");
     }, 0);
     return () => clearTimeout(t);
   }, [slot, patient]);
   useEffect(() => { const t = setTimeout(() => setTerm(q.trim()), 250); return () => clearTimeout(t); }, [q]);
-  const { data: results } = useFetch<PatientSummary[]>(slot && !picked && !isBlock && can("patients.view") && term.length >= 2 ? `/api/patients?q=${encodeURIComponent(term)}` : null);
+  const { data: results } = useFetch<PatientSummary[]>(slot && !picked && !np && !isBlock && can("patients.view") && term.length >= 2 ? `/api/patients?q=${encodeURIComponent(term)}` : null);
+
+  /** Registers the new patient (after the duplicate warning). Returns the patient, or null when staff stop or it fails. */
+  async function register(n: NewPatient): Promise<{ id: string; name: string; uhid: string } | null> {
+    const name = n.name.trim().replace(/\s+/g, " ");
+    const phone = joinPhone(n.code, n.phone);
+    const params = new URLSearchParams({ name, dob: "", phone, email: "" });
+    const found = await api<(PatientSummary & { reasons: string[] })[]>(`/api/patients/possible-duplicates?${params}`);
+    if (found.length) {
+      const list = found.slice(0, 3).map(p => `• ${p.name} (${p.uhid}): ${p.reasons.join(", ")}`).join("\n");
+      if (!window.confirm(`This patient may already be registered:\n\n${list}\n\nRegister a new patient anyway? Choose Cancel to search for the existing one.`)) return null;
+    }
+    const p = await api<Patient>("/api/patients", { body: { name, phone, ageYears: n.age.trim() === "" ? null : Number(n.age), address: n.place.trim() } });
+    return { id: p.patient_id, name: p.name, uhid: p.uhid };
+  }
 
   async function save() {
-    if (!isBlock && !picked) return toast("Choose the patient");
+    if (saving) return;
+    if (!isBlock && !picked && !np) return toast("Choose the patient");
+    if (!isBlock && !picked && np) {
+      if (!np.name.trim()) return toast("Enter the patient's name");
+      if (!np.phone.trim()) return toast("Enter the mobile number");
+      if (!/^[\d\s()+-]{5,20}$/.test(np.phone.trim())) return toast("Check the mobile number");
+      if (np.age.trim() && !/^\d{1,3}$/.test(np.age.trim())) return toast("Age must be a whole number of years");
+      if (np.age.trim() && Number(np.age) > 130) return toast("Check the age");
+    }
     if (!f.date || !f.time) return toast("Choose a date and time");
     const when = new Date(`${f.date}T${f.time}`);
     if (when.getTime() < Date.now() - 5 * 60_000) return toast("It cannot be in the past");
     const count = Number(f.count);
     if (f.every && (!Number.isInteger(count) || count < 2 || count > 60)) return toast("Repeat between 2 and 60 times");
     const alsoAt = f.every ? repeatTimes(f.date, f.time, f.every, count) : undefined;
+    setSaving(true);
     try {
+      let who = picked;
+      let registered = false;
+      if (!isBlock && !who && np) {
+        who = await register(np);
+        if (!who) return;
+        // Kept as the chosen patient: if the booking itself fails, trying again does not register them twice.
+        setPicked(who); setNp(null); registered = true;
+      }
       const r = isBlock
         ? await withClashCheck(c => api<{ created: number }>("/api/calendar-blocks", { body: { kind: f.type, title: f.title, startsAt: when.toISOString(), durationMinutes: Number(f.minutes), providerUser: f.provider || null, note: f.reason, alsoAt, confirmClash: c } }))
-        : await withClashCheck(c => api<{ created: number }>(`/api/patients/${picked!.id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(f.minutes), type: f.type, reason: f.reason, providerUser: f.provider || null, alsoAt, confirmClash: c } }));
-      if (r === undefined) return;
-      toast(`${isBlock ? (f.title || typeLabel(f.type)) : `Booked ${picked!.name}`} · ${f.time}${r.created > 1 ? ` · ${r.created} days` : ""}`);
+        : await withClashCheck(c => api<{ created: number }>(`/api/patients/${who!.id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(f.minutes), type: f.type, reason: f.reason, providerUser: f.provider || null, alsoAt, confirmClash: c } }));
+      if (r === undefined) { if (registered) toast(`Registered ${who!.name} (${who!.uhid}); choose another time to book`); return; }
+      toast(`${isBlock ? (f.title || typeLabel(f.type)) : `${registered ? `Registered ${who!.name} (${who!.uhid}) and booked` : `Booked ${who!.name}`}`} · ${f.time}${r.created > 1 ? ` · ${r.created} days` : ""}`);
       onSaved();
     } catch (e) {
       toast(errMsg(e));
+    } finally {
+      setSaving(false);
     }
   }
 
+  const newMode = !isBlock && !picked && !!np;
+  const setN = (k: keyof NewPatient) => (v: string) => setNp(x => (x ? { ...x, [k]: v } : x));
   return (
-    <Modal open={!!slot} onClose={onClose} title={isBlock ? `Add ${typeLabel(f.type).toLowerCase()}` : "Book an appointment"} description="Fill in the details; the slot you clicked is already chosen."
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save}>{isBlock ? "Add" : "Book"}</Button></>}>
+    <Modal open={!!slot} onClose={onClose} title={isBlock ? `Add ${typeLabel(f.type).toLowerCase()}` : newMode ? "New patient and appointment" : "Book an appointment"}
+      description={newMode ? "Basic details are enough to book; the full record can be completed later (e.g. on the tablet form)." : "Fill in the details; the slot you clicked is already chosen."}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save} disabled={saving}>{isBlock ? "Add" : newMode ? "Register and book" : "Book"}</Button></>}>
       <Field label="Type">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Type">
           {TYPES.map(t => (
@@ -736,8 +875,25 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: { date: string; 
       {isBlock ? (
         <Field label="Title (optional)"><Input value={f.title} onChange={e => setF(x => ({ ...x, title: e.target.value }))} placeholder={f.type === "LUNCH" ? "Lunch" : "e.g. Team meeting"} /></Field>
       ) : (
-        <Field label="Patient">
-          {picked ? (
+        <Field label={newMode ? "New patient" : "Patient"}>
+          {newMode ? (
+            <div className="space-y-3 rounded-xl border border-line p-3">
+              <Field label="Name"><Input value={np!.name} onChange={e => setN("name")(e.target.value)} placeholder="First and last name" autoComplete="off" autoFocus /></Field>
+              <Field label="Mobile number">
+                <div className="flex gap-2">
+                  <Select aria-label="Country code" value={np!.code} onChange={e => setN("code")(e.target.value)} className="w-27! shrink-0 px-2.5!">
+                    {COUNTRY_CODES.map(c => <option key={c.code + c.en} value={c.code}>{`${c.iso} ${c.code}${" ".repeat(6)}${c.en}`}</option>)}
+                  </Select>
+                  <Input type="tel" value={np!.phone} onChange={e => setN("phone")(e.target.value)} placeholder="69 123 456" autoComplete="off" className="min-w-0 flex-1" />
+                </div>
+              </Field>
+              <div className="grid grid-cols-[110px_1fr] gap-3">
+                <Field label="Age"><Input inputMode="numeric" value={np!.age} onChange={e => setN("age")(e.target.value.replace(/\D/g, "").slice(0, 3))} placeholder="Years" autoComplete="off" /></Field>
+                <Field label="Location"><Input value={np!.place} onChange={e => setN("place")(e.target.value)} placeholder="Town or city, e.g. Budva" autoComplete="off" /></Field>
+              </div>
+              <button type="button" onClick={() => setNp(null)} className="text-sm font-medium text-brand hover:underline">Search for an existing patient instead</button>
+            </div>
+          ) : picked ? (
             <div className="flex items-center gap-2"><b className="text-sm">{picked.name}</b><Pill>{picked.uhid}</Pill><Button onClick={() => setPicked(null)}>Change</Button></div>
           ) : (
             <>
@@ -748,6 +904,9 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: { date: string; 
                 </ul>
               )}
               {results && !results.length && term.length >= 2 && <p className="mt-1 text-xs text-muted">No patients found.</p>}
+              {canRegister && (
+                <Button className="mt-2" onClick={() => setNp({ ...BLANK_PATIENT, name: /\d/.test(q) ? "" : q.trim() })}><UserPlus size={15} className="mr-1.5 inline" />New patient</Button>
+              )}
             </>
           )}
         </Field>

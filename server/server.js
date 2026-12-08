@@ -429,12 +429,19 @@ app.post('/api/patients', auth, requirePerm('patients.register'), async (req, re
     await c.query('BEGIN');
     const b = req.body || {};
     if (typeof b.name !== 'string' || !b.name.trim()) { await c.query('ROLLBACK'); return res.status(400).json({ error: 'Patient name is required' }); }
+    // Quick booking from the calendar may give only an age: the date of birth is then estimated as 1 January of the birth year.
+    let dob = b.dob || null, dobEstimated = false;
+    if (!dob && b.ageYears !== undefined && b.ageYears !== null && b.ageYears !== '') {
+      const age = Number(b.ageYears);
+      if (!Number.isInteger(age) || age < 0 || age > 130) { await c.query('ROLLBACK'); return res.status(400).json({ error: 'Age must be a whole number from 0 to 130' }); }
+      dob = `${new Date().getFullYear() - age}-01-01`; dobEstimated = true;
+    }
     const { rows } = await c.query(
-      `INSERT INTO patients(name,dob,sex,phone,email,nationality,blood_group,insurance,emergency_contact,referral,primary_physician,address,registration_user,location_id)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
-      [b.name.trim(), b.dob || null, b.sex || null, b.phone || null, b.email || null, b.nationality || null, b.blood || null, b.insurance || null, b.emergency || null, b.referral || null, b.physician || null, b.address || null, req.auth.user_id, req.auth.location_id]
+      `INSERT INTO patients(name,dob,sex,phone,email,nationality,blood_group,insurance,emergency_contact,referral,primary_physician,address,registration_user,location_id,dob_estimated)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+      [b.name.trim(), dob, b.sex || null, b.phone || null, b.email || null, b.nationality || null, b.blood || null, b.insurance || null, b.emergency || null, b.referral || null, b.physician || null, b.address || null, req.auth.user_id, req.auth.location_id, dobEstimated]
     );
-    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'CREATE_PATIENT', tableName: 'patients', recordId: rows[0].patient_id, req, details: { uhid: rows[0].uhid } });
+    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'CREATE_PATIENT', tableName: 'patients', recordId: rows[0].patient_id, req, details: { uhid: rows[0].uhid, ...(dobEstimated ? { dobEstimated: true, source: 'appointment booking' } : {}) } });
     await c.query('COMMIT');
     res.status(201).json(rows[0]);
   } catch (e) {

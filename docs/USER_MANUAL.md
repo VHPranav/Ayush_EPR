@@ -42,8 +42,12 @@ go straight to the next person. Going back to the EPR, or choosing an existing p
 needs the staff password. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
 Timeline; the Initial exam page offers **Fill from intake form**.
 
-**Appointments**: Calendar view (click + or a free slot to book with a doctor or a therapist; click an appointment for details) or List view (book for
-the open patient). Types: New exam, Follow-up, Treatment, Consultation, and **Meeting** / **Lunch** for staff time (for one
+**Appointments**: Calendar view (click a day in Month view, or a free slot in Week or Day view, to book with a doctor or a therapist; click an appointment for details; each card shows its time, patient, type, doctor and reason, and where several share a time, **Show N more** lists them all) or List view (book for
+the open patient). **New patient** (top of the calendar, or in the booking window when the search finds no one) registers
+a patient who is not yet in the EPR with only **Name**, **Mobile number**, **Age** and **Location** (town or city) and books
+the slot in one step; you are warned first if the name or number may already be registered. The date of birth is then
+marked *estimated* (from the age) until the patient gives the real date on the tablet form or staff correct it.
+Types: New exam, Follow-up, Treatment, Consultation, and **Meeting** / **Lunch** for staff time (for one
 person, or the whole clinic when no one is chosen; patients cannot then be booked into it without a warning, and online
 booking does not offer it). Choose the **Length**; a 60-minute visit fills the whole hour. **Repeat** books every day or
 every weekday, a number of times. In Week and Day view, **drag** an appointment to another time or day (in Day view, to

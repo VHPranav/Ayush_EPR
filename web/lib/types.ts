@@ -92,6 +92,8 @@ export interface Encounter { encounter_id: string; encounter_type: string; statu
 
 export interface Patient extends PatientSummary {
   address?: string | null;
+  /** True when the date of birth was estimated from an age (booked from the calendar with only an age). */
+  dob_estimated?: boolean;
   encounters?: Encounter[];
   email: string | null;
   /** Active allergies; only sent to roles that may read them. */

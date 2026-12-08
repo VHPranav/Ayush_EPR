@@ -264,7 +264,7 @@ export async function renderClinicalPdf({ lang, template, letterhead, patient, s
   y -= 4;
   // Patient block
   const sex = patient.sex ? (l.sexes[String(patient.sex).toUpperCase()] ?? patient.sex) : '';
-  const facts = [[l.patient, patient.name], [l.uhid, patient.uhid], [l.dob, fmtDay(patient.dob)], [l.sex, sex], [l.date, fmtDay(createdAt)]].filter(([, val]) => val);
+  const facts = [[l.patient, patient.name], [l.uhid, patient.uhid], [l.dob, patient.dob_estimated ? `~${String(patient.dob).slice(0, 4)}` : fmtDay(patient.dob)], [l.sex, sex], [l.date, fmtDay(createdAt)]].filter(([, val]) => val);
   const colW = (W - 2 * M) / 2;
   facts.forEach(([k, val], i) => {
     const x = M + (i % 2) * colW;

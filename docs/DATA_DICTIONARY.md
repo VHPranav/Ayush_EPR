@@ -915,6 +915,7 @@ Registered patients (demographics). Not updated directly: changes go through cor
 | location_id | uuid | yes | default_location_id() | → locations.location_id |
 | merged_into | uuid | yes |  | → patients.patient_id |
 | merged_at | timestamp with time zone | yes |  |  |
+| dob_estimated | boolean |  | false |  |
 
 ### payments
 
