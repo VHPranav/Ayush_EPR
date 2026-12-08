@@ -29,6 +29,7 @@ const READ_PERMS: [RegExp, Perm][] = [
   [/^\/api\/system\/health$/, "users.manage"],
   [/^\/api\/queue$/, "appointments.read"],
   [/^\/api\/calendar-blocks$/, "appointments.read"],
+  [/^\/api\/document-templates$/, "clinical.read"],
   [/^\/api\/patient-merges(\/candidates|\/compare)?$/, "patients.merge"],
   [/^\/api\/patients\/[^/]+\/allergies$/, "allergies.read"],
   [/^\/api\/patients\/[^/]+\/medication-reconciliation$/, "medrec.read"],
@@ -103,6 +104,7 @@ export async function demoRequest<T>(path: string, method: string, body: unknown
   }
   if (["/api/providers", "/api/pharmacy/queue", "/api/pharmacy/adjustments", "/api/rooms", "/api/therapists", "/api/therapy-schedule", "/api/resource-blocks", "/api/programmes"].includes(route)) return [] as T;
   if (route === "/api/calendar-blocks") return [] as T;
+  if (route === "/api/document-templates") return {} as T;
   if (route === "/api/appointments") {
     const from = new Date(url.searchParams.get("from") ?? 0).getTime(), to = new Date(url.searchParams.get("to") ?? 0).getTime();
     return d.followups.filter(a => { const t = new Date(a.appointment_at).getTime(); return t >= from && t < to; })

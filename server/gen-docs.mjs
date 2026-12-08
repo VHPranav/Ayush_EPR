@@ -68,7 +68,7 @@ const header = (title, source) => `# ${title}\n\n_Generated ${today} from ${sour
 
 // ---- Data dictionary --------------------------------------------------------------------------------------------------
 const TABLES = {
-  allergies: 'Patient allergies and intolerances (shown as warnings).', app_settings: 'Clinic-wide settings stored as JSON by key (invoice details, review weeks…).',
+  allergies: 'Patient allergies and intolerances (shown as warnings).', app_settings: 'Clinic-wide settings stored as JSON by key (invoice details, review weeks, prescription text, clinical document templates…).',
   appointment_changes: 'History of every change to an appointment (time, doctor, length, status), with who and why.', appointments: 'Booked visits per patient, location and doctor; series_id groups bookings made with repeat.',
   calendar_blocks: 'Staff time on the calendar that is not a patient visit (meeting, lunch) for one doctor/therapist or the whole clinic; it blocks bookings and online slots.',
   assessment_scales: 'Scored scales used to track progress (pain, sleep, WHO-5…), with ranges.', audit_log: 'Append-only log of who read or changed what, when and from where.',

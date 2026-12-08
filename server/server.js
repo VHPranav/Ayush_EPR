@@ -31,6 +31,7 @@ import { logError, registerMonitoring, requestLogger } from './monitoring.js';
 import { registerPortal } from './portal.js';
 import { registerPatientMerge } from './patient-merge.js';
 import { registerStockAdjustments, recordAdjustment } from './stock-adjustments.js';
+import { registerClinicalDocuments } from './clinical-documents.js';
 import { registerCalendar, findClash, clashesFor, clashError, clashMessage, minutesOf, startTimes } from './calendar.js';
 import { dispensePrescription } from './dispensing.js';
 import { hasText, finiteNumber, missing, nonNegative, prescriptionError, requiredText } from './validation.js';
@@ -415,6 +416,7 @@ registerPortal({ app, pool, auth, audit });
 registerPatientMerge({ app, pool, auth, audit });
 registerStockAdjustments({ app, pool, auth, audit });
 registerCalendar({ app, pool, auth, audit });
+registerClinicalDocuments({ app, pool, auth, audit, storageDir: STORAGE_DIR });
 
 app.post('/api/patients', auth, requirePerm('patients.register'), async (req, res) => {
   const c = await pool.connect();

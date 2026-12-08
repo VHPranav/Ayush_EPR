@@ -80,6 +80,13 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | POST | `/api/client-errors` | signed in |  |
 
+## document-templates
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/document-templates` | `clinical.read` |  |
+| PUT | `/api/document-templates` | `templates.write` |  |
+
 ## documents
 
 | Method | Path | Access | Notes |
@@ -183,6 +190,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | POST | `/api/patients/:id/billing` | `billing.write` |  |
 | GET | `/api/patients/:id/care-plans` | `clinical.read` |  |
 | POST | `/api/patients/:id/care-plans` | `chart.write` |  |
+| POST | `/api/patients/:id/clinical-documents` | `clinical.write` | POST /api/patients/:id/clinical-documents { kind, language, notes?, preview? } preview: returns the PDF only. Otherwise the PDF is saved to the patient's documents (also needs documents.write). |
 | POST | `/api/patients/:id/clinical-records` | `clinical.write` |  |
 | GET | `/api/patients/:id/contacts` | `contacts.read` |  |
 | POST | `/api/patients/:id/contacts` | `contacts.write` |  |

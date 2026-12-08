@@ -91,6 +91,13 @@ date); click a group to see only those invoices, click a patient to open their b
     and the **Ashtavidha Pariksha** as eight boxes (Nadi, Mutra, Mala, Jihwa, Shabda, Sparsha, Drik, Akriti).
     **Ashtavidha notes** keeps anything else (older assessments written as one text show there). All of them show in
     the Patient record.
+- **Clinical documents** (on the Doctor page and on Documents): make a **Consultation report**, an **Ayurveda
+  assessment** or a **Treatment plan** as a PDF on the clinic letterhead, in English or Montenegrin. The content comes
+  from the patient's latest saved assessment, initial exam, vitals, allergies, prescription, programmes and next
+  appointment, so save the assessment first. Add optional extra notes, press **Preview** to check it, then **Create and
+  save to Documents**: it is filed under the patient's Documents as a REPORT with today's date and opens on screen.
+  Empty sections are left out. Doctors can change the title, opening and closing text of each document under **Edit
+  templates**; the letterhead is the one under Prescription settings. Therapists can preview but not save.
 - **Prescription**: medicines and therapies. The pharmacy sees it for dispensing; it can be printed.
 - **Therapy sessions**: record each session given.
 - **Retreats & programmes** (on Therapy sessions): enrol the patient in a programme, which books all its sessions.

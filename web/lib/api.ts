@@ -123,6 +123,14 @@ export async function viewUrl(path: string): Promise<string> {
   return URL.createObjectURL(await r.blob());
 }
 
+/** POSTs JSON to an endpoint that answers with a file (e.g. a generated PDF) and returns an object URL (revoke it when done). */
+export async function postForFile(path: string, body: unknown): Promise<string> {
+  if (DEMO) throw new ApiError("Demo mode: documents cannot be generated in this read-only preview.", 400);
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(body) });
+  if (!r.ok) await parse(r); // throws with the server's message
+  return URL.createObjectURL(await r.blob());
+}
+
 /** Server/database health for the login page. The static demo has no server, so it is always "up". */
 export async function checkHealth(): Promise<"online" | "db-down" | "offline"> {
   if (DEMO) return "online";

@@ -7,7 +7,7 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 ## Tables
 
 - [`allergies`](#allergies): Patient allergies and intolerances (shown as warnings).
-- [`app_settings`](#app_settings): Clinic-wide settings stored as JSON by key (invoice details, review weeks…).
+- [`app_settings`](#app_settings): Clinic-wide settings stored as JSON by key (invoice details, review weeks, prescription text, clinical document templates…).
 - [`appointment_changes`](#appointment_changes): History of every change to an appointment (time, doctor, length, status), with who and why.
 - [`appointments`](#appointments): Booked visits per patient, location and doctor; series_id groups bookings made with repeat.
 - [`assessment_scales`](#assessment_scales): Scored scales used to track progress (pain, sleep, WHO-5…), with ranges.
@@ -106,7 +106,7 @@ Patient allergies and intolerances (shown as warnings).
 
 ### app_settings
 
-Clinic-wide settings stored as JSON by key (invoice details, review weeks…).
+Clinic-wide settings stored as JSON by key (invoice details, review weeks, prescription text, clinical document templates…).
 
 | Column | Type | Null | Default | Key |
 |---|---|---|---|---|
