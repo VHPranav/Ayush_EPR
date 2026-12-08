@@ -80,6 +80,14 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | POST | `/api/client-errors` | signed in |  |
 
+## departments
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/departments` | signed in | GET /api/departments: open departments (?all=1 for administrators: also closed ones), with how many staff, rooms at the current location and services belong to each. |
+| POST | `/api/departments` | `users.manage` |  |
+| PUT | `/api/departments/:id` | `users.manage` | PUT /api/departments/:id { name, description, sortOrder, active }: active false closes it (links are kept). |
+
 ## document-templates
 
 | Method | Path | Access | Notes |
@@ -283,7 +291,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 
 | Method | Path | Access | Notes |
 |---|---|---|---|
-| GET | `/api/providers` | `appointments.write` | Who an appointment can be booked with: doctors, then therapists (kind tells them apart). |
+| GET | `/api/providers` | `appointments.write` | Who an appointment can be booked with: doctors, then therapists (kind tells them apart). Doctors and therapists who work at the location the user is working in (staff with no location assigned count as working at the main one), with the departments they belong to. |
 
 ## purchase-orders
 
@@ -401,11 +409,12 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 
 | Method | Path | Access | Notes |
 |---|---|---|---|
-| GET | `/api/treatment-master` | `treatments.read` | rate is the standard price; location_rate is this location's own price, when it has one. |
+| GET | `/api/treatment-master` | `treatments.read` | rate is the standard price; location_rate is this location's own price, when it has one. offered_here is false when the location the user works in does not offer the service (pick lists hide it; Treatment Master shows it). |
 | POST | `/api/treatment-master` | `treatments.write` |  |
 | DELETE | `/api/treatment-master/:id` | `treatments.delete` |  |
 | PUT | `/api/treatment-master/:id` | `treatments.write` |  |
 | PUT | `/api/treatment-master/:id/location-price` | `treatments.write` | PUT /api/treatment-master/:id/location-price { rate }: this location's own price; rate null/empty goes back to the standard rate. |
+| PUT | `/api/treatment-master/:id/offered` | `treatments.write` | PUT /api/treatment-master/:id/offered { offered }: whether the location the user works in offers this service. |
 
 ## treatment-sessions
 
@@ -420,6 +429,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | GET | `/api/users` | `users.manage` |  |
 | POST | `/api/users` | `users.manage` |  |
 | PUT | `/api/users/:id` | `users.manage` |  |
+| PUT | `/api/users/:id/departments` | `users.manage` | PUT /api/users/:id/departments { departmentIds: [...] } (may be empty). |
 | PUT | `/api/users/:id/locations` | `users.manage` | PUT /api/users/:id/locations { locationIds: [...] }: where a staff member works. |
 | POST | `/api/users/:id/reset-password` | `users.manage` |  |
 

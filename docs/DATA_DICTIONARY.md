@@ -19,6 +19,7 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 - [`chart_changes`](#chart_changes): Correction history of patient demographics, allergies and problems.
 - [`clinical_notes`](#clinical_notes): Older free-text notes (kept for history).
 - [`clinical_records`](#clinical_records): Signed clinical records: assessments, notes, vitals, with versions.
+- [`departments`](#departments): Clinic-wide departments (Consultation, Panchakarma, Yoga…). Staff, treatment rooms and treatments can belong to one.
 - [`deposit_entries`](#deposit_entries): Patient deposit money (append-only): deposits taken (DEP n/year), amounts used on invoices, and deposits paid back (DR n/year).
 - [`deposit_year_sequence`](#deposit_year_sequence): Last deposit and deposit-return number used in each year.
 - [`discharge_summaries`](#discharge_summaries): Discharge summaries.
@@ -81,10 +82,12 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 - [`suppliers`](#suppliers): Suppliers of medicines and products.
 - [`system_errors`](#system_errors): Error log for monitoring (server failures and browser errors), kept 90 days.
 - [`treatment_location_prices`](#treatment_location_prices): Treatment prices that differ at a location.
+- [`treatment_location_unavailable`](#treatment_location_unavailable): Services (treatment master entries) that a location does not offer; every other service is offered everywhere.
 - [`treatment_master`](#treatment_master): Treatments and therapies with standard prices.
 - [`treatment_rooms`](#treatment_rooms): Therapy rooms.
 - [`treatment_sessions`](#treatment_sessions): Therapy sessions given.
 - [`uhid_year_sequence`](#uhid_year_sequence): Older patient-number counter.
+- [`user_departments`](#user_departments): Which departments each staff member belongs to.
 - [`user_locations`](#user_locations): Which locations a user works at.
 - [`user_roles`](#user_roles): Roles of each user.
 - [`users`](#users): Staff accounts.
@@ -336,6 +339,20 @@ Signed clinical records: assessments, notes, vitals, with versions.
 | amended_from | uuid | yes |  | → clinical_records.record_id |
 | amendment_reason | text | yes |  |  |
 | signed_at | timestamp with time zone | yes |  |  |
+
+### departments
+
+Clinic-wide departments (Consultation, Panchakarma, Yoga…). Staff, treatment rooms and treatments can belong to one.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| department_id | uuid |  | gen_random_uuid() | PK |
+| name | text |  |  |  |
+| description | text | yes |  |  |
+| active | boolean |  | true |  |
+| sort_order | integer |  | 0 |  |
+| created_by | uuid | yes |  | → users.user_id |
+| created_at | timestamp with time zone |  | now() |  |
 
 ### deposit_entries
 
@@ -1365,6 +1382,17 @@ Treatment prices that differ at a location.
 | updated_by | uuid | yes |  | → users.user_id |
 | updated_at | timestamp with time zone |  | now() |  |
 
+### treatment_location_unavailable
+
+Services (treatment master entries) that a location does not offer; every other service is offered everywhere.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| treatment_id | uuid |  |  | PK → treatment_master.treatment_id |
+| location_id | uuid |  |  | PK → locations.location_id |
+| set_by | uuid | yes |  | → users.user_id |
+| set_at | timestamp with time zone |  | now() |  |
+
 ### treatment_master
 
 Treatments and therapies with standard prices.
@@ -1382,6 +1410,7 @@ Treatments and therapies with standard prices.
 | active | boolean |  | true |  |
 | created_at | timestamp with time zone |  | now() |  |
 | rate | numeric | yes |  |  |
+| department_id | uuid | yes |  | → departments.department_id |
 
 ### treatment_rooms
 
@@ -1396,6 +1425,7 @@ Therapy rooms.
 | sort_order | integer |  | 0 |  |
 | created_at | timestamp with time zone |  | now() |  |
 | location_id | uuid |  | default_location_id() | → locations.location_id |
+| department_id | uuid | yes |  | → departments.department_id |
 
 ### treatment_sessions
 
@@ -1433,6 +1463,15 @@ Older patient-number counter.
 |---|---|---|---|---|
 | year | integer |  |  | PK |
 | last_number | bigint |  | 0 |  |
+
+### user_departments
+
+Which departments each staff member belongs to.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| user_id | uuid |  |  | PK → users.user_id |
+| department_id | uuid |  |  | PK → departments.department_id |
 
 ### user_locations
 

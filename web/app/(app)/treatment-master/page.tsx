@@ -5,11 +5,11 @@ import { useAuth } from "@/lib/auth";
 import { errMsg, money } from "@/lib/format";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
-import type { TreatmentMaster, TreatmentRoom } from "@/lib/types";
-import { AreaField, Button, Card, Empty, Grid, PageHead, Table, TextField, Td } from "@/components/ui";
+import type { Department, TreatmentMaster, TreatmentRoom } from "@/lib/types";
+import { AreaField, Button, Card, Empty, Field, Grid, PageHead, Pill, Select, Table, TextField, Td } from "@/components/ui";
 import { ScalesCard } from "@/components/scales-card";
 
-const blank = { name: "", category: "", frequency: "", duration: "", rate: "", localRate: "", instructions: "" };
+const blank = { name: "", category: "", frequency: "", duration: "", rate: "", localRate: "", instructions: "", departmentId: "" };
 // Suggested categories; the invoice uses the category to group lines (consultations are entries here too).
 const CATEGORIES = ["Consultation", "Panchakarma", "Therapy", "Yoga", "Physiotherapy", "Diet", "Procedure", "Other"];
 
@@ -21,12 +21,15 @@ export default function TreatmentMasterPage() {
   const [f, setF] = useState(blank);
   const [editing, setEditing] = useState<string | null>(null);
   const { data: list, error, reload } = useFetch<TreatmentMaster[]>("/api/treatment-master");
+  const { data: departments } = useFetch<Department[]>("/api/departments");
+  const hasDepartments = (departments?.length ?? 0) > 0;
   const set = (k: keyof typeof blank) => (v: string) => setF(s => ({ ...s, [k]: v }));
 
   async function save() {
     if (!f.name.trim()) return toast("Name is required");
     try {
-      const saved = editing ? await api<{ treatment_id: string }>(`/api/treatment-master/${editing}`, { method: "PUT", body: f }) : await api<{ treatment_id: string }>("/api/treatment-master", { body: f });
+      const body = { ...f, departmentId: f.departmentId || null };
+      const saved = editing ? await api<{ treatment_id: string }>(`/api/treatment-master/${editing}`, { method: "PUT", body }) : await api<{ treatment_id: string }>("/api/treatment-master", { body });
       if (here && (editing || f.localRate !== "")) await api(`/api/treatment-master/${saved.treatment_id}/location-price`, { method: "PUT", body: { rate: f.localRate === "" ? null : Number(f.localRate) } });
       setF(blank);
       setEditing(null);
@@ -39,8 +42,19 @@ export default function TreatmentMasterPage() {
 
   function startEdit(x: TreatmentMaster) {
     setEditing(x.treatment_id);
-    setF({ name: x.name, category: x.category ?? "", frequency: x.default_frequency ?? "", duration: x.default_duration ?? "", rate: x.rate == null ? "" : String(x.rate), localRate: x.location_rate == null ? "" : String(x.location_rate), instructions: x.instructions ?? "" });
+    setF({ name: x.name, category: x.category ?? "", frequency: x.default_frequency ?? "", duration: x.default_duration ?? "", rate: x.rate == null ? "" : String(x.rate), localRate: x.location_rate == null ? "" : String(x.location_rate), instructions: x.instructions ?? "", departmentId: x.department_id ?? "" });
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  // Whether the location the user works in offers this service; pick lists and invoices there hide it when not.
+  async function setOffered(x: TreatmentMaster, offered: boolean) {
+    try {
+      await api(`/api/treatment-master/${x.treatment_id}/offered`, { method: "PUT", body: { offered } });
+      toast(offered ? `${x.name} is offered at ${here?.name}` : `${x.name} is no longer offered at ${here?.name}`);
+      reload();
+    } catch (e) {
+      toast(errMsg(e));
+    }
   }
 
   async function remove(x: TreatmentMaster) {
@@ -69,6 +83,16 @@ export default function TreatmentMasterPage() {
           <TextField label="Default duration" value={f.duration} onChange={set("duration")} />
         </Grid>
         <datalist id="treatment-categories">{CATEGORIES.map(c => <option key={c} value={c} />)}</datalist>
+        {hasDepartments && (
+          <div className="max-w-sm">
+            <Field label="Department">
+              <Select value={f.departmentId} onChange={e => setF(s => ({ ...s, departmentId: e.target.value }))}>
+                <option value="">No department</option>
+                {departments!.map(d => <option key={d.department_id} value={d.department_id}>{d.name}</option>)}
+              </Select>
+            </Field>
+          </div>
+        )}
         <div className="grid max-w-2xl grid-cols-1 gap-x-3 sm:grid-cols-2">
           <TextField label={here ? "Standard rate per session / visit" : "Rate per session / visit"} type="number" min={0} step="0.01" value={f.rate} onChange={set("rate")} />
           {here && <TextField label={`Price at ${here.name} (empty: standard rate)`} type="number" min={0} step="0.01" value={f.localRate} onChange={set("localRate")} />}
@@ -82,11 +106,12 @@ export default function TreatmentMasterPage() {
       )}
       <Card>
         {error ? <Empty>Could not load: {error}</Empty> : list === null ? <Empty>Loading…</Empty> : list.length ? (
-          <Table head={canEdit ? ["Name", "Category", "Frequency", "Duration", "Rate", ""] : ["Name", "Category", "Frequency", "Duration", "Rate"]}>
+          <Table head={["Name", "Category", ...(hasDepartments ? ["Department"] : []), "Frequency", "Duration", "Rate", ...(here ? [`At ${here.name}`] : []), ...(canEdit ? [""] : [])]}>
             {list.map(x => (
               <tr key={x.treatment_id}>
-                <Td>{x.name}</Td><Td>{x.category || "—"}</Td><Td>{x.default_frequency || "—"}</Td><Td>{x.default_duration || "—"}</Td><Td>{x.location_rate != null ? <>{money(Number(x.location_rate))} <span className="block text-xs text-muted">here · standard {x.rate == null ? "—" : money(Number(x.rate))}</span></> : x.rate == null ? "—" : money(Number(x.rate))}</Td>
-                {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button>{canDelete && <Button variant="danger" onClick={() => remove(x)}>Remove</Button>}</span></Td>}
+                <Td>{x.name}</Td><Td>{x.category || "—"}</Td>{hasDepartments && <Td>{x.department_name || "—"}</Td>}<Td>{x.default_frequency || "—"}</Td><Td>{x.default_duration || "—"}</Td><Td>{x.location_rate != null ? <>{money(Number(x.location_rate))} <span className="block text-xs text-muted">here · standard {x.rate == null ? "—" : money(Number(x.rate))}</span></> : x.rate == null ? "—" : money(Number(x.rate))}</Td>
+                {here && <Td>{x.offered_here === false ? <Pill tone="gray">Not offered</Pill> : <Pill>Offered</Pill>}</Td>}
+                {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button>{here && <Button onClick={() => setOffered(x, x.offered_here === false)}>{x.offered_here === false ? "Offer here" : "Not offered here"}</Button>}{canDelete && <Button variant="danger" onClick={() => remove(x)}>Remove</Button>}</span></Td>}
               </tr>
             ))}
           </Table>
@@ -103,6 +128,9 @@ function RoomsCard() {
   const toast = useToast();
   const { can } = useAuth();
   const { data: rooms, error, reload } = useFetch<TreatmentRoom[]>("/api/rooms");
+  const { data: departments } = useFetch<Department[]>("/api/departments");
+  const hasDepartments = (departments?.length ?? 0) > 0;
+  const [departmentId, setDepartmentId] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [editing, setEditing] = useState<TreatmentRoom | null>(null);
@@ -111,11 +139,11 @@ function RoomsCard() {
   async function save() {
     if (!name.trim()) return toast("Room name is required");
     try {
-      const body = { name, description, sortOrder: editing?.sort_order ?? (rooms?.length ?? 0) };
+      const body = { name, description, sortOrder: editing?.sort_order ?? (rooms?.length ?? 0), departmentId: departmentId || null };
       if (editing) await api(`/api/rooms/${editing.room_id}`, { method: "PUT", body });
       else await api("/api/rooms", { body });
       toast(editing ? "Room updated" : "Room added");
-      setName(""); setDescription(""); setEditing(null);
+      setName(""); setDescription(""); setDepartmentId(""); setEditing(null);
       reload();
     } catch (e) {
       toast(errMsg(e));
@@ -137,21 +165,29 @@ function RoomsCard() {
   return (
     <Card title="Treatment rooms">
       {canEdit && (
-        <div className="mb-4 grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_2fr_auto]">
+        <div className={`mb-4 grid grid-cols-1 items-end gap-3 ${hasDepartments ? "md:grid-cols-[1fr_1fr_2fr_auto]" : "md:grid-cols-[1fr_2fr_auto]"}`}>
           <TextField label={editing ? "Room name*" : "New room*"} value={name} onChange={setName} placeholder="e.g. Abhyanga room" />
+          {hasDepartments && (
+            <Field label="Department">
+              <Select value={departmentId} onChange={e => setDepartmentId(e.target.value)}>
+                <option value="">No department</option>
+                {departments!.map(d => <option key={d.department_id} value={d.department_id}>{d.name}</option>)}
+              </Select>
+            </Field>
+          )}
           <TextField label="Description" value={description} onChange={setDescription} placeholder="e.g. Droni table, steam box" />
           <div className="my-2 flex gap-2">
             <Button variant="primary" onClick={save}>{editing ? "Update room" : "Add room"}</Button>
-            {editing && <Button onClick={() => { setEditing(null); setName(""); setDescription(""); }}>Cancel</Button>}
+            {editing && <Button onClick={() => { setEditing(null); setName(""); setDescription(""); setDepartmentId(""); }}>Cancel</Button>}
           </div>
         </div>
       )}
       {error ? <Empty>Could not load: {error}</Empty> : rooms === null ? <Empty>Loading…</Empty> : rooms.length ? (
-        <Table head={canEdit ? ["Room", "Description", ""] : ["Room", "Description"]}>
+        <Table head={["Room", ...(hasDepartments ? ["Department"] : []), "Description", ...(canEdit ? [""] : [])]}>
           {rooms.map(r => (
             <tr key={r.room_id}>
-              <Td>{r.name}</Td><Td>{r.description || "—"}</Td>
-              {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => { setEditing(r); setName(r.name); setDescription(r.description ?? ""); }}>Edit</Button><Button variant="danger" onClick={() => remove(r)}>Remove</Button></span></Td>}
+              <Td>{r.name}</Td>{hasDepartments && <Td>{r.department_name || "—"}</Td>}<Td>{r.description || "—"}</Td>
+              {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => { setEditing(r); setName(r.name); setDescription(r.description ?? ""); setDepartmentId(r.department_id ?? ""); }}>Edit</Button><Button variant="danger" onClick={() => remove(r)}>Remove</Button></span></Td>}
             </tr>
           ))}
         </Table>

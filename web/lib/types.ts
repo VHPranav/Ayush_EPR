@@ -140,7 +140,9 @@ export interface ScaleProgress {
 export interface Referral { id: string; specialty: string | null; referred_to: string | null; status: string; reason: string | null }
 export interface CarePlan { id: string; plan_type: string; review_date: string | null; status: string }
 export interface TreatmentSession { id: string; session_date: string; start_time: string | null; end_time: string | null; status: string; procedure_notes: string | null; pre_assessment?: string | null; post_assessment?: string | null; tolerance?: string | null; adverse_event?: string | null; response?: string | null; materials?: string | null; practitioner_name?: string | null; treatment_name?: string | null; prescription_treatment_id?: string | null; room_id?: string | null; room_name?: string | null; therapist_id?: string | null; therapist_name?: string | null; enrolment_id?: string | null; programme_name?: string | null }
-export interface TreatmentRoom { room_id: string; name: string; description: string | null; active: boolean; sort_order: number }
+export interface TreatmentRoom { room_id: string; name: string; description: string | null; active: boolean; sort_order: number; department_id?: string | null; department_name?: string | null }
+/** A clinic-wide department (Consultation, Panchakarma, Yoga…), with counts of its staff, rooms here and services. */
+export interface Department { department_id: string; name: string; description: string | null; active: boolean; sort_order: number; staff: number; rooms: number; services: number }
 export interface StaffMember { user_id: string; display_name: string }
 /** One therapy session on the daily room schedule. */
 export interface ScheduledSession {
@@ -206,6 +208,9 @@ export interface TreatmentMaster {
   rate?: number | string | null;
   /** This location's own price, when it has one. */
   location_rate?: number | string | null;
+  department_id?: string | null; department_name?: string | null;
+  /** False when the location the user works in does not offer this service. */
+  offered_here?: boolean;
 }
 /** One pick-list entry for invoices: a treatment/consultation or a medicine, at its fixed rate. */
 export interface CatalogItem { name: string; category?: string | null; rate: number | string | null }
@@ -243,6 +248,8 @@ export interface LocationRecord { location_id: string; name: string; code: strin
 export interface ManagedUser {
   /** Locations the user works at. */
   location_ids?: string[];
+  /** Departments the user belongs to. */
+  department_ids?: string[];
   user_id: string;
   username: string;
   display_name: string;

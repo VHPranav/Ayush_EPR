@@ -2,6 +2,7 @@
 // A room or a therapist can only have one session at a time; a booking that overlaps another is refused.
 import { PERMISSIONS, requirePerm } from './permissions.js';
 import { transactional } from './transaction.js';
+import { departmentFrom } from './departments.js';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -70,7 +71,8 @@ const text = (v, max = 4000) => (typeof v === 'string' && v.trim() ? v.trim().sl
 export function registerTherapyRooms({ app, pool, auth, audit }) {
   // GET /api/rooms (?all=1 includes rooms no longer in use)
   app.get('/api/rooms', auth, async (req, res) => {
-    const { rows } = await pool.query(`SELECT * FROM treatment_rooms WHERE location_id=$1 ${req.query.all ? '' : 'AND active'} ORDER BY active DESC, sort_order, lower(name)`, [req.auth.location_id]);
+    const { rows } = await pool.query(`SELECT r.*, d.name AS department_name FROM treatment_rooms r LEFT JOIN departments d ON d.department_id=r.department_id
+      WHERE r.location_id=$1 ${req.query.all ? '' : 'AND r.active'} ORDER BY r.active DESC, r.sort_order, lower(r.name)`, [req.auth.location_id]);
     res.json(rows);
   });
 
@@ -81,7 +83,8 @@ export function registerTherapyRooms({ app, pool, auth, audit }) {
     const b = roomBody(req.body || {});
     if (!b.name) return res.status(400).json({ error: 'Room name is required' });
     if (await nameTaken(c, b.name, req.auth.location_id)) return res.status(409).json({ error: `There is already a room called ${b.name}` });
-    const r = (await c.query('INSERT INTO treatment_rooms(name,description,sort_order,location_id) VALUES($1,$2,$3,$4) RETURNING *', [b.name, b.description, b.sortOrder, req.auth.location_id])).rows[0];
+    const departmentId = await departmentFrom(c, req.body?.departmentId);
+    const r = (await c.query('INSERT INTO treatment_rooms(name,description,sort_order,location_id,department_id) VALUES($1,$2,$3,$4,$5) RETURNING *', [b.name, b.description, b.sortOrder, req.auth.location_id, departmentId])).rows[0];
     await audit(req, 'CREATE_ROOM', 'treatment_rooms', r.room_id);
     res.status(201).json(r);
   }));
@@ -92,7 +95,10 @@ export function registerTherapyRooms({ app, pool, auth, audit }) {
     if (!b.name) return res.status(400).json({ error: 'Room name is required' });
     if (active && await nameTaken(c, b.name, req.auth.location_id, req.params.id)) return res.status(409).json({ error: `There is already a room called ${b.name}` });
     // Only rooms of the location the user is working in.
-    const r = (await c.query('UPDATE treatment_rooms SET name=$1,description=$2,sort_order=$3,active=$4 WHERE room_id=$5 AND location_id=$6 RETURNING *', [b.name, b.description, b.sortOrder, active, req.params.id, req.auth.location_id])).rows[0];
+    // departmentId left out keeps the room's department (e.g. when a room is removed).
+    const keep = req.body?.departmentId === undefined;
+    const departmentId = keep ? null : await departmentFrom(c, req.body.departmentId);
+    const r = (await c.query('UPDATE treatment_rooms SET name=$1,description=$2,sort_order=$3,active=$4,department_id=CASE WHEN $7 THEN department_id ELSE $8::uuid END WHERE room_id=$5 AND location_id=$6 RETURNING *', [b.name, b.description, b.sortOrder, active, req.params.id, req.auth.location_id, keep, departmentId])).rows[0];
     if (!r) return res.status(404).json({ error: 'Room not found' });
     await audit(req, active ? 'UPDATE_ROOM' : 'REMOVE_ROOM', 'treatment_rooms', r.room_id);
     res.json(r);

@@ -18,6 +18,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   UPDATE_PATIENT_FROM_INTAKE: "Filled details from intake form", VERIFY_PASSWORD_FAILURE: "Wrong password at tablet unlock",
   CREATE_APPOINTMENT: "Booked appointment", UPDATE_APPOINTMENT: "Changed appointment",
   RESCHEDULE_APPOINTMENT: "Rescheduled appointment", DELETE_APPOINTMENT: "Deleted appointment",
+  CREATE_DEPARTMENT: "Added department", UPDATE_DEPARTMENT: "Changed department", CLOSE_DEPARTMENT: "Closed department", SET_USER_DEPARTMENTS: "Changed staff departments",
+  OFFER_TREATMENT_AT_LOCATION: "Service offered at location", STOP_TREATMENT_AT_LOCATION: "Service not offered at location",
   CREATE_CLINICAL_DOCUMENT: "Created clinical document (PDF)", PREVIEW_CLINICAL_DOCUMENT: "Previewed clinical document", UPDATE_DOCUMENT_TEMPLATES: "Changed clinical document templates",
   CREATE_CALENDAR_BLOCK: "Added meeting / lunch to calendar", UPDATE_CALENDAR_BLOCK: "Changed meeting / lunch", DELETE_CALENDAR_BLOCK: "Deleted meeting / lunch",
   CREATE_INVOICE: "Created invoice", UPDATE_INVOICE_STATUS: "Changed invoice status",

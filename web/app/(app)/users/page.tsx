@@ -14,7 +14,7 @@ import { errMsg, fmtDateTime } from "@/lib/format";
 import { generatePassword, MIN_PASSWORD } from "@/lib/password";
 import { ROLE_INFO, ROLE_ORDER, roleLabel } from "@/lib/roles";
 import { useToast } from "@/lib/toast";
-import type { LocationRecord, ManagedUser } from "@/lib/types";
+import type { Department, LocationRecord, ManagedUser } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 
 type Dialog =
@@ -30,6 +30,9 @@ export default function UsersPage() {
   // With a single location there is nothing to choose, so the column and the checkboxes stay hidden.
   const multi = (locations?.length ?? 0) > 1;
   const locationNames = (u: ManagedUser) => (locations ?? []).filter(l => u.location_ids?.includes(l.location_id)).map(l => l.name);
+  const { data: departments } = useFetch<Department[]>("/api/departments");
+  const hasDepartments = (departments?.length ?? 0) > 0;
+  const departmentNames = (u: ManagedUser) => (departments ?? []).filter(d => u.department_ids?.includes(d.department_id)).map(d => d.name);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const close = () => setDialog(null);
   const done = () => { close(); reload(); };
@@ -43,7 +46,7 @@ export default function UsersPage() {
       />
       <Card>
         {error ? <Empty>Could not load users: {error}</Empty> : loading ? <Empty>Loading…</Empty> : data?.length ? (
-          <Table head={["User", "Roles", ...(multi ? ["Locations"] : []), "Status", "Last sign-in", ""]}>
+          <Table head={["User", "Roles", ...(multi ? ["Locations"] : []), ...(hasDepartments ? ["Departments"] : []), "Status", "Last sign-in", ""]}>
             {data.map(u => (
               <tr key={u.user_id}>
                 <Td>
@@ -59,6 +62,7 @@ export default function UsersPage() {
                   <div className="flex flex-wrap gap-1.5">{u.roles.map(r => <Pill key={r} tone={ROLE_TONE[r] ?? "gray"}>{roleLabel(r)}</Pill>)}</div>
                 </Td>
                 {multi && <Td><span className="text-sm">{u.roles.includes("SUPER_ADMIN") ? "All (administrator)" : locationNames(u).join(", ") || "—"}</span></Td>}
+                {hasDepartments && <Td><span className="text-sm">{departmentNames(u).join(", ") || "—"}</span></Td>}
                 <Td>
                   <div className="flex flex-wrap gap-1.5">
                     <Pill tone={u.active ? "green" : "gray"}>{u.active ? "Active" : "Deactivated"}</Pill>
@@ -142,6 +146,9 @@ function UserForm({ dialog, onClose, onSaved }: { dialog: Extract<Dialog, { kind
   // New users start at the main location; the boxes only show when there is more than one location.
   const chosenLocations = locationIds ?? (allLocations ?? []).filter(l => l.is_default).map(l => l.location_id);
   const toggleLocation = (id: string) => setLocationIds(() => (chosenLocations.includes(id) ? chosenLocations.filter(x => x !== id) : [...chosenLocations, id]));
+  const { data: allDepartments } = useFetch<Department[]>("/api/departments");
+  const [departmentIds, setDepartmentIds] = useState<string[]>(editing?.department_ids ?? []);
+  const toggleDepartment = (id: string) => setDepartmentIds(ds => (ds.includes(id) ? ds.filter(x => x !== id) : [...ds, id]));
   const [busy, setBusy] = useState(false);
   const toggle = (r: string) => setRoles(rs => (rs.includes(r) ? rs.filter(x => x !== r) : [...rs, r]));
 
@@ -157,7 +164,8 @@ function UserForm({ dialog, onClose, onSaved }: { dialog: Extract<Dialog, { kind
         await api(`/api/users/${editing.user_id}`, { method: "PUT", body: { displayName: name, roles } });
         const before = [...(editing.location_ids ?? [])].sort().join(), after = [...chosenLocations].sort().join();
         if (before !== after && chosenLocations.length) await api(`/api/users/${editing.user_id}/locations`, { method: "PUT", body: { locationIds: chosenLocations } });
-      } else await api("/api/users", { body: { username, displayName: name, password, roles, locationIds: chosenLocations } });
+        if ([...(editing.department_ids ?? [])].sort().join() !== [...departmentIds].sort().join()) await api(`/api/users/${editing.user_id}/departments`, { method: "PUT", body: { departmentIds } });
+      } else await api("/api/users", { body: { username, displayName: name, password, roles, locationIds: chosenLocations, departmentIds } });
       toast(editing ? "User updated" : "User created");
       onSaved();
     } catch (e) {
@@ -207,6 +215,23 @@ function UserForm({ dialog, onClose, onSaved }: { dialog: Extract<Dialog, { kind
                 <label key={l.location_id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${on ? "border-brand bg-brand-soft" : "border-line hover:bg-subtle"}`}>
                   <input type="checkbox" checked={on} onChange={() => toggleLocation(l.location_id)} className="h-4 w-4 accent-[var(--color-brand)]" />
                   <span className="font-medium text-ink">{l.name}</span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+      )}
+
+      {(allDepartments?.length ?? 0) > 0 && (
+        <fieldset className="mt-4 min-w-0 border-0 p-0">
+          <legend className="mb-1.5 text-sm font-medium text-ink-2">Departments</legend>
+          <div className="flex flex-wrap gap-2">
+            {allDepartments!.map(d => {
+              const on = departmentIds.includes(d.department_id);
+              return (
+                <label key={d.department_id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${on ? "border-brand bg-brand-soft" : "border-line hover:bg-subtle"}`}>
+                  <input type="checkbox" checked={on} onChange={() => toggleDepartment(d.department_id)} className="h-4 w-4 accent-[var(--color-brand)]" />
+                  <span className="font-medium text-ink">{d.name}</span>
                 </label>
               );
             })}

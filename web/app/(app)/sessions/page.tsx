@@ -358,7 +358,7 @@ function changeText(c: ProgrammeReview["changes"][number]) {
 function ProgrammeReviewPanel({ enrolment, canReview, onSaved }: { enrolment: ProgrammeEnrolment; canReview: boolean; onSaved: () => void }) {
   const toast = useToast();
   const { data, reload } = useFetch<{ remaining: ProgrammeRemaining[]; reviews: ProgrammeReview[] }>(`/api/patient-programmes/${enrolment.enrolment_id}/reviews`);
-  const { data: therapies } = useFetch<{ treatment_id: string; name: string }[]>(canReview ? "/api/treatment-master" : null);
+  const { data: therapies } = useFetch<{ treatment_id: string; name: string; offered_here?: boolean }[]>(canReview ? "/api/treatment-master" : null);
   const [f, setF] = useState({ tolerance: "", progress: "", decision: "" });
   const [changes, setChanges] = useState<ChangeRow[]>([]);
   const [busy, setBusy] = useState(false);
@@ -407,7 +407,7 @@ function ProgrammeReviewPanel({ enrolment, canReview, onSaved }: { enrolment: Pr
           <AreaField label="Progress*" value={f.progress} onChange={v => setF(s => ({ ...s, progress: v }))} placeholder="How the patient is responding, symptoms, any reaction to the therapies…" />
           {f.decision === "MODIFY" && (
             <div className="mb-3">
-              <datalist id={listId}>{(therapies ?? []).map(x => <option key={x.treatment_id} value={x.name} />)}</datalist>
+              <datalist id={listId}>{(therapies ?? []).filter(x => x.offered_here !== false).map(x => <option key={x.treatment_id} value={x.name} />)}</datalist>
               {changes.map(c => (
                 <div key={c.key} className="mb-2 grid grid-cols-1 items-end gap-3 rounded-xl border border-line bg-white p-3 md:grid-cols-4">
                   <Field label="Change">

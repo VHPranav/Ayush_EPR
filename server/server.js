@@ -32,6 +32,7 @@ import { registerPortal } from './portal.js';
 import { registerPatientMerge } from './patient-merge.js';
 import { registerStockAdjustments, recordAdjustment } from './stock-adjustments.js';
 import { registerClinicalDocuments } from './clinical-documents.js';
+import { registerDepartments, departmentFrom } from './departments.js';
 import { registerCalendar, findClash, clashesFor, clashError, clashMessage, minutesOf, startTimes } from './calendar.js';
 import { dispensePrescription } from './dispensing.js';
 import { hasText, finiteNumber, missing, nonNegative, prescriptionError, requiredText } from './validation.js';
@@ -273,7 +274,8 @@ const USER_SELECT = `
          COALESCE(array_remove(array_agg(DISTINCT r.name), NULL), '{}') AS roles,
          (SELECT max(s.created_at) FROM sessions s WHERE s.user_id = u.user_id) AS last_login,
          (u.password_hash NOT LIKE 'scrypt$%') AS legacy_password,
-         (SELECT COALESCE(array_agg(ul.location_id::text), '{}') FROM user_locations ul WHERE ul.user_id = u.user_id) AS location_ids
+         (SELECT COALESCE(array_agg(ul.location_id::text), '{}') FROM user_locations ul WHERE ul.user_id = u.user_id) AS location_ids,
+         (SELECT COALESCE(array_agg(ud.department_id::text), '{}') FROM user_departments ud JOIN departments d ON d.department_id=ud.department_id AND d.active WHERE ud.user_id = u.user_id) AS department_ids
   FROM users u
   LEFT JOIN user_roles ur ON ur.user_id = u.user_id
   LEFT JOIN roles r ON r.role_id = ur.role_id`;
@@ -311,6 +313,8 @@ app.post('/api/users', auth, requirePerm('users.manage'), async (req, res) => {
     const locs = Array.isArray(req.body.locationIds) ? req.body.locationIds.filter(x => typeof x === 'string' && UUID_RE.test(x)) : [];
     await c.query(`INSERT INTO user_locations(user_id,location_id) SELECT $1, location_id FROM locations
       WHERE active AND (CASE WHEN cardinality($2::uuid[])>0 THEN location_id=ANY($2::uuid[]) ELSE is_default END)`, [u.rows[0].user_id, locs]);
+    const deps = Array.isArray(req.body.departmentIds) ? req.body.departmentIds.filter(x => typeof x === 'string' && UUID_RE.test(x)) : [];
+    if (deps.length) await c.query('INSERT INTO user_departments(user_id,department_id) SELECT $1, department_id FROM departments WHERE active AND department_id=ANY($2::uuid[])', [u.rows[0].user_id, deps]);
     await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'CREATE_USER', tableName: 'users', recordId: u.rows[0].user_id, req, details: { username: username.toLowerCase(), roles } });
     await c.query('COMMIT');
     const { rows } = await pool.query(`${USER_SELECT} WHERE u.user_id=$1 GROUP BY u.user_id`, [u.rows[0].user_id]);
@@ -417,6 +421,7 @@ registerPatientMerge({ app, pool, auth, audit });
 registerStockAdjustments({ app, pool, auth, audit });
 registerCalendar({ app, pool, auth, audit });
 registerClinicalDocuments({ app, pool, auth, audit, storageDir: STORAGE_DIR });
+registerDepartments({ app, pool, auth, audit });
 
 app.post('/api/patients', auth, requirePerm('patients.register'), async (req, res) => {
   const c = await pool.connect();
@@ -632,9 +637,10 @@ app.post('/api/treatment-master', auth, requirePerm('treatments.write'), transac
   const b = req.body || {};
   if (needText(res, b.name, 'Treatment name')) return;
   if (!nonNeg(b.rate)) return res.status(400).json({ error: 'Rate cannot be negative' });
+  const departmentId = await departmentFrom(c, b.departmentId);
   const { rows } = await c.query(
-    'INSERT INTO treatment_master(name,category,default_frequency,default_duration,practitioner,instructions,precautions,rate) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
-    [b.name, b.category || null, b.frequency || null, b.duration || null, b.practitioner || null, b.instructions || null, b.precautions || null, missing(b.rate) ? null : Number(b.rate)]
+    'INSERT INTO treatment_master(name,category,default_frequency,default_duration,practitioner,instructions,precautions,rate,department_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
+    [b.name, b.category || null, b.frequency || null, b.duration || null, b.practitioner || null, b.instructions || null, b.precautions || null, missing(b.rate) ? null : Number(b.rate), departmentId]
   );
   await audit(req, 'CREATE_TREATMENT', 'treatment_master', rows[0].treatment_id);
   res.status(201).json(rows[0]);
@@ -644,9 +650,12 @@ app.put('/api/treatment-master/:id', auth, requirePerm('treatments.write'), tran
   const b = req.body || {};
   if (needText(res, b.name, 'Treatment name')) return;
   if (!nonNeg(b.rate)) return res.status(400).json({ error: 'Rate cannot be negative' });
+  // departmentId left out keeps the current department (older clients do not send it).
+  const keepDepartment = b.departmentId === undefined;
+  const departmentId = keepDepartment ? null : await departmentFrom(c, b.departmentId);
   const { rows } = await c.query(
-    'UPDATE treatment_master SET name=$1,category=$2,default_frequency=$3,default_duration=$4,practitioner=$5,instructions=$6,precautions=$7,rate=$8 WHERE treatment_id=$9 RETURNING *',
-    [b.name, b.category || null, b.frequency || null, b.duration || null, b.practitioner || null, b.instructions || null, b.precautions || null, missing(b.rate) ? null : Number(b.rate), req.params.id]
+    'UPDATE treatment_master SET name=$1,category=$2,default_frequency=$3,default_duration=$4,practitioner=$5,instructions=$6,precautions=$7,rate=$8,department_id=CASE WHEN $10 THEN department_id ELSE $11::uuid END WHERE treatment_id=$9 RETURNING *',
+    [b.name, b.category || null, b.frequency || null, b.duration || null, b.practitioner || null, b.instructions || null, b.precautions || null, missing(b.rate) ? null : Number(b.rate), req.params.id, keepDepartment, departmentId]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Treatment not found' });
   await audit(req, 'UPDATE_TREATMENT', 'treatment_master', rows[0].treatment_id);
@@ -660,10 +669,14 @@ app.delete('/api/treatment-master/:id', auth, requirePerm('treatments.delete'), 
   res.json({ ok: true });
 }));
 
-// rate is the standard price; location_rate is this location's own price, when it has one.
+// rate is the standard price; location_rate is this location's own price, when it has one. offered_here is false when
+// the location the user works in does not offer the service (pick lists hide it; Treatment Master shows it).
 app.get('/api/treatment-master', auth, requirePerm('treatments.read'), async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT tm.*, tlp.rate AS location_rate FROM treatment_master tm LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$1
+    `SELECT tm.*, tlp.rate AS location_rate, d.name AS department_name,
+            NOT EXISTS (SELECT 1 FROM treatment_location_unavailable tu WHERE tu.treatment_id=tm.treatment_id AND tu.location_id=$1) AS offered_here
+       FROM treatment_master tm LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$1
+       LEFT JOIN departments d ON d.department_id=tm.department_id
       WHERE tm.active ORDER BY tm.name`, [req.auth.location_id]);
   res.json(rows);
 });
@@ -769,13 +782,18 @@ app.post('/api/patients/:id/appointments', auth, requirePerm('appointments.write
 }));
 
 // Who an appointment can be booked with: doctors, then therapists (kind tells them apart).
-app.get('/api/providers', auth, requirePerm('appointments.write'), async (_req, res) => {
+// Doctors and therapists who work at the location the user is working in (staff with no location assigned count as
+// working at the main one), with the departments they belong to.
+app.get('/api/providers', auth, requirePerm('appointments.write'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT u.user_id, u.display_name,
-            CASE WHEN bool_or(r.name IN ('DOCTOR','AYURVEDA_PHYSICIAN','MODERN_MEDICAL_CONSULTANT')) THEN 'DOCTOR' ELSE 'THERAPIST' END AS kind
+            CASE WHEN bool_or(r.name IN ('DOCTOR','AYURVEDA_PHYSICIAN','MODERN_MEDICAL_CONSULTANT')) THEN 'DOCTOR' ELSE 'THERAPIST' END AS kind,
+            (SELECT COALESCE(array_agg(d.name ORDER BY d.sort_order, d.name), '{}') FROM user_departments ud JOIN departments d ON d.department_id=ud.department_id AND d.active WHERE ud.user_id=u.user_id) AS departments
        FROM users u JOIN user_roles ur ON ur.user_id=u.user_id JOIN roles r ON r.role_id=ur.role_id
       WHERE u.active AND r.name IN ('DOCTOR','AYURVEDA_PHYSICIAN','MODERN_MEDICAL_CONSULTANT','PANCHAKARMA_THERAPIST','YOGA_THERAPIST','PHYSIOTHERAPIST')
-      GROUP BY u.user_id, u.display_name ORDER BY kind, u.display_name`);
+        AND (EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id=u.user_id AND ul.location_id=$1)
+             OR (NOT EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id=u.user_id) AND $1=default_location_id()))
+      GROUP BY u.user_id, u.display_name ORDER BY kind, u.display_name`, [req.auth.location_id]);
   res.json(rows);
 });
 
@@ -1164,7 +1182,8 @@ app.post('/api/patients/:id/discharge', auth, requirePerm('discharge.write'), pa
 app.get('/api/billing/catalog', auth, requirePerm('billing.write'), async (req, res) => {
   const t = await pool.query(
     `SELECT tm.name, tm.category, COALESCE(tlp.rate, tm.rate) AS rate FROM treatment_master tm
-       LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$1 WHERE tm.active ORDER BY tm.name`, [req.auth.location_id]);
+       LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$1
+      WHERE tm.active AND NOT EXISTS (SELECT 1 FROM treatment_location_unavailable tu WHERE tu.treatment_id=tm.treatment_id AND tu.location_id=$1) ORDER BY tm.name`, [req.auth.location_id]);
   const m = await pool.query(
     `SELECT DISTINCT ON (lower(medicine_name)) medicine_name AS name, sale_price AS rate FROM pharmacy_stock
      WHERE active AND location_id=$1 ORDER BY lower(medicine_name), (sale_price IS NULL), updated_at DESC`, [req.auth.location_id]);

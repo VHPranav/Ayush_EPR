@@ -18,7 +18,7 @@ ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app/api
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
-COPY server/server.js server/db.js server/permissions.js server/bootstrap.js server/patient-links.js server/transaction.js server/validation.js server/migrations.js server/dispensing.js server/chart-safety.js server/uploads.js server/intake.js server/invoices.js server/prescription-settings.js server/shipping.js server/integration-currency.js server/waflo.js server/waflo-admin.js server/patient-import.js server/therapy-rooms.js server/programmes.js server/locations.js server/finance.js server/reviews.js server/reports.js server/purchases.js server/governance.js server/monitoring.js server/portal.js server/patient-merge.js server/stock-adjustments.js server/calendar.js server/clinical-documents.js ./
+COPY server/server.js server/db.js server/permissions.js server/bootstrap.js server/patient-links.js server/transaction.js server/validation.js server/migrations.js server/dispensing.js server/chart-safety.js server/uploads.js server/intake.js server/invoices.js server/prescription-settings.js server/shipping.js server/integration-currency.js server/waflo.js server/waflo-admin.js server/patient-import.js server/therapy-rooms.js server/programmes.js server/locations.js server/finance.js server/reviews.js server/reports.js server/purchases.js server/governance.js server/monitoring.js server/portal.js server/patient-merge.js server/stock-adjustments.js server/calendar.js server/clinical-documents.js server/departments.js ./
 COPY server/migrations ./migrations
 COPY server/fonts ./fonts
 COPY server/assets ./assets

@@ -87,7 +87,7 @@ export default function ProgrammesPage() {
             <span className="text-sm font-semibold text-ink">Therapies</span>
             <span className="text-sm text-muted">{sessionsPerPatient} {sessionsPerPatient === 1 ? "session" : "sessions"} per patient</span>
           </div>
-          <datalist id="programme-treatments">{(treatments ?? []).map(t => <option key={t.treatment_id} value={t.name} />)}</datalist>
+          <datalist id="programme-treatments">{(treatments ?? []).filter(t => t.offered_here !== false).map(t => <option key={t.treatment_id} value={t.name} />)}</datalist>
           <div className="space-y-2">
             <div className="hidden gap-2 px-1 text-xs font-medium text-muted md:grid md:grid-cols-[2fr_80px_80px_120px_110px_1.3fr_auto]">
               <span>Therapy</span><span>From day</span><span>To day</span><span>Start time</span><span>Minutes</span><span>Room</span><span />

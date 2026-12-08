@@ -162,7 +162,20 @@ Administrators also see when the **last backup** was written (green when within 
 **Reports** (managers, finance, medical director): appointments and attendance, sessions, new patients, revenue,
 programme sales, therapist and room use, outcomes — for any period up to a year, printable.
 
-## 8. If something goes wrong
+## 8. Locations and departments (administrators)
+
+- **Locations & departments** (menu): add a location, its short code and invoice series; close one that is no longer
+  used. Patient records are shared by every location.
+- **Departments** (same page): add the clinic's departments, e.g. Consultation, Panchakarma, Yoga, Physiotherapy. They
+  are the same at every location. The list shows how many staff, rooms at your location and services each has. A
+  closed department can no longer be chosen; reopen it if needed.
+- **Users**: tick where each person **works at** and the **departments** they belong to. The calendar, the "With" list
+  and the therapist list only show staff who work at the location you are signed in to.
+- **Treatment Master**: give each service and each treatment room a department. With more than one location, each
+  service shows whether it is **Offered** at your location; press **Not offered here** to hide it there (it disappears
+  from the invoice, prescription and programme pick lists at that location only) and **Offer here** to bring it back.
+
+## 9. If something goes wrong
 
 - A message at the bottom explains most problems (e.g. a missing field). Fix it and save again.
 - "Something went wrong" page: press **Try again**. The error is recorded automatically for the administrator; tell them

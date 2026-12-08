@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import { errMsg } from "@/lib/format";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
-import type { LocationRecord } from "@/lib/types";
+import type { Department, LocationRecord } from "@/lib/types";
 import { Button, Card, Empty, Grid, PageHead, Pill, Table, TextField, Td } from "@/components/ui";
 
 // Clinic locations (Ayush Montenegro, Ayush London, Vivum centres…). Patient records are shared by every location;
@@ -52,7 +52,7 @@ export default function LocationsPage() {
 
   return (
     <>
-      <PageHead title="Locations" subtitle="Clinic locations. Patient records are shared; rooms, schedules, appointments, programmes and invoices are kept per location. Give staff their locations on the Users page." />
+      <PageHead title="Locations & departments" subtitle="Clinic locations. Patient records are shared; rooms, schedules, appointments, programmes and invoices are kept per location. Give staff their locations and departments on the Users page." />
       <Card title={editing ? `Edit ${editing.name}` : "Add a location"}>
         <Grid cols={4}>
           <TextField label="Name*" value={f.name} onChange={set("name")} placeholder="e.g. Ayush London" />
@@ -93,6 +93,83 @@ export default function LocationsPage() {
           </Table>
         ) : <Empty>No locations.</Empty>}
       </Card>
+      <DepartmentsCard />
     </>
+  );
+}
+
+const blankDept = { name: "", description: "" };
+
+/**
+ * Clinic-wide departments (e.g. Consultation, Panchakarma, Yoga, Physiotherapy). Staff are put in departments on the
+ * Users page; rooms and services get theirs in Treatment Master, where each location also chooses which services it offers.
+ */
+function DepartmentsCard() {
+  const toast = useToast();
+  const { data: list, error, reload } = useFetch<Department[]>("/api/departments?all=1");
+  const [f, setF] = useState(blankDept);
+  const [editing, setEditing] = useState<Department | null>(null);
+  const reset = () => { setEditing(null); setF(blankDept); };
+
+  async function save() {
+    if (!f.name.trim()) return toast("Department name is required");
+    try {
+      const body = { ...f, sortOrder: editing?.sort_order ?? (list?.length ?? 0) };
+      if (editing) await api(`/api/departments/${editing.department_id}`, { method: "PUT", body });
+      else await api("/api/departments", { body });
+      toast(editing ? "Department updated" : "Department added");
+      reset();
+      reload();
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  }
+
+  async function setActive(d: Department, active: boolean) {
+    if (!active && !window.confirm(`Close ${d.name}? Staff, rooms and services keep their history; it can no longer be chosen.`)) return;
+    try {
+      await api(`/api/departments/${d.department_id}`, { method: "PUT", body: { name: d.name, description: d.description, sortOrder: d.sort_order, active } });
+      toast(active ? "Department reopened" : "Department closed");
+      if (editing?.department_id === d.department_id) reset();
+      reload();
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  }
+
+  return (
+    <Card title="Departments">
+      <p className="mt-0 text-sm text-muted">Departments are the same at every location. Put staff in them on the Users page; give rooms and services a department in Treatment Master, where each location also marks the services it offers.</p>
+      <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_2fr_auto]">
+        <TextField label={editing ? "Department name*" : "New department*"} value={f.name} onChange={v => setF(s => ({ ...s, name: v }))} placeholder="e.g. Panchakarma" maxLength={100} />
+        <TextField label="Description" value={f.description} onChange={v => setF(s => ({ ...s, description: v }))} placeholder="e.g. Detox therapies and oil treatments" />
+        <div className="my-2 flex gap-2">
+          <Button variant="primary" onClick={save}>{editing ? "Save changes" : "Add department"}</Button>
+          {editing && <Button onClick={reset}>Cancel</Button>}
+        </div>
+      </div>
+      {error ? <Empty>Could not load: {error}</Empty> : list === null ? <Empty>Loading…</Empty> : list.length ? (
+        <Table head={["Department", "Description", "Staff", "Rooms here", "Services", "Status", ""]}>
+          {list.map(d => (
+            <tr key={d.department_id}>
+              <Td>{d.name}</Td>
+              <Td>{d.description || "—"}</Td>
+              <Td>{d.staff}</Td>
+              <Td>{d.rooms}</Td>
+              <Td>{d.services}</Td>
+              <Td><Pill tone={d.active ? "green" : "gray"}>{d.active ? "Open" : "Closed"}</Pill></Td>
+              <Td>
+                <span className="flex justify-end gap-1.5">
+                  {d.active ? <>
+                    <Button onClick={() => { setEditing(d); setF({ name: d.name, description: d.description ?? "" }); }}>Edit</Button>
+                    <Button variant="danger" onClick={() => setActive(d, false)}>Close</Button>
+                  </> : <Button onClick={() => setActive(d, true)}>Reopen</Button>}
+                </span>
+              </Td>
+            </tr>
+          ))}
+        </Table>
+      ) : <Empty>No departments yet.</Empty>}
+    </Card>
   );
 }

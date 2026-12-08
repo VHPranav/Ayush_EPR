@@ -71,7 +71,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     items: [
       { href: "/integration", label: "Waflo integration", icon: ShieldCheck, perm: "integration.manage" },
       { href: "/users", label: "Users", icon: UsersRound, perm: "users.manage" },
-      { href: "/locations", label: "Locations", icon: MapPin, perm: "users.manage" },
+      { href: "/locations", label: "Locations & departments", icon: MapPin, perm: "users.manage" },
       { href: "/patient-import", label: "Import / export patients", icon: FileSpreadsheet, perm: "users.manage" },
       { href: "/audit", label: "Audit", icon: ShieldCheck, perm: "audit.read" },
       { href: "/system", label: "System health", icon: Activity, perm: "users.manage" },

@@ -44,7 +44,7 @@ function Prescription() {
   const canWrite = can("prescriptions.write");
   const toast = useToast();
   const { data: masterData } = useFetch<TreatmentMaster[]>(canWrite ? "/api/treatment-master" : null);
-  const master = masterData ?? [];
+  const master = (masterData ?? []).filter(t => t.offered_here !== false); // services this location offers
   const { data: stockData } = useFetch<StockItem[]>(can("pharmacy.read") ? "/api/pharmacy/stock" : null);
   const { data: settings } = useFetch<PrescriptionSettings>("/api/settings/prescription");
   const stockNames = [...new Set((stockData ?? []).map(s => s.medicine_name))];
