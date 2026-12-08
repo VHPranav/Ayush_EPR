@@ -261,6 +261,7 @@
     "treatments.read",
     "products.read",
     "integration.manage",
+    "billing.refund",
     "reports.read",
     "audit.read"
   ],

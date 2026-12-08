@@ -7,7 +7,7 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import type { StockAdjustment, StockItem } from "@/lib/types";
 import { Button, Card, Empty, Field, Grid, PageHead, Pill, Select, Table, TextField, Td } from "@/components/ui";
-import { PharmacyReport, PurchasesView, SuppliersView } from "@/components/pharmacy-extras";
+import { PharmacyReport, PurchaseOrdersView, PurchasesView, SuppliersView } from "@/components/pharmacy-extras";
 
 /** Adjustment reasons: which way each one moves stock. BATCH_EDIT is recorded when a batch is edited. */
 const REASONS = {
@@ -31,7 +31,9 @@ export default function PharmacyPage() {
   const [showForm, setShowForm] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<"all" | "low" | "expiring">("all");
-  const [tab, setTab] = useState<"stock" | "adjustments" | "purchases" | "suppliers" | "report">("stock");
+  const [tab, setTab] = useState<"stock" | "adjustments" | "orders" | "purchases" | "suppliers" | "report">("stock");
+  // An order chosen with Orders → Receive, filled into the Purchases form.
+  const [receiveOrder, setReceiveOrder] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState<StockItem | null>(null);
   const [adj, setAdj] = useState(blankAdj);
   // Wall-clock time can't be read during prerender, so "now" is set once mounted.
@@ -120,12 +122,13 @@ export default function PharmacyPage() {
         actions={tab === "stock" && can("pharmacy.write") && !showForm && !editing ? <Button variant="primary" onClick={() => setShowForm(true)}>+ Add stock</Button> : undefined}
       />
       <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="View">
-        {([["stock", "Stock"], ["adjustments", "Adjustments"], ["purchases", "Purchases"], ["suppliers", "Suppliers"], ["report", "Report"]] as const).map(([k, label]) => (
+        {([["stock", "Stock"], ["adjustments", "Adjustments"], ["orders", "Orders"], ["purchases", "Purchases"], ["suppliers", "Suppliers"], ["report", "Report"]] as const).map(([k, label]) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? "bg-brand text-white" : "bg-hover text-ink-2 hover:text-ink"}`}>{label}</button>
         ))}
       </div>
-      {tab === "purchases" && <PurchasesView onReceived={reload} />}
+      {tab === "orders" && <PurchaseOrdersView onReceive={id => { setReceiveOrder(id); setTab("purchases"); }} />}
+      {tab === "purchases" && <PurchasesView onReceived={reload} fromOrder={receiveOrder} onOrderUsed={() => setReceiveOrder(null)} />}
       {tab === "suppliers" && <SuppliersView />}
       {tab === "adjustments" && <AdjustmentsView />}
       {tab === "report" && <PharmacyReport />}

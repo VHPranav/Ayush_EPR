@@ -9,7 +9,7 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import type { FollowUp } from "@/lib/types";
 import { Select } from "@/components/ui";
-import { AppointmentCalendar } from "@/components/appointment-calendar";
+import { AppointmentCalendar, VISIT_TYPES } from "@/components/appointment-calendar";
 import { Button, Card, Empty, Grid, PageHead, SelectField, Table, TextField, Td } from "@/components/ui";
 
 export default function AppointmentsPage() {
@@ -20,6 +20,7 @@ export default function AppointmentsPage() {
   const [time, setTime] = useState("");
   const [type, setType] = useState("FOLLOW-UP");
   const [reason, setReason] = useState("");
+  const [minutes, setMinutes] = useState("30");
   const { data: list, error, reload } = useFetch<FollowUp[]>("/api/reception/followups?days=365");
   const { data: providers } = useFetch<{ user_id: string; display_name: string; kind?: "DOCTOR" | "THERAPIST" }[]>(can("appointments.write") ? "/api/providers" : null);
   const [provider, setProvider] = useState("");
@@ -39,12 +40,13 @@ export default function AppointmentsPage() {
   const single = onlyThis && !!patient; // one patient's list: the Patient and UHID columns would only repeat the header
   const shown = (list ?? []).filter(x => !(onlyThis && patient) || !x.patient_id || x.patient_id === patient.patient_id);
 
-  async function setStatus(x: FollowUp, status: "COMPLETED" | "CANCELLED") {
+  async function setStatus(x: FollowUp, status: "COMPLETED" | "CANCELLED" | "NO_SHOW") {
     if (!x.appointment_id) return;
     if (status === "CANCELLED" && !window.confirm(`Cancel the appointment for ${x.name}?`)) return;
+    if (status === "NO_SHOW" && !window.confirm(`Record ${x.name} as not attended?`)) return;
     try {
       await api(`/api/appointments/${x.appointment_id}`, { method: "PUT", body: { status } });
-      toast(status === "COMPLETED" ? "Marked as completed" : "Appointment cancelled");
+      toast(status === "COMPLETED" ? "Marked as completed" : status === "NO_SHOW" ? "Recorded as no-show" : "Appointment cancelled");
       reload();
     } catch (e) {
       toast(errMsg(e));
@@ -56,9 +58,9 @@ export default function AppointmentsPage() {
     if (new Date(`${date}T${time}`).getTime() < Date.now() - 5 * 60_000) return toast("The appointment cannot be in the past");
     try {
       const when = new Date(`${date}T${time}`);
-      const made = await api<{ appointment_id: string }>(`/api/patients/${patient!.patient_id}/appointments`, { body: { appointmentAt: when.toISOString(), type, reason, providerUser: provider || null } });
+      const made = await api<{ appointment_id: string }>(`/api/patients/${patient!.patient_id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(minutes), type, reason, providerUser: provider || null } });
       const doc = providers?.find(p => p.user_id === provider)?.display_name;
-      setBooked({ id: made.appointment_id, text: `${patient!.name} · ${fmtDateTime(when.toISOString())} · ${type.toLowerCase()}${doc ? ` · ${doc}` : ""}` });
+      setBooked({ id: made.appointment_id, text: `${patient!.name} · ${fmtDateTime(when.toISOString())} · ${minutes} min · ${type.toLowerCase()}${doc ? ` · ${doc}` : ""}` });
       setReason("");
       reload();
       setTimeout(() => confirmRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
@@ -93,9 +95,10 @@ export default function AppointmentsPage() {
           <Grid cols={4}>
             <TextField label="Date" type="date" min={today || undefined} value={date} onChange={setDate} />
             <TextField label="Time" type="time" value={time} onChange={setTime} />
-            <SelectField label="Type" value={type} onChange={setType} options={["FOLLOW-UP", "CONSULTATION", "THERAPY", "REVIEW"]} />
-            <TextField label="Reason" value={reason} onChange={setReason} />
+            <SelectField label="Length (minutes)" value={minutes} onChange={setMinutes} options={["15", "30", "45", "60", "75", "90", "120", "150", "180", "240"]} />
+            <SelectField label="Type" value={type} onChange={setType} options={VISIT_TYPES} />
           </Grid>
+          <div className="max-w-xl"><TextField label="Reason" value={reason} onChange={setReason} /></div>
           {providers?.length ? (
             <div className="max-w-sm">
               <label className="my-2 block"><span className="mb-1.5 block text-sm font-medium text-ink-2">Doctor or therapist (optional)</span>
@@ -127,6 +130,7 @@ export default function AppointmentsPage() {
                   <Td>
                     <span className="flex gap-1.5">
                       <Button onClick={() => setStatus(x, "COMPLETED")}>Complete</Button>
+                      <Button onClick={() => setStatus(x, "NO_SHOW")}>No-show</Button>
                       <Button variant="danger" onClick={() => setStatus(x, "CANCELLED")}>Cancel</Button>
                       {x.appointment_id && <Button onClick={() => setHistoryOf(h => h === x.appointment_id ? null : x.appointment_id!)}>{historyOf === x.appointment_id ? "Hide history" : "History"}</Button>}
                     </span>

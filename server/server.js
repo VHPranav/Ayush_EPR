@@ -31,6 +31,7 @@ import { logError, registerMonitoring, requestLogger } from './monitoring.js';
 import { registerPortal } from './portal.js';
 import { registerPatientMerge } from './patient-merge.js';
 import { registerStockAdjustments, recordAdjustment } from './stock-adjustments.js';
+import { registerCalendar, findClash, clashesFor, clashError, clashMessage, minutesOf, startTimes } from './calendar.js';
 import { dispensePrescription } from './dispensing.js';
 import { hasText, finiteNumber, missing, nonNegative, prescriptionError, requiredText } from './validation.js';
 
@@ -413,6 +414,7 @@ registerMonitoring({ app, pool, auth, storageDir: STORAGE_DIR });
 registerPortal({ app, pool, auth, audit });
 registerPatientMerge({ app, pool, auth, audit });
 registerStockAdjustments({ app, pool, auth, audit });
+registerCalendar({ app, pool, auth, audit });
 
 app.post('/api/patients', auth, requirePerm('patients.register'), async (req, res) => {
   const c = await pool.connect();
@@ -738,35 +740,30 @@ app.post('/api/patients/:id/discharge-summaries', auth, requirePerm('discharge.w
   res.status(201).json(rows[0]);
 }));
 
-// A scheduled appointment for the same doctor that overlaps [start, start+minutes). `ignoreId` excludes the appointment being moved.
-async function findClash(c, providerId, start, minutes, ignoreId) {
-  const { rows } = await c.query(
-    `SELECT a.appointment_at, p.name, u.display_name AS provider_name FROM appointments a
-     JOIN patients p ON p.patient_id=a.patient_id LEFT JOIN users u ON u.user_id=a.provider_user
-     WHERE a.provider_user=$1 AND a.status='SCHEDULED' AND ($4::uuid IS NULL OR a.appointment_id<>$4::uuid)
-       AND a.appointment_at < $2::timestamptz + make_interval(mins => $3) AND a.appointment_at + make_interval(mins => a.duration_minutes) > $2::timestamptz
-     LIMIT 1`, [providerId, start.toISOString(), minutes, ignoreId]);
-  return rows[0] || null;
-}
-
+// POST { appointmentAt, durationMinutes?, type?, reason?, providerUser?, alsoAt?: [ISO times of the repeats], confirmClash? }
+// With alsoAt the booking repeats (e.g. every day): all are made together as one series, or none when one clashes and
+// staff have not confirmed.
 app.post('/api/patients/:id/appointments', auth, requirePerm('appointments.write'), transactional(pool, async (req, res, c) => {
   const b = req.body || {};
-  const when = new Date(b.appointmentAt);
-  if (!b.appointmentAt || Number.isNaN(when.getTime())) return res.status(400).json({ error: 'Choose a valid date and time' });
-  if (when.getTime() < Date.now() - 5 * 60e3) return res.status(400).json({ error: 'The appointment cannot be in the past' });
-  const minutes = b.durationMinutes === undefined ? 30 : Number(b.durationMinutes);
-  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 480) return res.status(400).json({ error: 'Appointment length must be between 5 and 480 minutes' });
+  const times = startTimes(b.appointmentAt, b.alsoAt);
+  if (times[0].getTime() < Date.now() - 5 * 60e3) return res.status(400).json({ error: 'The appointment cannot be in the past' });
+  const minutes = minutesOf(b.durationMinutes);
   if (b.providerUser) await c.query('SELECT doctor_id FROM doctor_availability WHERE doctor_id=$1 FOR UPDATE',[b.providerUser]);
-  if (b.providerUser && !b.confirmClash) {
-    const clash = await findClash(c, b.providerUser, when, minutes, null);
-    if (clash) return res.status(409).json({ error: `${clash.provider_name || 'That doctor'} already has ${clash.name} booked at that time. Book anyway?`, clash: true });
+  if (!b.confirmClash) {
+    const found = await clashesFor(c, times, { providerId: b.providerUser || null, minutes, locationId: req.auth.location_id });
+    if (found) return res.status(409).json(clashError(found, times.length, 'Book anyway?'));
   }
-  const { rows } = await c.query(
-    'INSERT INTO appointments(patient_id,appointment_at,provider_user,type,reason,reception_reminder,created_by,duration_minutes,location_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
-    [req.params.id, b.appointmentAt, b.providerUser || null, b.type || null, b.reason || null, b.receptionReminder !== false, req.auth.user_id, minutes, req.auth.location_id]
-  );
-  await audit(req, 'CREATE_APPOINTMENT', 'appointments', rows[0].appointment_id, req.params.id);
-  res.status(201).json(rows[0]);
+  const series = times.length > 1 ? crypto.randomUUID() : null;
+  const made = [];
+  for (const t of times) {
+    const { rows } = await c.query(
+      'INSERT INTO appointments(patient_id,appointment_at,provider_user,type,reason,reception_reminder,created_by,duration_minutes,location_id,series_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *',
+      [req.params.id, t.toISOString(), b.providerUser || null, b.type || null, b.reason || null, b.receptionReminder !== false, req.auth.user_id, minutes, req.auth.location_id, series]
+    );
+    made.push(rows[0]);
+    await audit(req, 'CREATE_APPOINTMENT', 'appointments', rows[0].appointment_id, req.params.id, series ? { series: true, count: times.length } : undefined);
+  }
+  res.status(201).json({ ...made[0], created: made.length });
 }));
 
 // Who an appointment can be booked with: doctors, then therapists (kind tells them apart).
@@ -797,9 +794,9 @@ app.put('/api/appointments/:id', auth, requirePerm('appointments.write'), transa
   const provider = b.providerUser === undefined ? a.provider_user : (b.providerUser || null);
   const moved = b.appointmentAt !== undefined || b.providerUser !== undefined || b.durationMinutes !== undefined;
   if (provider) await c.query('SELECT doctor_id FROM doctor_availability WHERE doctor_id=$1 FOR UPDATE',[provider]);
-  if (moved && provider && !b.confirmClash && (b.status ?? a.status) === 'SCHEDULED') {
-    const clash = await findClash(c, provider, when, minutes, a.appointment_id);
-    if (clash) return res.status(409).json({ error: `${clash.provider_name || 'That doctor'} already has ${clash.name} booked at that time. Book anyway?`, clash: true });
+  if (moved && !b.confirmClash && (b.status ?? a.status) === 'SCHEDULED') {
+    const clash = await findClash(c, { providerId: provider, start: when, minutes, locationId: a.location_id, ignoreAppointment: a.appointment_id });
+    if (clash) return res.status(409).json({ error: clashMessage(clash, 'Book anyway?'), clash: true });
   }
   // Who made the change (and why) for the appointment history trigger.
   await c.query("SELECT set_config('ayush.user_id', $1, true), set_config('ayush.change_reason', $2, true)", [req.auth.user_id, typeof b.changeReason === 'string' ? b.changeReason.slice(0, 500) : '']);
@@ -842,7 +839,7 @@ app.get('/api/appointments', auth, requirePerm('appointments.read'), async (req,
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from || to - from > 100 * 864e5) return res.status(400).json({ error: 'Choose a valid date range (up to 100 days)' });
   const { rows } = await pool.query(
     `SELECT a.appointment_id, a.patient_id, a.appointment_at, a.duration_minutes, a.type, a.reason, a.status, a.provider_user,
-            u.display_name AS provider_name, p.name, p.uhid
+            a.series_id, a.external_source, u.display_name AS provider_name, p.name, p.uhid
      FROM appointments a JOIN patients p ON p.patient_id=a.patient_id LEFT JOIN users u ON u.user_id=a.provider_user
      WHERE a.appointment_at >= $1 AND a.appointment_at < $2 AND a.location_id=$3 ORDER BY a.appointment_at LIMIT 1000`, [from.toISOString(), to.toISOString(), req.auth.location_id]);
   res.json(rows);
@@ -904,6 +901,10 @@ app.get('/api/patients/:id/timeline', auth, requirePerm('clinical.read'), async 
           FROM treatment_sessions ts LEFT JOIN prescription_treatments pt ON pt.row_id=ts.prescription_treatment_id WHERE ts.patient_id=$1
         ${invoices}
         UNION ALL SELECT created_at,'NOTE',record_id::text,COALESCE(payload->>'type','Note'),COALESCE(payload->>'text','') FROM clinical_records WHERE patient_id=$1 AND section='NOTE'
+        -- what the patient filled in on the tablet (the answers are on the Doctor page; the signed PDF in Documents)
+        UNION ALL SELECT created_at,'INTAKE FORM',record_id::text,'Patient intake form (tablet)',
+          left(concat_ws(' · ',NULLIF(payload->>'diagnosis',''),NULLIF(payload->>'symptoms',''),NULLIF(payload->>'history','')),300)
+          FROM clinical_records WHERE patient_id=$1 AND section='INTAKE_FORM'
         UNION ALL SELECT created_at,'NOTE',id::text,note_type,note_text FROM clinical_notes WHERE patient_id=$1
         UNION ALL SELECT prescribed_at,'PRESCRIPTION',prescription_id::text,prescription_no,status FROM prescriptions WHERE patient_id=$1
         UNION ALL SELECT appointment_at,'APPOINTMENT',appointment_id::text,type,COALESCE(reason,'') FROM appointments WHERE patient_id=$1

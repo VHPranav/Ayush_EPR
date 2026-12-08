@@ -1,6 +1,6 @@
 # API reference
 
-_Generated 2026-12-07 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-08 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 All endpoints are under `/api` and take and return JSON. Sign in with `POST /api/auth/login` and send the returned token as `Authorization: Bearer <token>`.
 
@@ -23,6 +23,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | GET | `/api/appointments` | `appointments.read` | Every appointment starting in [from, to) for the calendar view (all statuses; the UI fades cancelled ones). |
+| DELETE | `/api/appointments/:id` | `appointments.write` | DELETE /api/appointments/:id?scope=following: removes an appointment booked by mistake (or it and the later ones of its series). A visit that took place, has an invoice or payment, or was booked online is kept: cancel it instead. A scheduled one is first marked cancelled so the online booking system |
 | PUT | `/api/appointments/:id` | `appointments.write` |  |
 | GET | `/api/appointments/:id/history` | `appointments.read` |  |
 
@@ -56,12 +57,22 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | PUT | `/api/billing/:id` | `billing.write` |  |
+| POST | `/api/billing/:id/apply-deposit` | `billing.write` | POST /api/billing/:id/apply-deposit { amount }: pays (part of) an invoice from the patient's deposit at its location. |
 | PUT | `/api/billing/:id/fiscal` | `billing.write` | The fiscal invoice issued for this pre-invoice in the clinic's fiscal software (number, IKOF, JIKR). |
 | POST | `/api/billing/:id/payments` | `billing.write` | POST /api/billing/:id/payments { amount, method, reference? }: money received; the invoice is paid once nothing is owed. |
 | GET | `/api/billing/:id/receipts` | `billing.read` | GET /api/billing/:id/receipts: payments and refunds of one invoice. |
-| POST | `/api/billing/:id/refunds` | `billing.refund` | POST /api/billing/:id/refunds { amount, method, reason }: money paid back (Finance only), at most what was paid. |
+| POST | `/api/billing/:id/refunds` | `billing.write` | POST /api/billing/:id/refunds { amount, method, reason }: asks for money to be paid back on an invoice, at most what was paid less refunds already made or waiting. Nothing is paid until another person approves it. |
 | GET | `/api/billing/catalog` | `billing.write` | Price list for the invoice pick-lists: treatments (consultations included) at their fixed rate, and medicines at their selling price (one entry per medicine; the newest priced batch wins). Read-only, for whoever writes invoices. |
 | GET | `/api/billing/invoices` | `billing.read` | All invoices across patients (with totals) for Finance and Management; ?status=OPEN\|PAID\|VOID, ?q= invoice no., patient name or UHID. |
+
+## calendar-blocks
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/calendar-blocks` | `appointments.read` | GET /api/calendar-blocks?from=&to=: meetings and lunch at this location starting in [from, to). |
+| POST | `/api/calendar-blocks` | `appointments.write` | POST /api/calendar-blocks { kind, title?, providerUser?, startsAt, durationMinutes, note?, alsoAt?, confirmClash? } |
+| DELETE | `/api/calendar-blocks/:id` | `appointments.write` | DELETE /api/calendar-blocks/:id?scope=following: this one, or this one and the later ones of its series. |
+| PUT | `/api/calendar-blocks/:id` | `appointments.write` | PUT /api/calendar-blocks/:id { startsAt?, durationMinutes?, providerUser?, kind?, title?, note?, confirmClash? } |
 
 ## client-errors
 
@@ -86,6 +97,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 
 | Method | Path | Access | Notes |
 |---|---|---|---|
+| GET | `/api/finance/ageing` | `reports.read` | GET /api/finance/ageing: open invoices at this location that are still owed, grouped by how old they are today (days since the invoice date), oldest first. |
 | GET | `/api/finance/daily` | `billing.read` | GET /api/finance/daily?date=YYYY-MM-DD: the day's payments and refunds at this location, with totals per method. |
 | GET | `/api/finance/summary` | `reports.read` | GET /api/finance/summary?from=&to=: invoiced, received, refunded and owed at this location, by category and month. |
 
@@ -147,6 +159,8 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | PATCH | `/api/patient-programmes/:id` | `sessions.write` | PATCH /api/patient-programmes/:id { status: 'COMPLETED' \| 'CANCELLED', notes? } Cancelling also cancels the sessions not yet given; completing leaves any still planned as they are. |
+| GET | `/api/patient-programmes/:id/reviews` | `clinical.read` | ── Doctor review of a running programme ──────────────────────────────────── Therapies still to come (planned, from today) and every review so far. |
+| POST | `/api/patient-programmes/:id/reviews` | `prescriptions.write` | POST /api/patient-programmes/:id/reviews { tolerance, progress, decision, changes? } decision CONTINUE: no change. STOP: every session still to come is cancelled and the programme is marked stopped. MODIFY: changes, applied to sessions still planned from today on: { type: 'STOP_THERAPY', treatment } |
 
 ## patients
 
@@ -163,7 +177,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | POST | `/api/patients/:id/alerts` | `chart.write` |  |
 | GET | `/api/patients/:id/allergies` | `allergies.read` |  |
 | POST | `/api/patients/:id/allergies` | `allergies.write` |  |
-| POST | `/api/patients/:id/appointments` | `appointments.write` |  |
+| POST | `/api/patients/:id/appointments` | `appointments.write` | POST { appointmentAt, durationMinutes?, type?, reason?, providerUser?, alsoAt?: [ISO times of the repeats], confirmClash? } With alsoAt the booking repeats (e.g. every day): all are made together as one series, or none when one clashes and staff have not confirmed. |
 | GET | `/api/patients/:id/billable` | `billing.write` | What this patient received since their last invoice, so it can be added to a new invoice in one step: medicines handed over at the pharmacy and completed therapy sessions, each with its current rate. |
 | GET | `/api/patients/:id/billing` | `billing.read` |  |
 | POST | `/api/patients/:id/billing` | `billing.write` |  |
@@ -173,6 +187,9 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | GET | `/api/patients/:id/contacts` | `contacts.read` |  |
 | POST | `/api/patients/:id/contacts` | `contacts.write` |  |
 | GET | `/api/patients/:id/corrections` | `patients.view` |  |
+| GET | `/api/patients/:id/deposits` | `billing.read` | ── Deposits ──────────────────────────────────────────────────────────────── GET /api/patients/:id/deposits: balance at this location and every entry (deposits, use on invoices, returns). |
+| POST | `/api/patients/:id/deposits` | `billing.write` | POST /api/patients/:id/deposits { amount, method, reference?, note? }: money paid in advance. |
+| POST | `/api/patients/:id/deposits/return` | `billing.write` | POST /api/patients/:id/deposits/return { amount, method, reason }: asks to pay back unused deposit (needs approval). |
 | GET | `/api/patients/:id/discharge` | `clinical.read` |  |
 | POST | `/api/patients/:id/discharge` | `discharge.write` |  |
 | POST | `/api/patients/:id/discharge-summaries` | `discharge.write` |  |
@@ -260,6 +277,14 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | GET | `/api/providers` | `appointments.write` | Who an appointment can be booked with: doctors, then therapists (kind tells them apart). |
 
+## purchase-orders
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/purchase-orders` | `pharmacy.read` | GET /api/purchase-orders?status=OPEN\|ALL: this location's orders, newest first. OPEN = still expecting goods. |
+| POST | `/api/purchase-orders` | `pharmacy.write` | POST /api/purchase-orders { supplierId, orderDate?, expectedDate?, notes?, items: [{ medicineName, form, strength, quantity, unit, unitCost }] } |
+| POST | `/api/purchase-orders/:id/${action}` | `pharmacy.write` |  |
+
 ## purchases
 
 | Method | Path | Access | Notes |
@@ -278,6 +303,15 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | GET | `/api/reception/followups` | `appointments.read` |  |
+
+## refund-requests
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/refund-requests` | `billing.read` | GET /api/refund-requests?status=REQUESTED\|ALL&patientId=: this location's requests, waiting ones first. |
+| POST | `/api/refund-requests/:id/approve` | `billing.refund` | POST /api/refund-requests/:id/approve { note? }: a second person approves; the money is recorded as paid back now. |
+| POST | `/api/refund-requests/:id/cancel` | `billing.write` | POST /api/refund-requests/:id/cancel: the person who asked withdraws the request. |
+| POST | `/api/refund-requests/:id/reject` | `billing.refund` | POST /api/refund-requests/:id/reject { note }: a second person refuses, saying why. |
 
 ## reports
 

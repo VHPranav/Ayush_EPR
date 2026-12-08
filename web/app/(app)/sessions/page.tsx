@@ -3,13 +3,13 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { errMsg, fmtDate, money } from "@/lib/format";
+import { errMsg, fmtDate, fmtDateTime, money } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { usePatientData } from "@/lib/use-patient-data";
-import type { Programme, ProgrammeEnrolment, StaffMember, TreatmentRoom, TreatmentSession } from "@/lib/types";
-import { AreaField, Button, Card, DataList, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, Field, Select, ViewOnly } from "@/components/ui";
+import type { Programme, ProgrammeEnrolment, ProgrammeRemaining, ProgrammeReview, StaffMember, TreatmentRoom, TreatmentSession } from "@/lib/types";
+import { AreaField, Button, Card, DataList, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, Field, Input, Select, ViewOnly } from "@/components/ui";
 
 const blank = {
   prescriptionTreatmentId: "", sessionDate: "", startTime: "", endTime: "", status: "COMPLETED", roomId: "", therapistId: "", preAssessment: "", procedureNotes: "", materials: "",
@@ -219,6 +219,10 @@ function ProgrammesCard({ patientId, canWrite, therapists, nonce, onBooked }: { 
   const [result, setResult] = useState<Booking | null>(null);
   const [busy, setBusy] = useState(false);
   const chosen = programmes?.find(p => p.programme_id === f.programmeId);
+  const { can } = useAuth();
+  const canReview = can("prescriptions.write");
+  // The programme whose doctor review panel is open.
+  const [reviewing, setReviewing] = useState<string | null>(null);
 
   async function enrol() {
     if (!f.programmeId) return toast("Choose a programme");
@@ -264,16 +268,27 @@ function ProgrammesCard({ patientId, canWrite, therapists, nonce, onBooked }: { 
                 <div className="flex flex-wrap items-center gap-2">
                   <b className="text-ink">{e.name}</b>
                   <span className="text-sm text-ink-2">{fmtDate(e.start_date)} – {fmtDate(e.end_date)}</span>
-                  <Pill tone={e.status === "ACTIVE" ? "amber" : e.status === "COMPLETED" ? "green" : "gray"}>{e.status}</Pill>
+                  <Pill tone={e.status === "ACTIVE" ? "amber" : e.status === "COMPLETED" ? "green" : "gray"}>{e.status === "STOPPED" ? "STOPPED BY DOCTOR" : e.status}</Pill>
                   {e.price != null && <span className="text-sm text-muted">{money(Number(e.price))}</span>}
-                  {canWrite && (
-                    <span className="ml-auto flex gap-1.5">
+                  <span className="ml-auto flex gap-1.5">
+                    {(canReview && e.status === "ACTIVE") || e.review_count
+                      ? <Button onClick={() => setReviewing(r => (r === e.enrolment_id ? null : e.enrolment_id))}>{canReview && e.status === "ACTIVE" ? "Doctor review" : "Reviews"}{e.review_count ? ` (${e.review_count})` : ""}</Button>
+                      : null}
+                    {canWrite && <>
                       {e.status === "ACTIVE" && <Button onClick={() => setStatus(e, "COMPLETED")}>Complete</Button>}
                       {e.status === "COMPLETED" && <Button onClick={() => setStatus(e, "ACTIVE")}>Reopen</Button>}
-                      {e.status !== "CANCELLED" && <Button variant="danger" onClick={() => setStatus(e, "CANCELLED")}>Cancel</Button>}
-                    </span>
-                  )}
+                      {e.status !== "CANCELLED" && e.status !== "STOPPED" && <Button variant="danger" onClick={() => setStatus(e, "CANCELLED")}>Cancel</Button>}
+                    </>}
+                  </span>
                 </div>
+                {e.last_review && (
+                  <p className="m-0 mt-1.5 text-sm text-ink-2">
+                    Last doctor review: day {e.last_review.day_number}, {fmtDateTime(e.last_review.reviewed_at)}{e.last_review.reviewed_by_name ? ` · ${e.last_review.reviewed_by_name}` : ""} — <b className="text-ink">{DECISION[e.last_review.decision]}</b>, tolerance {TOLERANCE[e.last_review.tolerance].toLowerCase()}
+                  </p>
+                )}
+                {reviewing === e.enrolment_id && (
+                  <ProgrammeReviewPanel enrolment={e} canReview={canReview && e.status === "ACTIVE"} onSaved={() => { reload(); onBooked(); }} />
+                )}
                 {e.status !== "CANCELLED" && (
                   <div className="mt-2">
                     <div className="h-2 overflow-hidden rounded-full bg-hover" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${e.name} attended`}>
@@ -322,5 +337,130 @@ function ProgrammesCard({ patientId, canWrite, therapists, nonce, onBooked }: { 
         </div>
       )}
     </Card>
+  );
+}
+
+const TOLERANCE = { GOOD: "Good", FAIR: "Fair", POOR: "Poor" } as const;
+const DECISION = { CONTINUE: "Continue as planned", MODIFY: "Modify the programme", STOP: "Stop the programme" } as const;
+type ChangeRow = { key: number; type: "STOP_THERAPY" | "REPLACE_THERAPY" | "ADD_THERAPY"; treatment: string; with: string; fromDate: string; toDate: string; startTime: string; durationMinutes: string };
+const newChange = (key: number): ChangeRow => ({ key, type: "STOP_THERAPY", treatment: "", with: "", fromDate: "", toDate: "", startTime: "", durationMinutes: "60" });
+
+/** What a review changed, in words. */
+function changeText(c: ProgrammeReview["changes"][number]) {
+  const n = `${c.sessions} session${c.sessions === 1 ? "" : "s"}`;
+  if (c.type === "STOP_THERAPY") return `Stopped ${c.treatment} (${n} cancelled)`;
+  if (c.type === "REPLACE_THERAPY") return `${c.treatment} replaced by ${c.with} (${n})`;
+  if (c.type === "ADD_THERAPY") return `Added ${c.treatment} ${fmtDate(c.fromDate!)} – ${fmtDate(c.toDate!)} at ${c.startTime} (${n})`;
+  return `Programme stopped (${n} cancelled)`;
+}
+
+/** The doctor's review of a running programme: therapies still to come, the review form, and earlier reviews. */
+function ProgrammeReviewPanel({ enrolment, canReview, onSaved }: { enrolment: ProgrammeEnrolment; canReview: boolean; onSaved: () => void }) {
+  const toast = useToast();
+  const { data, reload } = useFetch<{ remaining: ProgrammeRemaining[]; reviews: ProgrammeReview[] }>(`/api/patient-programmes/${enrolment.enrolment_id}/reviews`);
+  const { data: therapies } = useFetch<{ treatment_id: string; name: string }[]>(canReview ? "/api/treatment-master" : null);
+  const [f, setF] = useState({ tolerance: "", progress: "", decision: "" });
+  const [changes, setChanges] = useState<ChangeRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const patch = (key: number, v: Partial<ChangeRow>) => setChanges(all => all.map(c => (c.key === key ? { ...c, ...v } : c)));
+  const remaining = data?.remaining ?? [];
+  const listId = `therapies-${enrolment.enrolment_id}`;
+
+  async function save() {
+    if (!f.tolerance) return toast("Choose how the patient tolerates the therapies");
+    if (f.progress.trim().length < 3) return toast("Write how the patient is progressing");
+    if (!f.decision) return toast("Choose continue, modify or stop");
+    if (f.decision === "MODIFY" && !changes.length) return toast("Add at least one change");
+    if (f.decision === "STOP" && !window.confirm(`Stop "${enrolment.name}"? Every session still to come is cancelled.`)) return;
+    setBusy(true);
+    try {
+      await api(`/api/patient-programmes/${enrolment.enrolment_id}/reviews`, { body: {
+        ...f, changes: f.decision === "MODIFY" ? changes.map(c => ({ ...c, durationMinutes: Number(c.durationMinutes) })) : [],
+      } });
+      toast(f.decision === "STOP" ? "Programme stopped" : f.decision === "MODIFY" ? "Review saved; programme changed" : "Review saved");
+      setF({ tolerance: "", progress: "", decision: "" });
+      setChanges([]);
+      reload();
+      onSaved();
+    } catch (e) {
+      toast(errMsg(e));
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="mt-3 rounded-xl border border-line bg-subtle p-4">
+      <b className="text-sm">Still to come</b>
+      {!data ? <p className="m-0 mt-1 text-sm text-muted">Loading…</p> : remaining.length ? (
+        <ul className="m-0 mt-1 list-none p-0 text-sm text-ink-2">
+          {remaining.map(r => <li key={r.treatment_name}><b className="text-ink">{r.treatment_name}</b> · {r.planned} session{r.planned === 1 ? "" : "s"} · {fmtDate(r.next_date)}{r.last_date !== r.next_date ? ` – ${fmtDate(r.last_date)}` : ""}</li>)}
+        </ul>
+      ) : <p className="m-0 mt-1 text-sm text-muted">No sessions planned from today.</p>}
+
+      {canReview && (
+        <div className="mt-4">
+          <Grid cols={2}>
+            <SelectField label="Tolerance*" value={f.tolerance ? TOLERANCE[f.tolerance as keyof typeof TOLERANCE] : ""} placeholder="Select…" options={Object.values(TOLERANCE)}
+              onChange={v => setF(s => ({ ...s, tolerance: (Object.keys(TOLERANCE) as (keyof typeof TOLERANCE)[]).find(k => TOLERANCE[k] === v) ?? "" }))} />
+            <SelectField label="Decision*" value={f.decision ? DECISION[f.decision as keyof typeof DECISION] : ""} placeholder="Select…" options={Object.values(DECISION)}
+              onChange={v => { const d = (Object.keys(DECISION) as (keyof typeof DECISION)[]).find(k => DECISION[k] === v) ?? ""; setF(s => ({ ...s, decision: d })); if (d === "MODIFY" && !changes.length) setChanges([newChange(0)]); }} />
+          </Grid>
+          <AreaField label="Progress*" value={f.progress} onChange={v => setF(s => ({ ...s, progress: v }))} placeholder="How the patient is responding, symptoms, any reaction to the therapies…" />
+          {f.decision === "MODIFY" && (
+            <div className="mb-3">
+              <datalist id={listId}>{(therapies ?? []).map(x => <option key={x.treatment_id} value={x.name} />)}</datalist>
+              {changes.map(c => (
+                <div key={c.key} className="mb-2 grid grid-cols-1 items-end gap-3 rounded-xl border border-line bg-white p-3 md:grid-cols-4">
+                  <Field label="Change">
+                    <Select value={c.type} onChange={e => patch(c.key, { type: e.target.value as ChangeRow["type"], treatment: "" })}>
+                      <option value="STOP_THERAPY">Stop a therapy</option>
+                      <option value="REPLACE_THERAPY">Replace a therapy</option>
+                      <option value="ADD_THERAPY">Add a therapy</option>
+                    </Select>
+                  </Field>
+                  {c.type === "ADD_THERAPY" ? <>
+                    <Field label="Therapy"><Input list={listId} value={c.treatment} onChange={e => patch(c.key, { treatment: e.target.value })} placeholder="Therapy name" /></Field>
+                    <TextField label="From" type="date" value={c.fromDate} onChange={v => patch(c.key, { fromDate: v, toDate: c.toDate || v })} />
+                    <TextField label="To" type="date" value={c.toDate} onChange={v => patch(c.key, { toDate: v })} />
+                    <TextField label="Start time" type="time" value={c.startTime} onChange={v => patch(c.key, { startTime: v })} />
+                    <TextField label="Minutes" type="number" min={5} max={600} value={c.durationMinutes} onChange={v => patch(c.key, { durationMinutes: v })} />
+                  </> : <>
+                    <Field label="Therapy">
+                      <Select value={c.treatment} onChange={e => patch(c.key, { treatment: e.target.value })}>
+                        <option value="">Choose…</option>
+                        {remaining.map(r => <option key={r.treatment_name} value={r.treatment_name}>{r.treatment_name} ({r.planned})</option>)}
+                      </Select>
+                    </Field>
+                    {c.type === "REPLACE_THERAPY" && <Field label="Give instead"><Input list={listId} value={c.with} onChange={e => patch(c.key, { with: e.target.value })} placeholder="Therapy name" /></Field>}
+                  </>}
+                  <div><Button onClick={() => setChanges(all => all.filter(x => x.key !== c.key))}>Remove</Button></div>
+                </div>
+              ))}
+              <Button onClick={() => setChanges(all => [...all, newChange(Math.max(-1, ...all.map(x => x.key)) + 1)])}>+ Another change</Button>
+            </div>
+          )}
+          <Button variant={f.decision === "STOP" ? "danger" : "primary"} disabled={busy} onClick={save}>{busy ? "Saving…" : f.decision === "STOP" ? "Save review and stop programme" : "Save review"}</Button>
+        </div>
+      )}
+
+      {!!data?.reviews.length && (
+        <div className="mt-4">
+          <b className="text-sm">Doctor reviews</b>
+          <ul className="m-0 mt-1 list-none divide-y divide-line p-0">
+            {data.reviews.map(r => (
+              <li key={r.review_id} className="py-2 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <b className="text-ink">Day {r.day_number}</b>
+                  <span className="text-muted">{fmtDateTime(r.reviewed_at)}{r.reviewed_by_name ? ` · ${r.reviewed_by_name}` : ""}</span>
+                  <Pill tone={r.decision === "STOP" ? "red" : r.decision === "MODIFY" ? "amber" : "green"}>{DECISION[r.decision]}</Pill>
+                  <Pill tone={r.tolerance === "POOR" ? "red" : r.tolerance === "FAIR" ? "amber" : "gray"}>Tolerance {TOLERANCE[r.tolerance].toLowerCase()}</Pill>
+                </div>
+                <p className="m-0 mt-1 whitespace-pre-wrap text-ink-2">{r.progress}</p>
+                {r.changes.length > 0 && <ul className="m-0 mt-1 list-disc pl-5 text-ink-2">{r.changes.map((c, i) => <li key={i}>{changeText(c)}</li>)}</ul>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

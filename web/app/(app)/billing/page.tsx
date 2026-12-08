@@ -8,7 +8,8 @@ import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDate, fmtDateTime, money } from "@/lib/format";
 import { useToast } from "@/lib/toast";
 import { usePatientData } from "@/lib/use-patient-data";
-import type { Billable, BillingAccount, BillingCatalog, BillingItem, CatalogItem, InvoiceParty, InvoiceRow, InvoiceSettings, InvoiceSummary, PayMethod, Receipt } from "@/lib/types";
+import type { Billable, BillingAccount, BillingCatalog, BillingItem, CatalogItem, InvoiceParty, InvoiceRow, InvoiceSettings, InvoiceSummary, PatientDeposits, PayMethod, Receipt } from "@/lib/types";
+import { RefundRequests } from "@/components/refund-requests";
 import { useFetch } from "@/lib/use-fetch";
 import { usePatient } from "@/lib/patient";
 import { printInvoice } from "@/lib/print";
@@ -22,9 +23,9 @@ const BASE_CATEGORIES = ["Consultation", "Treatment", "Therapy", "Pharmacy", "Ot
 const UNITS = ["kom", "Sat", "usluga", "pak", "ml", "gr"];
 const TONE = { OPEN: "amber", PAID: "green", VOID: "gray" } as const;
 const METHODS: [PayMethod, string][] = [["CASH", "Cash"], ["CARD", "Card"], ["BANK", "Bank transfer"], ["OTHER", "Other"]];
-const METHOD_LABEL = Object.fromEntries(METHODS) as Record<PayMethod, string>;
-/** What a payment or refund dialog needs to know about the invoice. */
-interface MoneyTarget { id: string; invoice_number: string; kind: "PAYMENT" | "REFUND"; max: number }
+const METHOD_LABEL = { ...Object.fromEntries(METHODS), DEPOSIT: "From deposit" } as Record<PayMethod | "DEPOSIT", string>;
+/** What a payment, refund or pay-from-deposit dialog needs to know about the invoice. */
+interface MoneyTarget { id: string; invoice_number: string; kind: "PAYMENT" | "REFUND" | "FROM_DEPOSIT"; max: number }
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const vatOf = (v: number | null | undefined): Vat => (v === null || v === undefined ? "EXEMPT" : (String(v) as Vat));
 
@@ -155,6 +156,10 @@ function Billing() {
   const [receiptsNonce, setReceiptsNonce] = useState(0);
   const paidOf = (a: BillingAccount) => round2(Number(a.paid ?? 0) - Number(a.refunded ?? 0));
   const owedOf = (a: BillingAccount) => round2(Number(a.total) - paidOf(a));
+  // The patient's deposit at this location; what is not held back for a requested return can pay invoices.
+  const [moneyNonce, setMoneyNonce] = useState(0);
+  const { data: deposits } = useFetch<PatientDeposits>(patient && can("billing.read") ? `/api/patients/${patient.patient_id}/deposits?n=${moneyNonce}` : null);
+  const depositFree = round2((deposits?.balance ?? 0) - (deposits?.pendingReturns ?? 0));
 
   // The form always ends with one empty line ready for typing; filling it in makes it a real line and a new empty one appears.
   const lines = [...rows, newRow()];
@@ -318,6 +323,9 @@ function Billing() {
         </Card>
       )}
 
+      {patient && can("billing.read") && <DepositsCard patientId={patient.patient_id} data={deposits} onChanged={() => setMoneyNonce(n => n + 1)} />}
+      {patient && <RefundRequests patientId={patient.patient_id} nonce={moneyNonce} hideWhenEmpty onChanged={() => { setMoneyNonce(n => n + 1); setReceiptsNonce(n => n + 1); reload(); }} />}
+
       <Card title="Invoices">
         {error ? <Empty>Could not load: {error}</Empty> : loading ? <Empty>Loading…</Empty> : !data?.accounts.length ? <Empty>No invoices.</Empty> : data.accounts.map(a => {
           const items = data.items.filter(i => i.account_id === a.id);
@@ -339,7 +347,8 @@ function Billing() {
                   {can("billing.write") && a.status === "OPEN" && (owedOf(a) > 0
                     ? <Button variant="primary" onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "PAYMENT", max: owedOf(a) })}>Take payment</Button>
                     : <Button variant="primary" onClick={() => setStatus(a, "PAID")}>Mark paid</Button>)}
-                  {can("billing.refund") && paidOf(a) > 0 && <Button onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "REFUND", max: paidOf(a) })}>Refund</Button>}
+                  {can("billing.write") && a.status === "OPEN" && owedOf(a) > 0 && depositFree > 0 && <Button onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "FROM_DEPOSIT", max: Math.min(owedOf(a), depositFree) })}>Pay from deposit</Button>}
+                  {can("billing.write") && paidOf(a) > 0 && <Button onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "REFUND", max: paidOf(a) })}>Request refund</Button>}
                   {can("billing.write") && a.status === "OPEN" && <Button variant="danger" onClick={() => setStatus(a, "VOID")}>Void</Button>}
                   {can("billing.write") && a.status !== "OPEN" && <Button onClick={() => setStatus(a, "OPEN")}>Reopen</Button>}
                 </span>
@@ -366,8 +375,91 @@ function Billing() {
         })}
       </Card>
       <FiscalModal invoice={fiscalFor} onClose={() => setFiscalFor(null)} onSaved={() => { setFiscalFor(null); reload(); }} />
-      <MoneyModal target={payFor} onClose={() => setPayFor(null)} onSaved={() => { setPayFor(null); setReceiptsNonce(n => n + 1); reload(); }} />
+      <MoneyModal target={payFor} onClose={() => setPayFor(null)} onSaved={() => { setPayFor(null); setReceiptsNonce(n => n + 1); setMoneyNonce(n => n + 1); reload(); }} />
     </>
+  );
+}
+
+const ENTRY_LABEL = { DEPOSIT: "Deposit received", APPLIED: "Used on invoice", RETURNED: "Returned to patient" } as const;
+
+/** The patient's deposit (money paid in advance) at this location: balance, taking one, asking to return it, history. */
+function DepositsCard({ patientId, data, onChanged }: { patientId: string; data: PatientDeposits | null; onChanged: () => void }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const [mode, setMode] = useState<"take" | "return" | null>(null);
+  const [f, setF] = useState({ amount: "", method: "CASH" as PayMethod, reference: "", note: "" });
+  const [busy, setBusy] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const free = round2((data?.balance ?? 0) - (data?.pendingReturns ?? 0));
+  if (!data) return null;
+  if (!data.entries.length && !can("billing.write")) return null;
+
+  async function save() {
+    const n = Number(f.amount);
+    if (!(n > 0)) return toast("Enter the amount");
+    if (mode === "return" && !f.note.trim()) return toast("Give the reason for returning the deposit");
+    if (mode === "return" && n > free + 0.004) return toast(`At most ${money(free)} can be returned`);
+    setBusy(true);
+    try {
+      if (mode === "take") {
+        const r = await api<{ entry: { entry_number: string } }>(`/api/patients/${patientId}/deposits`, { body: { amount: n, method: f.method, reference: f.reference || undefined, note: f.note || undefined } });
+        toast(`Deposit received · ${r.entry.entry_number}`);
+      } else {
+        await api(`/api/patients/${patientId}/deposits/return`, { body: { amount: n, method: f.method, reference: f.reference || undefined, reason: f.note } });
+        toast("Return requested · another person must approve it");
+      }
+      setMode(null);
+      setF({ amount: "", method: "CASH", reference: "", note: "" });
+      onChanged();
+    } catch (e) {
+      toast(errMsg(e));
+    } finally { setBusy(false); }
+  }
+
+  const entries = showAll ? data.entries : data.entries.slice(0, 5);
+  return (
+    <Card title="Deposit" aside={
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-ink-2">Balance <b className="text-base text-ink">{money(data.balance)}</b></span>
+        {data.pendingReturns > 0 && <Pill tone="amber">{money(data.pendingReturns)} return waiting</Pill>}
+        {can("billing.write") && <Button variant="primary" onClick={() => setMode(m => (m === "take" ? null : "take"))}>Take deposit</Button>}
+        {can("billing.write") && free > 0 && <Button onClick={() => { setMode(m => (m === "return" ? null : "return")); setF(s => ({ ...s, amount: String(free) })); }}>Return deposit</Button>}
+      </span>}>
+      <p className="m-0 mb-2 text-sm text-muted">Money paid in advance at this location. Use it on an invoice with <b>Pay from deposit</b>.</p>
+      {mode && (
+        <div className="mb-3 rounded-xl border border-line bg-subtle p-3">
+          <Grid cols={4}>
+            <TextField label={mode === "take" ? "Amount received *" : "Amount to return *"} type="number" min={0} step="0.01" value={f.amount} onChange={v => setF(s => ({ ...s, amount: v }))} />
+            <Field label={mode === "take" ? "Paid by" : "Paid back by"}>
+              <Select value={f.method} onChange={e => setF(s => ({ ...s, method: e.target.value as PayMethod }))}>
+                {METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </Select>
+            </Field>
+            <TextField label="Reference" value={f.reference} onChange={v => setF(s => ({ ...s, reference: v }))} placeholder="Optional" maxLength={200} />
+            <TextField label={mode === "take" ? "Note" : "Reason *"} value={f.note} onChange={v => setF(s => ({ ...s, note: v }))} placeholder={mode === "take" ? "e.g. Advance for 7-day retreat" : "e.g. Treatment ended early"} maxLength={500} />
+          </Grid>
+          {mode === "return" && <p className="m-0 mb-2 text-sm text-muted">The return is paid only after another person approves it.</p>}
+          <div className="flex gap-2">
+            <Button variant="primary" disabled={busy} onClick={save}>{busy ? "Saving…" : mode === "take" ? "Record deposit" : "Request return"}</Button>
+            <Button onClick={() => setMode(null)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      {data.entries.length ? (
+        <div className="text-sm">
+          {entries.map(e => (
+            <div key={e.entry_id} className="flex justify-between gap-3 border-b border-line py-1.5 last:border-0">
+              <span>
+                <span className="font-medium">{ENTRY_LABEL[e.kind]}</span>{" "}
+                <span className="text-muted">· {e.entry_number ?? e.receipt_number ?? ""}{e.invoice_number ? ` · ${e.invoice_number}` : ""} · {fmtDateTime(e.created_at)}{e.method ? ` · ${METHOD_LABEL[e.method]}` : ""}{e.created_by_name ? ` · ${e.created_by_name}` : ""}{e.note ? ` · ${e.note}` : ""}</span>
+              </span>
+              <span className={e.kind === "DEPOSIT" ? "" : "text-red-600"}>{e.kind === "DEPOSIT" ? "+" : "−"}{money(e.amount)}</span>
+            </div>
+          ))}
+          {data.entries.length > 5 && <button type="button" className="mt-1 text-sm font-medium text-brand hover:underline" onClick={() => setShowAll(v => !v)}>{showAll ? "Show fewer" : `Show all ${data.entries.length}`}</button>}
+        </div>
+      ) : <p className="m-0 text-sm text-muted">No deposit.</p>}
+    </Card>
   );
 }
 
@@ -392,10 +484,12 @@ function Receipts({ accountId, nonce }: { accountId: string; nonce: number }) {
 
 /** Takes a payment (part or all of what is owed) or pays money back (Finance), each with a receipt number. */
 function MoneyModal({ target, onClose, onSaved }: { target: MoneyTarget | null; onClose: () => void; onSaved: () => void }) {
-  const refund = target?.kind === "REFUND";
+  const refund = target?.kind === "REFUND", fromDeposit = target?.kind === "FROM_DEPOSIT";
   return (
-    <Modal open={target !== null} onClose={onClose} title={`${refund ? "Refund on" : "Payment for"} ${target?.invoice_number ?? ""}`}
-      description={refund ? `At most ${money(target?.max)} can be paid back. The refund gets its own receipt number.` : `Still owed: ${money(target?.max)}. A part payment leaves the invoice open.`}>
+    <Modal open={target !== null} onClose={onClose} title={`${refund ? "Request a refund on" : fromDeposit ? "Pay from deposit:" : "Payment for"} ${target?.invoice_number ?? ""}`}
+      description={refund ? `At most ${money(target?.max)} can be paid back. Another person (Finance or a Manager) must approve it before the money is paid.`
+        : fromDeposit ? `Up to ${money(target?.max)} can be taken from the patient's deposit. It gets a receipt number.`
+        : `Still owed: ${money(target?.max)}. A part payment leaves the invoice open.`}>
       {target && <MoneyForm key={target.id + target.kind} target={target} onCancel={onClose} onSaved={onSaved} />}
     </Modal>
   );
@@ -403,7 +497,7 @@ function MoneyModal({ target, onClose, onSaved }: { target: MoneyTarget | null; 
 
 function MoneyForm({ target, onCancel, onSaved }: { target: MoneyTarget; onCancel: () => void; onSaved: () => void }) {
   const toast = useToast();
-  const refund = target.kind === "REFUND";
+  const refund = target.kind === "REFUND", fromDeposit = target.kind === "FROM_DEPOSIT";
   const [amount, setAmount] = useState(String(target.max));
   const [method, setMethod] = useState<PayMethod>("CASH");
   const [reference, setReference] = useState("");
@@ -416,8 +510,13 @@ function MoneyForm({ target, onCancel, onSaved }: { target: MoneyTarget; onCance
     if (refund && !reason.trim()) return toast("Give the reason for the refund");
     setBusy(true);
     try {
-      const r = await api<{ receipt: Receipt }>(`/api/billing/${target.id}/${refund ? "refunds" : "payments"}`, { method: "POST", body: { amount: n, method, reference: reference || undefined, reason: reason || undefined } });
-      toast(`${refund ? "Refund" : "Payment"} recorded · receipt ${r.receipt.receipt_number}`);
+      if (refund) {
+        await api(`/api/billing/${target.id}/refunds`, { method: "POST", body: { amount: n, method, reference: reference || undefined, reason } });
+        toast("Refund requested · another person must approve it");
+      } else {
+        const r = await api<{ receipt: Receipt }>(`/api/billing/${target.id}/${fromDeposit ? "apply-deposit" : "payments"}`, { method: "POST", body: { amount: n, method, reference: reference || undefined } });
+        toast(`${fromDeposit ? "Paid from deposit" : "Payment recorded"} · receipt ${r.receipt.receipt_number}`);
+      }
       onSaved();
     } catch (e) {
       toast(errMsg(e));
@@ -428,18 +527,18 @@ function MoneyForm({ target, onCancel, onSaved }: { target: MoneyTarget; onCance
   return (
     <>
       <Grid cols={2}>
-        <TextField label={refund ? "Amount to pay back" : "Amount received"} type="number" min={0} step="0.01" value={amount} onChange={setAmount} />
-        <Field label={refund ? "Paid back by" : "Paid by"}>
+        <TextField label={refund ? "Amount to pay back" : fromDeposit ? "Amount from deposit" : "Amount received"} type="number" min={0} step="0.01" value={amount} onChange={setAmount} />
+        {!fromDeposit && <Field label={refund ? "Paid back by" : "Paid by"}>
           <Select value={method} onChange={e => setMethod(e.target.value as PayMethod)}>
             {METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </Select>
-        </Field>
+        </Field>}
       </Grid>
-      <TextField label="Reference (card slip, transfer no.)" value={reference} onChange={setReference} placeholder="Optional" maxLength={200} />
+      {!fromDeposit && <TextField label="Reference (card slip, transfer no.)" value={reference} onChange={setReference} placeholder="Optional" maxLength={200} />}
       {refund && <AreaField label="Reason for the refund *" value={reason} onChange={setReason} maxLength={500} />}
       <div className="mt-3 flex justify-end gap-2">
         <Button onClick={onCancel}>Cancel</Button>
-        <Button variant={refund ? "danger" : "primary"} onClick={save} disabled={busy}>{busy ? "Saving…" : refund ? "Record refund" : "Record payment"}</Button>
+        <Button variant={refund ? "danger" : "primary"} onClick={save} disabled={busy}>{busy ? "Saving…" : refund ? "Request refund" : fromDeposit ? "Pay from deposit" : "Record payment"}</Button>
       </div>
     </>
   );

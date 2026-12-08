@@ -54,7 +54,8 @@ export const PERMISSIONS = {
   // administration (Super Admin only: it is granted every permission)
   'integration.manage': ['MANAGER'],
   // money back to a patient (Finance; Super Admin has every permission)
-  'billing.refund': ['FINANCE'],
+  // Approves money paid back (refunds, deposit returns); the request comes from someone else with billing.write.
+  'billing.refund': ['FINANCE', 'MANAGER'],
   // management dashboard and reports: revenue, receipts, utilisation, programmes, outcomes, KPIs
   'reports.read': ['MANAGER', 'FINANCE', 'MEDICAL_DIRECTOR'],
   'users.manage': [],

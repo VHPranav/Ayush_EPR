@@ -41,7 +41,7 @@ export function registerReports({ app, pool, auth, audit }) {
            FROM patient_programmes e JOIN programmes pr ON pr.programme_id=e.programme_id
           WHERE e.location_id=$1 AND e.status<>'CANCELLED' AND e.start_date BETWEEN $2 AND $3 GROUP BY pr.name ORDER BY 2 DESC, 1`),
       // Programmes running in the period: their status and how many of their sessions were attended.
-      q(`SELECT count(*)::int AS enrolments, count(*) FILTER (WHERE e.status='COMPLETED')::int AS completed, count(*) FILTER (WHERE e.status='CANCELLED')::int AS cancelled,
+      q(`SELECT count(*)::int AS enrolments, count(*) FILTER (WHERE e.status='COMPLETED')::int AS completed, count(*) FILTER (WHERE e.status='CANCELLED')::int AS cancelled, count(*) FILTER (WHERE e.status='STOPPED')::int AS stopped,
                 count(*) FILTER (WHERE e.status='ACTIVE')::int AS active,
                 COALESCE(sum(s.done),0)::int AS sessions_done, COALESCE(sum(s.missed),0)::int AS sessions_missed, COALESCE(sum(s.total),0)::int AS sessions_total
            FROM patient_programmes e LEFT JOIN LATERAL (
@@ -108,7 +108,7 @@ export function registerReports({ app, pool, auth, audit }) {
       days,
       revenue: { invoiced: round(revenue[0].invoiced), received: round(revenue[0].received) },
       programmes: { sales: programmes, sold: programmes.reduce((n, r) => n + r.sold, 0), revenue: round(programmes.reduce((n, r) => n + r.revenue, 0)),
-        running: ps.enrolments, completed: ps.completed, cancelled: ps.cancelled, active: ps.active,
+        running: ps.enrolments, completed: ps.completed, cancelled: ps.cancelled, stopped: ps.stopped, active: ps.active,
         sessionsDone: ps.sessions_done, sessionsMissed: ps.sessions_missed, sessionsTotal: ps.sessions_total,
         attendanceRate: ps.sessions_done + ps.sessions_missed ? round((ps.sessions_done / (ps.sessions_done + ps.sessions_missed)) * 100, 1) : null },
       pharmacy: { ...pharmacy[0], value: round(pharmacy[0].value), invoiced: round(pharmacy[0].invoiced) },

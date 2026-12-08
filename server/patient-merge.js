@@ -22,6 +22,7 @@ const LABELS = {
   patient_alerts: 'Red flags', patient_problems: 'Problems', investigations: 'Investigations', referrals: 'Referrals',
   care_plans: 'Care plans', exam_results: 'Exam results', medication_reconciliation: 'Medication reconciliation',
   medication_administration: 'Medication given', patient_contacts: 'Contacts', patient_privacy: 'Privacy preferences', portal_links: 'Portal links',
+  programme_reviews: 'Programme reviews', deposit_entries: 'Deposits', refund_requests: 'Refund requests',
 };
 
 /** Every table with a patient_id that references patients, read from the database so new modules are always included. */

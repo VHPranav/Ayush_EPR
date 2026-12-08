@@ -154,9 +154,18 @@ export interface ProgrammeItem { item_id?: string; treatment_name: string; day_f
 export interface Programme { programme_id: string; name: string; description: string | null; days: number; price: string | number | null; active: boolean; items: ProgrammeItem[] }
 /** A patient enrolled in a programme, with attendance counted from its sessions. */
 export interface ProgrammeEnrolment {
-  enrolment_id: string; programme_id: string | null; name: string; start_date: string; end_date: string; price: string | number | null; status: "ACTIVE" | "COMPLETED" | "CANCELLED"; notes: string | null;
+  enrolment_id: string; programme_id: string | null; name: string; start_date: string; end_date: string; price: string | number | null; status: "ACTIVE" | "COMPLETED" | "CANCELLED" | "STOPPED"; notes: string | null;
   total: number; completed: number; missed: number; planned: number; without_room: number;
+  review_count?: number;
+  last_review?: { reviewed_at: string; decision: ProgrammeReview["decision"]; tolerance: ProgrammeReview["tolerance"]; day_number: number; reviewed_by_name: string | null } | null;
 }
+/** A doctor review of a running programme (GET /api/patient-programmes/:id/reviews). */
+export interface ProgrammeReview {
+  review_id: string; day_number: number; tolerance: "GOOD" | "FAIR" | "POOR"; progress: string; decision: "CONTINUE" | "MODIFY" | "STOP";
+  changes: { type: "STOP_THERAPY" | "REPLACE_THERAPY" | "ADD_THERAPY" | "STOP_PROGRAMME"; treatment?: string; with?: string; fromDate?: string; toDate?: string; startTime?: string; sessions: number }[];
+  reviewed_at: string; reviewed_by_name: string | null;
+}
+export interface ProgrammeRemaining { treatment_name: string; planned: number; next_date: string; last_date: string; start_time: string | null }
 export interface PatientDocument {
   id: string; document_type: string; file_name: string; uploaded_at: string;
   mime_type?: string | null; title?: string | null; report_date?: string | null; uploaded_by_name?: string | null;
@@ -188,7 +197,7 @@ export interface StockItem {
   stock_id: string;
   medicine_name: string; form: string | null; strength?: string | null; batch_no: string | null; expiry_date: string | null;
   quantity: number | string; unit: string | null; reorder_level: number | string; supplier?: string | null; location?: string | null;
-  sale_price?: number | string | null;
+  sale_price?: number | string | null; purchase_price?: number | string | null;
   low_stock?: boolean; expired?: boolean;
 }
 export interface TreatmentMaster {
@@ -207,13 +216,24 @@ export interface InvoiceRow { id: string; invoice_number: string; account_date: 
 export type PayMethod = "CASH" | "CARD" | "BANK" | "OTHER";
 /** A payment received or money paid back against an invoice. */
 export interface Receipt {
-  receipt_id: string; receipt_number: string; kind: "PAYMENT" | "REFUND"; amount: number | string; method: PayMethod; reference: string | null; reason: string | null;
+  receipt_id: string; receipt_number: string; kind: "PAYMENT" | "REFUND" | "DEPOSIT" | "DEPOSIT_RETURN"; amount: number | string; method: PayMethod | "DEPOSIT"; reference: string | null; reason: string | null;
   received_at: string; created_by_name?: string | null; invoice_number?: string; patient_name?: string; uhid?: string;
 }
-export interface DailyReceipts { date: string; receipts: Receipt[]; totals: { payments: number; refunds: number; net: number; byMethod: Record<PayMethod, { payments: number; refunds: number }> } }
+export interface DailyReceipts { date: string; receipts: Receipt[]; totals: { payments: number; refunds: number; net: number; byMethod: Record<PayMethod, { payments: number; refunds: number }>; deposits?: { received: number; returned: number; applied: number } } }
 export interface FinanceSummary {
   from: string; to: string; invoices: number; invoiced: number; discounts: number; tax: number; received: number; refunded: number; refund_count: number; net: number;
-  owed: { invoices: number; owed: number }; categories: { category: string; amount: number; quantity: number }[]; months: { month: string; invoiced: number; received: number }[]; methods: { method: PayMethod; net: number }[];
+  deposits_received?: number; deposits_returned?: number; deposits_applied?: number; deposits_held?: number;
+  owed: { invoices: number; owed: number }; categories: { category: string; amount: number; quantity: number }[];
+  /** Income per service (invoice lines grouped by description and category), largest first. */
+  services?: { service: string; category: string; invoices: number; quantity: number; amount: number }[];
+  months: { month: string; invoiced: number; received: number }[]; methods: { method: PayMethod; net: number }[];
+}
+/** Money still owed on open invoices, grouped by days since the invoice date (Finance → Money owed). */
+export interface FinanceAgeing {
+  buckets: { key: string; label: string; count: number; amount: number }[];
+  invoices: { id: string; invoice_number: string | null; account_date: string; due_date: string | null; total: number; balance: number; days: number; overdue_days: number; bucket: string; patient_id: string; patient_name: string; uhid: string }[];
+  total: number;
+  overdue: number;
 }
 export interface InvoiceSummary { open_count: number; open_total: number | string; invoiced_month: number | string; paid_month: number | string }
 export interface AuditEntry { details?: Record<string, unknown> | null; ip_address?: string | null; audit_id?: number; event_time: string; action: string; table_name: string | null; record_id: string | null; username?: string | null; display_name?: string | null }
@@ -237,6 +257,18 @@ export interface ManagedUser {
 export interface CalAppt {
   appointment_id: string; patient_id: string; appointment_at: string; duration_minutes: number; type: string | null; reason: string | null;
   status: string; provider_user: string | null; provider_name: string | null; name: string; uhid: string;
+  /** Set when booked with "repeat"; the rest of the series can be deleted together. */
+  series_id?: string | null;
+  /** "waflo" when booked online: it can be cancelled but not deleted. */
+  external_source?: string | null;
+  /** Present when this calendar item is a meeting or lunch rather than a patient appointment. */
+  block?: CalendarBlock;
+}
+
+/** Time on the calendar that is not a patient visit: a meeting or lunch for one person, or the whole clinic (no provider). */
+export interface CalendarBlock {
+  block_id: string; kind: "MEETING" | "LUNCH"; title: string | null; provider_user: string | null; provider_name: string | null;
+  starts_at: string; duration_minutes: number; series_id: string | null; note: string | null; created_at: string; created_by_name: string | null;
 }
 
 /** A pair of records that look like the same person (Duplicate patients page). */
@@ -271,4 +303,18 @@ export interface StockAdjustment {
   adjustment_id: string; stock_id: string; change: string; quantity_before: string; quantity_after: string;
   reason: string; note: string | null; created_at: string; created_by_name: string | null;
   medicine_name: string; form: string | null; strength: string | null; batch_no: string | null; unit: string | null;
+}
+
+/** One entry of a patient's deposit (advance payment) at a location. */
+export interface DepositEntry {
+  entry_id: string; entry_number: string | null; kind: "DEPOSIT" | "APPLIED" | "RETURNED"; amount: number | string; method: PayMethod | null;
+  reference: string | null; note: string | null; created_at: string; created_by_name: string | null; invoice_number: string | null; receipt_number: string | null;
+}
+export interface PatientDeposits { balance: number; pendingReturns: number; entries: DepositEntry[] }
+/** Money to be paid back (a refund on an invoice or a deposit return), waiting for or decided by a second person. */
+export interface RefundRequest {
+  request_id: string; kind: "INVOICE_REFUND" | "DEPOSIT_RETURN"; account_id: string | null; invoice_number: string | null; patient_id: string; patient_name: string; uhid: string;
+  amount: number | string; method: PayMethod; reference: string | null; reason: string; status: "REQUESTED" | "APPROVED" | "REJECTED" | "CANCELLED";
+  requested_by: string; requested_by_name: string | null; requested_at: string; decided_by_name: string | null; decided_at: string | null; decision_note: string | null;
+  receipt_number: string | null; deposit_entry_number: string | null;
 }

@@ -18,7 +18,7 @@ interface Kpis {
   newPatients: number;
   days: { date: string; appointments: number; sessions: number; patients: number }[];
   revenue: { invoiced: number; received: number };
-  programmes: { sales: { name: string; sold: number; revenue: number }[]; sold: number; revenue: number; running: number; completed: number; cancelled: number; active: number; sessionsDone: number; sessionsMissed: number; sessionsTotal: number; attendanceRate: number | null };
+  programmes: { sales: { name: string; sold: number; revenue: number }[]; sold: number; revenue: number; running: number; completed: number; cancelled: number; stopped?: number; active: number; sessionsDone: number; sessionsMissed: number; sessionsTotal: number; attendanceRate: number | null };
   pharmacy: { prescriptions: number; units: number; value: number; invoiced: number };
   outstanding: { invoices: number; owed: number; overdue: number };
   therapists: Utilisation[];
@@ -133,6 +133,7 @@ function Report({ d }: { d: Kpis }) {
             <Pill tone="amber">{d.programmes.active} active</Pill>
             <Pill tone="green">{d.programmes.completed} completed</Pill>
             {d.programmes.cancelled > 0 && <Pill tone="gray">{d.programmes.cancelled} cancelled</Pill>}
+            {(d.programmes.stopped ?? 0) > 0 && <Pill tone="gray">{d.programmes.stopped} stopped by doctor</Pill>}
             {d.programmes.sessionsMissed > 0 && <Pill tone="red">{d.programmes.sessionsMissed} sessions missed</Pill>}
           </div>
         </Card>

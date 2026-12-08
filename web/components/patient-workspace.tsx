@@ -362,6 +362,8 @@ function patientHistory(p: Patient): HistoryItem[] {
     if (r.section === "INITIAL_EXAM") { if (examListed) continue; examListed = true; }
     if (r.section === "NOTE") items.push({ key: `r${r.record_id}`, at: r.created_at, title: `Clinical note · ${r.payload?.type ?? "Note"}`, detail: r.author_name, href: "/notes" });
     else if (r.section === "INITIAL_EXAM") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Initial exam", detail: r.author_name, status: { label: "Completed", tone: "done" }, href: "/exam" });
+    // What the patient filled in on the tablet: the answers are at the top of the Doctor page.
+    else if (r.section === "INTAKE_FORM") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Intake form (tablet)", detail: String((r.payload as Record<string, unknown> | null)?.diagnosis || "") || "Filled in by the patient", status: { label: "Received", tone: "done" }, href: "/doctor" });
     else if (r.section === "INTEGRATED_CLINICAL_ASSESSMENT") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Doctor's assessment", detail: r.author_name, status: r.signed_at ? { label: "Signed", tone: "done" } : undefined, href: "/doctor" });
   }
   return items.sort((x, y) => +new Date(y.at) - +new Date(x.at));

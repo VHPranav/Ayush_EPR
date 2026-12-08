@@ -115,6 +115,13 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
   return (
     <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
       {!canWrite && <ViewOnly what="the initial exam" />}
+      {/* No exam yet but the patient filled in the tablet form: point to it, so nobody types it in again. */}
+      {canWrite && intake && !latest && !dirty && (
+        <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl bg-brand-soft px-5 py-4 text-sm text-ink">
+          <span className="min-w-0 flex-1">The patient filled in the intake form on the tablet ({fmtDateTime(intake.created_at)}). Their answers are on the Doctor page; you can copy them into this exam.</span>
+          <Button variant="primary" onClick={prefill}><Wand2 size={16} /> Fill from intake form</Button>
+        </div>
+      )}
       <Card
         title={`Exam · ${fmtDate(new Date().toISOString().slice(0, 10))}`}
         aside={canWrite && intake ? <Button onClick={prefill}><Wand2 size={16} /> Fill from intake form</Button> : undefined}

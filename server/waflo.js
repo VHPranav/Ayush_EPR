@@ -37,6 +37,7 @@ const slots = async (db,id,from,to,ignore=null) => {
  AND NOT EXISTS(SELECT 1 FROM doctor_hours h WHERE h.doctor_id=times.doctor_id AND h.is_break AND h.weekday=extract(dow FROM t) AND h.starts<(t+make_interval(mins=>slot_minutes))::time AND h.ends>t::time)
  AND NOT EXISTS(SELECT 1 FROM doctor_leave l WHERE l.doctor_id=times.doctor_id AND l.starts<end_at AND l.ends>start_at)
  AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.appointment_id IS DISTINCT FROM $4::uuid AND a.provider_user=times.doctor_id AND a.status='SCHEDULED' AND a.appointment_at<end_at AND a.appointment_at+make_interval(mins=>duration_minutes)>start_at)
+ AND NOT EXISTS(SELECT 1 FROM calendar_blocks b WHERE (b.provider_user=times.doctor_id OR (b.provider_user IS NULL AND b.location_id IN (SELECT ul.location_id FROM user_locations ul WHERE ul.user_id=times.doctor_id))) AND b.starts_at<end_at AND b.starts_at+make_interval(mins=>b.duration_minutes)>start_at)
  ORDER BY start_at`,[uuid(id),from,to,ignore]);
  return result.rows;
 };

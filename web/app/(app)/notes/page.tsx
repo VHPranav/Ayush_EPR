@@ -7,11 +7,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
+import { useFetch } from "@/lib/use-fetch";
 import type { ClinicalRecord } from "@/lib/types";
 import { Button, Card, Empty, Field, Input, PageHead, Pill, RequirePatient, Select, Textarea, ViewOnly } from "@/components/ui";
 
@@ -118,11 +119,16 @@ function Context({ notes }: { notes: ClinicalRecord[] }) {
 
 function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone: () => void }) {
   const { patient, refresh, markDirty } = usePatient();
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const toast = useToast();
   const router = useRouter();
   const canWrite = can("clinical.write");
   const canBook = can("appointments.write");
+  const { data: providers } = useFetch<{ user_id: string; display_name: string }[]>(canBook && !editing ? "/api/providers" : null);
+  // The follow-up is with the doctor writing the note unless they choose someone else.
+  const [withWhom, setWithWhom] = useState<string | null>(null);
+  const provider = withWhom ?? (providers?.some(p => p.user_id === user?.id) ? user!.id : "");
+  const [minutes, setMinutes] = useState("30");
   const [n, setN] = useState<Note>(() => (editing ? fromRecord(editing) : blank()));
   const [time, setTime] = useState("10:00");
   const [book, setBook] = useState(canBook);
@@ -149,8 +155,16 @@ function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone:
       let booked = "";
       if (!editing && book && canBook && n.followUp) {
         try {
-          await api(`/api/patients/${patient!.patient_id}/appointments`, { body: { appointmentAt: new Date(`${n.followUp}T${time || "10:00"}`).toISOString(), type: "FOLLOW-UP", reason: n.type === "Consultation" ? "Follow-up after consultation" : "Follow-up" } });
-          booked = ` · follow-up booked for ${fmtDate(n.followUp)} ${time}`;
+          const body = { appointmentAt: new Date(`${n.followUp}T${time || "10:00"}`).toISOString(), durationMinutes: Number(minutes), providerUser: provider || null, type: "FOLLOW-UP", reason: n.type === "Consultation" ? "Follow-up after consultation" : "Follow-up" };
+          const url = `/api/patients/${patient!.patient_id}/appointments`;
+          try {
+            await api(url, { body });
+          } catch (e) {
+            // Double-booked: ask, as the calendar does.
+            if (!(e instanceof ApiError && e.status === 409 && window.confirm(e.message))) throw e;
+            await api(url, { body: { ...body, confirmClash: true } });
+          }
+          booked = ` · follow-up booked for ${fmtDate(n.followUp)} ${time} (${minutes} min)`;
         } catch (e) {
           booked = `, but the follow-up was not booked: ${errMsg(e)}`;
         }
@@ -212,6 +226,10 @@ function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone:
         {!editing && canBook && n.followUp && (
           <>
             <div className="w-32"><Field label="Time"><Input type="time" value={time} onChange={e => setTime(e.target.value)} /></Field></div>
+            <div className="w-32"><Field label="Length"><Select value={minutes} onChange={e => setMinutes(e.target.value)}>{[15, 30, 45, 60, 75, 90, 120].map(m => <option key={m} value={m}>{m} min</option>)}</Select></Field></div>
+            {!!providers?.length && (
+              <div className="w-56"><Field label="With"><Select value={provider} onChange={e => setWithWhom(e.target.value)}><option value="">Any available</option>{providers.map(p => <option key={p.user_id} value={p.user_id}>{p.display_name}</option>)}</Select></Field></div>
+            )}
             <label className="mb-4 flex cursor-pointer items-center gap-2 text-sm text-ink-2">
               <input type="checkbox" checked={book} onChange={e => setBook(e.target.checked)} className="h-4 w-4 accent-brand" />
               Book it in Appointments

@@ -27,7 +27,8 @@ function readLine(l, i) {
   if ([unitCost, salePrice, reorder].some(v => v !== null && !(Number.isFinite(v) && v >= 0))) return `${n}: prices and reorder level cannot be negative`;
   if (l.expiryDate && !DATE.test(String(l.expiryDate))) return `${n}: expiry date is not valid`;
   if (l.stockId && !isUuid(l.stockId)) return `${n}: unknown stock batch`;
-  return { name, form: text(l.form, 80), strength: text(l.strength, 80), batch: text(l.batchNo, 80), expiry: l.expiryDate || null, quantity, unit: text(l.unit, 30),
+  if (l.poItemId && !isUuid(l.poItemId)) return `${n}: unknown order line`;
+  return { poItemId: l.poItemId || null, name, form: text(l.form, 80), strength: text(l.strength, 80), batch: text(l.batchNo, 80), expiry: l.expiryDate || null, quantity, unit: text(l.unit, 30),
     unitCost, salePrice, reorder, stockId: l.stockId || null };
 }
 
@@ -73,7 +74,7 @@ export function registerPurchases({ app, pool, auth, audit }) {
   app.get('/api/purchases', auth, requirePerm('pharmacy.read'), async (req, res) => {
     const from = DATE.test(String(req.query.from)) ? req.query.from : '1900-01-01', to = DATE.test(String(req.query.to)) ? req.query.to : '2999-12-31';
     const { rows } = await pool.query(
-      `SELECT p.*, s.name AS supplier_name, u.display_name AS created_by_name,
+      `SELECT p.*, s.name AS supplier_name, u.display_name AS created_by_name, (SELECT po_number FROM purchase_orders o WHERE o.po_id=p.po_id) AS po_number,
               COALESCE((SELECT json_agg(i ORDER BY i.medicine_name) FROM purchase_items i WHERE i.purchase_id=p.purchase_id), '[]'::json) AS items
          FROM purchases p LEFT JOIN suppliers s ON s.supplier_id=p.supplier_id LEFT JOIN users u ON u.user_id=p.created_by
         WHERE p.location_id=$1 AND p.purchase_date BETWEEN $2 AND $3 ORDER BY p.purchase_date DESC, p.created_at DESC LIMIT 300`, [req.auth.location_id, from, to]);
@@ -100,14 +101,34 @@ export function registerPurchases({ app, pool, auth, audit }) {
       lines.push(r);
     }
     const loc = req.auth.location_id;
+    // Received against a purchase order: the order's supplier, and each order line can take at most what is outstanding.
+    let po = null, poLines = new Map();
+    if (b.purchaseOrderId) {
+      po = isUuid(b.purchaseOrderId) ? (await c.query('SELECT * FROM purchase_orders WHERE po_id=$1 FOR UPDATE', [b.purchaseOrderId])).rows[0] : null;
+      if (!po || po.location_id !== loc) return res.status(400).json({ error: 'Purchase order not found at this location' });
+      if (!['ORDERED', 'PARTLY_RECEIVED'].includes(po.status)) return res.status(409).json({ error: `Purchase order ${po.po_number} is ${po.status.toLowerCase().replace('_', ' ')}` });
+      if (supplier && supplier.supplier_id !== po.supplier_id) return res.status(400).json({ error: 'The supplier is not the one on the purchase order' });
+      if (!supplier) supplier = (await c.query('SELECT * FROM suppliers WHERE supplier_id=$1', [po.supplier_id])).rows[0];
+      poLines = new Map((await c.query('SELECT * FROM purchase_order_items WHERE po_id=$1 FOR UPDATE', [po.po_id])).rows.map(r => [r.po_item_id, r]));
+      const taking = new Map();
+      for (const l of lines) {
+        if (!l.poItemId) continue;
+        const o = poLines.get(l.poItemId);
+        if (!o) return res.status(400).json({ error: `${l.name}: that line is not on purchase order ${po.po_number}` });
+        const total = (taking.get(l.poItemId) ?? 0) + l.quantity;
+        taking.set(l.poItemId, total);
+        const outstanding = Number(o.quantity) - Number(o.received_quantity);
+        if (total > outstanding + 1e-9) return res.status(400).json({ error: `${l.name}: only ${outstanding} still to receive on the order; record the extra as a separate line` });
+      }
+    } else if (lines.some(l => l.poItemId)) return res.status(400).json({ error: 'Choose the purchase order these lines belong to' });
     const year = Number(String(b.purchaseDate || new Date().toISOString()).slice(0, 4));
     const seq = (await c.query(`INSERT INTO purchase_year_sequence(year,last_number) VALUES($1,1)
       ON CONFLICT(year) DO UPDATE SET last_number=purchase_year_sequence.last_number+1 RETURNING last_number`, [year])).rows[0].last_number;
     const total = round2(lines.reduce((n, l) => n + l.quantity * (l.unitCost ?? 0), 0));
     const purchase = (await c.query(
-      `INSERT INTO purchases(purchase_number,supplier_id,location_id,purchase_date,supplier_reference,total,notes,created_by)
-       VALUES($1,$2,$3,COALESCE($4::date,CURRENT_DATE),$5,$6,$7,$8) RETURNING *`,
-      [`NAB ${seq}/${year}`, supplier?.supplier_id ?? null, loc, b.purchaseDate || null, text(b.supplierReference, 100), total, text(b.notes, 1000), req.auth.user_id])).rows[0];
+      `INSERT INTO purchases(purchase_number,supplier_id,location_id,purchase_date,supplier_reference,total,notes,created_by,po_id)
+       VALUES($1,$2,$3,COALESCE($4::date,CURRENT_DATE),$5,$6,$7,$8,$9) RETURNING *`,
+      [`NAB ${seq}/${year}`, supplier?.supplier_id ?? null, loc, b.purchaseDate || null, text(b.supplierReference, 100), total, text(b.notes, 1000), req.auth.user_id, po?.po_id ?? null])).rows[0];
     const received = [];
     for (const l of lines) {
       let batch = null;
@@ -133,13 +154,85 @@ export function registerPurchases({ app, pool, auth, audit }) {
           [l.name, l.form, l.strength, l.batch, l.expiry, l.quantity, l.unit, l.reorder, supplier?.name ?? null, supplier?.supplier_id ?? null, l.unitCost, l.salePrice, loc])).rows[0];
       }
       await c.query(
-        `INSERT INTO purchase_items(purchase_id,stock_id,medicine_name,form,batch_no,expiry_date,quantity,unit,unit_cost,sale_price,amount) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [purchase.purchase_id, batch.stock_id, batch.medicine_name, batch.form ?? l.form, batch.batch_no ?? l.batch, l.expiry, l.quantity, l.unit, l.unitCost, l.salePrice, round2(l.quantity * (l.unitCost ?? 0))]);
+        `INSERT INTO purchase_items(purchase_id,stock_id,medicine_name,form,batch_no,expiry_date,quantity,unit,unit_cost,sale_price,amount,po_item_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [purchase.purchase_id, batch.stock_id, batch.medicine_name, batch.form ?? l.form, batch.batch_no ?? l.batch, l.expiry, l.quantity, l.unit, l.unitCost, l.salePrice, round2(l.quantity * (l.unitCost ?? 0)), l.poItemId]);
+      if (l.poItemId) await c.query('UPDATE purchase_order_items SET received_quantity=received_quantity+$1 WHERE po_item_id=$2', [l.quantity, l.poItemId]);
       received.push({ stockId: batch.stock_id, medicine: l.name, batch: l.batch, quantity: l.quantity, inStock: Number(batch.quantity) });
     }
-    await log(c, req, 'RECEIVE_PURCHASE', 'purchases', purchase.purchase_id, { number: purchase.purchase_number, supplier: supplier?.name ?? null, lines: lines.length, total });
-    res.status(201).json({ purchase, received });
+    let poStatus = null;
+    if (po) {
+      const left = (await c.query('SELECT count(*) FILTER (WHERE received_quantity < quantity)::int AS open FROM purchase_order_items WHERE po_id=$1', [po.po_id])).rows[0].open;
+      poStatus = left ? 'PARTLY_RECEIVED' : 'RECEIVED';
+      await c.query('UPDATE purchase_orders SET status=$1 WHERE po_id=$2', [poStatus, po.po_id]);
+    }
+    await log(c, req, 'RECEIVE_PURCHASE', 'purchases', purchase.purchase_id, { number: purchase.purchase_number, supplier: supplier?.name ?? null, lines: lines.length, total, ...(po ? { purchaseOrder: po.po_number, orderStatus: poStatus } : {}) });
+    res.status(201).json({ purchase, received, purchaseOrderStatus: poStatus });
   }));
+
+  // ── Purchase orders ─────────────────────────────────────────────────────────
+  const PO_SELECT = `SELECT o.*, to_char(o.order_date,'YYYY-MM-DD') AS order_date, to_char(o.expected_date,'YYYY-MM-DD') AS expected_date,
+      s.name AS supplier_name, s.email AS supplier_email, s.phone AS supplier_phone, s.address AS supplier_address, s.tax_number AS supplier_tax_number,
+      u.display_name AS created_by_name, e.display_name AS ended_by_name,
+      COALESCE((SELECT json_agg(i ORDER BY i.sort_order) FROM purchase_order_items i WHERE i.po_id=o.po_id), '[]'::json) AS items,
+      COALESCE((SELECT json_agg(json_build_object('purchase_id',p.purchase_id,'purchase_number',p.purchase_number,'purchase_date',p.purchase_date) ORDER BY p.created_at)
+                  FROM purchases p WHERE p.po_id=o.po_id), '[]'::json) AS deliveries
+    FROM purchase_orders o JOIN suppliers s ON s.supplier_id=o.supplier_id LEFT JOIN users u ON u.user_id=o.created_by LEFT JOIN users e ON e.user_id=o.ended_by`;
+
+  // GET /api/purchase-orders?status=OPEN|ALL: this location's orders, newest first. OPEN = still expecting goods.
+  app.get('/api/purchase-orders', auth, requirePerm('pharmacy.read'), async (req, res) => {
+    const open = req.query.status !== 'ALL';
+    const { rows } = await pool.query(`${PO_SELECT} WHERE o.location_id=$1 ${open ? "AND o.status IN ('ORDERED','PARTLY_RECEIVED')" : ''}
+      ORDER BY o.order_date DESC, o.created_at DESC LIMIT 300`, [req.auth.location_id]);
+    res.json(rows);
+  });
+
+  // POST /api/purchase-orders { supplierId, orderDate?, expectedDate?, notes?, items: [{ medicineName, form, strength, quantity, unit, unitCost }] }
+  app.post('/api/purchase-orders', auth, requirePerm('pharmacy.write'), transactional(pool, async (req, res, c) => {
+    const b = req.body || {};
+    const supplier = isUuid(b.supplierId) ? (await c.query('SELECT * FROM suppliers WHERE supplier_id=$1 AND active', [b.supplierId])).rows[0] : null;
+    if (!supplier) return res.status(400).json({ error: 'Choose the supplier' });
+    for (const [k, label] of [['orderDate', 'Order date'], ['expectedDate', 'Expected date']])
+      if (b[k] && !DATE.test(String(b[k]))) return res.status(400).json({ error: `${label} is not valid` });
+    if (b.orderDate && b.expectedDate && b.expectedDate < b.orderDate) return res.status(400).json({ error: 'The expected date is before the order date' });
+    if (!Array.isArray(b.items) || !b.items.length) return res.status(400).json({ error: 'Add at least one medicine' });
+    if (b.items.length > 200) return res.status(400).json({ error: 'At most 200 lines per order' });
+    const items = [];
+    for (const [i, l] of b.items.entries()) {
+      const n = `Line ${i + 1}`, name = text(l?.medicineName, 200), quantity = num(l?.quantity), unitCost = num(l?.unitCost);
+      if (!name) return res.status(400).json({ error: `${n}: medicine name is required` });
+      if (!(quantity > 0) || quantity > 1e9) return res.status(400).json({ error: `${n}: quantity must be above 0` });
+      if (unitCost !== null && !(Number.isFinite(unitCost) && unitCost >= 0)) return res.status(400).json({ error: `${n}: cost cannot be negative` });
+      items.push({ name, form: text(l.form, 80), strength: text(l.strength, 80), quantity, unit: text(l.unit, 30), unitCost });
+    }
+    const year = Number(String(b.orderDate || new Date().toISOString()).slice(0, 4));
+    const seq = (await c.query(`INSERT INTO purchase_order_year_sequence(year,last_number) VALUES($1,1)
+      ON CONFLICT(year) DO UPDATE SET last_number=purchase_order_year_sequence.last_number+1 RETURNING last_number`, [year])).rows[0].last_number;
+    const total = round2(items.reduce((n, l) => n + l.quantity * (l.unitCost ?? 0), 0));
+    const po = (await c.query(`INSERT INTO purchase_orders(po_number,supplier_id,location_id,order_date,expected_date,total,notes,created_by)
+      VALUES($1,$2,$3,COALESCE($4::date,CURRENT_DATE),$5,$6,$7,$8) RETURNING po_id, po_number`,
+      [`PO ${seq}/${year}`, supplier.supplier_id, req.auth.location_id, b.orderDate || null, b.expectedDate || null, total, text(b.notes, 1000), req.auth.user_id])).rows[0];
+    for (const [i, l] of items.entries()) await c.query(
+      `INSERT INTO purchase_order_items(po_id,medicine_name,form,strength,quantity,unit,unit_cost,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [po.po_id, l.name, l.form, l.strength, l.quantity, l.unit, l.unitCost, i]);
+    await log(c, req, 'CREATE_PURCHASE_ORDER', 'purchase_orders', po.po_id, { number: po.po_number, supplier: supplier.name, lines: items.length, total });
+    res.status(201).json((await c.query(`${PO_SELECT} WHERE o.po_id=$1`, [po.po_id])).rows[0]);
+  }));
+
+  // POST /api/purchase-orders/:id/close { reason }: nothing more will come (partly received). /cancel: nothing was received.
+  for (const action of ['close', 'cancel']) {
+    app.post(`/api/purchase-orders/:id/${action}`, auth, requirePerm('pharmacy.write'), transactional(pool, async (req, res, c) => {
+      const reason = text(req.body?.reason, 500);
+      if (!reason) return res.status(400).json({ error: action === 'close' ? 'Say why the rest will not be received' : 'Say why the order is cancelled' });
+      const o = isUuid(req.params.id) ? (await c.query('SELECT * FROM purchase_orders WHERE po_id=$1 FOR UPDATE', [req.params.id])).rows[0] : null;
+      if (!o || o.location_id !== req.auth.location_id) return res.status(404).json({ error: 'Purchase order not found' });
+      if (action === 'cancel' && o.status !== 'ORDERED') return res.status(409).json({ error: o.status === 'PARTLY_RECEIVED' ? 'Part of this order was received: close it instead' : `This order is already ${o.status.toLowerCase().replace('_', ' ')}` });
+      if (action === 'close' && o.status !== 'PARTLY_RECEIVED') return res.status(409).json({ error: o.status === 'ORDERED' ? 'Nothing was received yet: cancel the order instead' : `This order is already ${o.status.toLowerCase().replace('_', ' ')}` });
+      const status = action === 'close' ? 'CLOSED' : 'CANCELLED';
+      await c.query('UPDATE purchase_orders SET status=$1, ended_by=$2, ended_at=now(), end_reason=$3 WHERE po_id=$4', [status, req.auth.user_id, reason, o.po_id]);
+      await log(c, req, action === 'close' ? 'CLOSE_PURCHASE_ORDER' : 'CANCEL_PURCHASE_ORDER', 'purchase_orders', o.po_id, { number: o.po_number, reason });
+      res.json((await c.query(`${PO_SELECT} WHERE o.po_id=$1`, [o.po_id])).rows[0]);
+    }));
+  }
 
   // GET /api/reports/pharmacy?from=&to=: stock value and expiry now, purchases and dispensing in the period.
   app.get('/api/reports/pharmacy', auth, requirePerm('pharmacy.read'), async (req, res) => {

@@ -69,7 +69,8 @@ const header = (title, source) => `# ${title}\n\n_Generated ${today} from ${sour
 // ---- Data dictionary --------------------------------------------------------------------------------------------------
 const TABLES = {
   allergies: 'Patient allergies and intolerances (shown as warnings).', app_settings: 'Clinic-wide settings stored as JSON by key (invoice details, review weeks…).',
-  appointment_changes: 'History of every change to an appointment (time, doctor, length, status), with who and why.', appointments: 'Booked visits per patient, location and doctor.',
+  appointment_changes: 'History of every change to an appointment (time, doctor, length, status), with who and why.', appointments: 'Booked visits per patient, location and doctor; series_id groups bookings made with repeat.',
+  calendar_blocks: 'Staff time on the calendar that is not a patient visit (meeting, lunch) for one doctor/therapist or the whole clinic; it blocks bookings and online slots.',
   assessment_scales: 'Scored scales used to track progress (pain, sleep, WHO-5…), with ranges.', audit_log: 'Append-only log of who read or changed what, when and from where.',
   billing_accounts: 'Invoices: number/series, status, totals, location.', billing_items: 'Lines of an invoice.', care_plans: 'Care plans and goals.',
   chart_changes: 'Correction history of patient demographics, allergies and problems.', clinical_notes: 'Older free-text notes (kept for history).',
@@ -86,6 +87,13 @@ const TABLES = {
   patient_privacy: 'Patient contact and data-sharing preferences (GDPR).', patient_problems: 'Problem list / diagnoses.', patient_programmes: 'Programmes and retreats sold to a patient.',
   portal_links: 'Private expiring links for the patient portal (only a hash of the token is stored).',
   patient_merges: 'Requests to merge a duplicate patient record into another, with reason, second-person approval and what moved.',
+  programme_reviews: 'Doctor reviews of a running programme: day, tolerance, progress, decision (continue, modify, stop) and the session changes it made. Append-only.',
+  purchase_orders: 'Orders to suppliers (PO n/year): supplier, dates, status from ordered to received, closed or cancelled with a reason.',
+  purchase_order_items: 'Lines of a purchase order: medicine, quantity ordered and quantity received so far.',
+  purchase_order_year_sequence: 'Last purchase order number used in each year.',
+  deposit_entries: 'Patient deposit money (append-only): deposits taken (DEP n/year), amounts used on invoices, and deposits paid back (DR n/year).',
+  refund_requests: 'Refunds and deposit returns waiting for a second person to approve; who asked, who decided and when.',
+  deposit_year_sequence: 'Last deposit and deposit-return number used in each year.',
   stock_adjustments: 'Append-only ledger of stock write-offs and corrections (expired, damaged, lost, returned, count corrections, batch edits) with reason, quantity before and after, and who made it.',
   patients: 'Registered patients (demographics). Not updated directly: changes go through corrections.', payments: 'Older payment records.',
   pharmacy_stock: 'Medicine batches in stock per location (expiry, quantity, supplier).', prescription_medicines: 'Medicines on a prescription.',

@@ -102,7 +102,10 @@ export function registerProgrammes({ app, pool, auth, audit }) {
               count(ts.id) FILTER (WHERE ts.status='COMPLETED')::int AS completed,
               count(ts.id) FILTER (WHERE ts.status='MISSED')::int AS missed,
               count(ts.id) FILTER (WHERE ts.status='PLANNED')::int AS planned,
-              count(ts.id) FILTER (WHERE ts.status='PLANNED' AND ts.room_id IS NULL)::int AS without_room
+              count(ts.id) FILTER (WHERE ts.status='PLANNED' AND ts.room_id IS NULL)::int AS without_room,
+              (SELECT count(*)::int FROM programme_reviews pr WHERE pr.enrolment_id=e.enrolment_id) AS review_count,
+              (SELECT json_build_object('reviewed_at',pr.reviewed_at,'decision',pr.decision,'tolerance',pr.tolerance,'day_number',pr.day_number,'reviewed_by_name',u.display_name)
+                 FROM programme_reviews pr LEFT JOIN users u ON u.user_id=pr.reviewed_by WHERE pr.enrolment_id=e.enrolment_id ORDER BY pr.reviewed_at DESC LIMIT 1) AS last_review
          FROM patient_programmes e JOIN locations l ON l.location_id=e.location_id LEFT JOIN treatment_sessions ts ON ts.enrolment_id=e.enrolment_id
         WHERE e.patient_id=$1 GROUP BY e.enrolment_id, l.name ORDER BY e.start_date DESC, e.created_at DESC`, [req.params.id]);
     await audit(req, 'VIEW_PATIENT_MODULE', 'patients', req.params.id, req.params.id, { module: 'programmes' });
@@ -166,11 +169,105 @@ export function registerProgrammes({ app, pool, auth, audit }) {
     if (!cur) return res.status(404).json({ error: 'Programme not found' });
     if (cur.location_id !== req.auth.location_id) return res.status(403).json({ error: 'This programme is at another location: switch to it to change the programme' });
     if (cur.status === 'CANCELLED') return res.status(409).json({ error: 'This programme was cancelled' });
+    if (cur.status === 'STOPPED') return res.status(409).json({ error: 'This programme was stopped by the doctor' });
     if (b.status === 'ACTIVE' && cur.status !== 'COMPLETED') return res.status(409).json({ error: 'Only a completed programme can be reopened' });
     const r = (await c.query('UPDATE patient_programmes SET status=$1, notes=COALESCE($2,notes) WHERE enrolment_id=$3 RETURNING *', [b.status, text(b.notes), cur.enrolment_id])).rows[0];
     let cancelled = 0;
     if (b.status === 'CANCELLED') cancelled = (await c.query("UPDATE treatment_sessions SET status='CANCELLED' WHERE enrolment_id=$1 AND status='PLANNED'", [cur.enrolment_id])).rowCount;
     await audit(req, 'UPDATE_PROGRAMME_ENROLMENT', 'patient_programmes', cur.enrolment_id, cur.patient_id, { status: b.status, cancelledSessions: cancelled });
     res.json({ ...r, cancelledSessions: cancelled });
+  }));
+
+  // ── Doctor review of a running programme ────────────────────────────────────
+  // Therapies still to come (planned, from today) and every review so far.
+  app.get('/api/patient-programmes/:id/reviews', auth, requirePerm('clinical.read'), async (req, res) => {
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Programme not found' });
+    const e = (await pool.query('SELECT enrolment_id, patient_id FROM patient_programmes WHERE enrolment_id=$1', [req.params.id])).rows[0];
+    if (!e) return res.status(404).json({ error: 'Programme not found' });
+    const [remaining, reviews] = await Promise.all([
+      pool.query(`SELECT treatment_name, count(*)::int AS planned, to_char(min(session_date),'YYYY-MM-DD') AS next_date, to_char(max(session_date),'YYYY-MM-DD') AS last_date,
+                         to_char(min(start_time),'HH24:MI') AS start_time
+                    FROM treatment_sessions WHERE enrolment_id=$1 AND status='PLANNED' AND session_date >= CURRENT_DATE
+                   GROUP BY treatment_name ORDER BY min(session_date), treatment_name`, [e.enrolment_id]),
+      pool.query(`SELECT r.*, u.display_name AS reviewed_by_name FROM programme_reviews r LEFT JOIN users u ON u.user_id=r.reviewed_by
+                   WHERE r.enrolment_id=$1 ORDER BY r.reviewed_at DESC`, [e.enrolment_id]),
+    ]);
+    await audit(req, 'VIEW_PATIENT_MODULE', 'patients', e.patient_id, e.patient_id, { module: 'programme reviews' });
+    res.json({ remaining: remaining.rows, reviews: reviews.rows });
+  });
+
+  // POST /api/patient-programmes/:id/reviews { tolerance, progress, decision, changes? }
+  //   decision CONTINUE: no change. STOP: every session still to come is cancelled and the programme is marked stopped.
+  //   MODIFY: changes, applied to sessions still planned from today on:
+  //     { type: 'STOP_THERAPY', treatment }                 cancel the remaining sessions of a therapy
+  //     { type: 'REPLACE_THERAPY', treatment, with }        give another therapy in the same slots
+  //     { type: 'ADD_THERAPY', treatment, fromDate, toDate, startTime, durationMinutes }   book new sessions (no room yet)
+  app.post('/api/patient-programmes/:id/reviews', auth, requirePerm('prescriptions.write'), transactional(pool, async (req, res, c) => {
+    const b = req.body || {};
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Programme not found' });
+    const e = (await c.query(`SELECT *, to_char(start_date,'YYYY-MM-DD') AS start_ymd, to_char(end_date,'YYYY-MM-DD') AS end_ymd,
+        (CURRENT_DATE - start_date + 1) AS day_number, to_char(CURRENT_DATE,'YYYY-MM-DD') AS today FROM patient_programmes WHERE enrolment_id=$1 FOR UPDATE`, [req.params.id])).rows[0];
+    if (!e) return res.status(404).json({ error: 'Programme not found' });
+    if (e.location_id !== req.auth.location_id) return res.status(403).json({ error: 'This programme is at another location: switch to it to review the programme' });
+    if (e.status !== 'ACTIVE') return res.status(409).json({ error: 'Only a running programme can be reviewed' });
+    if (!['GOOD', 'FAIR', 'POOR'].includes(b.tolerance)) return res.status(400).json({ error: 'Choose how the patient tolerates the therapies' });
+    const progress = text(b.progress, 4000);
+    if (!progress || progress.length < 3) return res.status(400).json({ error: 'Write how the patient is progressing' });
+    if (!['CONTINUE', 'MODIFY', 'STOP'].includes(b.decision)) return res.status(400).json({ error: 'Choose continue, modify or stop' });
+    const changes = b.decision === 'MODIFY' ? b.changes : [];
+    if (b.decision === 'MODIFY' && (!Array.isArray(changes) || !changes.length)) return res.status(400).json({ error: 'Add at least one change to the programme' });
+    if (changes.length > 20) return res.status(400).json({ error: 'At most 20 changes in one review' });
+
+    const FUTURE = `enrolment_id=$1 AND status='PLANNED' AND session_date >= CURRENT_DATE`;
+    const applied = [];
+    for (const [i, ch] of changes.entries()) {
+      const line = `Change ${i + 1}`;
+      const treatment = text(ch?.treatment, 200);
+      if (!treatment) return res.status(400).json({ error: `${line}: choose the therapy` });
+      if (ch.type === 'STOP_THERAPY' || ch.type === 'REPLACE_THERAPY') {
+        let r;
+        if (ch.type === 'STOP_THERAPY') {
+          r = await c.query(`UPDATE treatment_sessions SET status='CANCELLED' WHERE ${FUTURE} AND treatment_name=$2`, [e.enrolment_id, treatment]);
+        } else {
+          const replacement = text(ch.with, 200);
+          if (!replacement) return res.status(400).json({ error: `${line}: choose the therapy to give instead` });
+          if (replacement === treatment) return res.status(400).json({ error: `${line}: the new therapy is the same as the old one` });
+          r = await c.query(`UPDATE treatment_sessions SET treatment_name=$3 WHERE ${FUTURE} AND treatment_name=$2`, [e.enrolment_id, treatment, replacement]);
+          applied.push({ type: ch.type, treatment, with: replacement, sessions: r.rowCount });
+        }
+        if (!r.rowCount) return res.status(409).json({ error: `${line}: ${treatment} has no sessions still to come` });
+        if (ch.type === 'STOP_THERAPY') applied.push({ type: ch.type, treatment, sessions: r.rowCount });
+      } else if (ch.type === 'ADD_THERAPY') {
+        const { fromDate, toDate, startTime } = ch;
+        const duration = Number(ch.durationMinutes);
+        if (!DATE.test(fromDate || '') || !DATE.test(toDate || '') || toDate < fromDate) return res.status(400).json({ error: `${line}: give the first and last day` });
+        if (fromDate < e.today) return res.status(400).json({ error: `${line}: new sessions cannot start in the past` });
+        if (toDate > addDays(e.end_ymd, 30)) return res.status(400).json({ error: `${line}: new sessions can extend the programme by at most 30 days` });
+        if (!TIME.test(startTime || '')) return res.status(400).json({ error: `${line}: give a start time` });
+        if (!Number.isInteger(duration) || duration < 5 || duration > 600) return res.status(400).json({ error: `${line}: duration must be 5–600 minutes` });
+        if (toMin(startTime) + duration >= 24 * 60) return res.status(400).json({ error: `${line}: the therapy must end before midnight` });
+        let n = 0;
+        for (let d = fromDate; d <= toDate; d = addDays(d, 1)) {
+          await c.query(`INSERT INTO treatment_sessions(patient_id,session_date,start_time,end_time,practitioner_id,status,enrolment_id,treatment_name,location_id)
+                         VALUES($1,$2,$3,$4,$5,'PLANNED',$6,$7,$8)`,
+            [e.patient_id, d, startTime, toTime(toMin(startTime) + duration), req.auth.user_id, e.enrolment_id, treatment, e.location_id]);
+          n++;
+        }
+        if (toDate > e.end_ymd) await c.query('UPDATE patient_programmes SET end_date=$1 WHERE enrolment_id=$2', [toDate, e.enrolment_id]);
+        applied.push({ type: ch.type, treatment, fromDate, toDate, startTime, durationMinutes: duration, sessions: n });
+      } else return res.status(400).json({ error: `${line}: unknown change` });
+    }
+    let cancelled = 0;
+    if (b.decision === 'STOP') {
+      cancelled = (await c.query(`UPDATE treatment_sessions SET status='CANCELLED' WHERE ${FUTURE}`, [e.enrolment_id])).rowCount;
+      await c.query("UPDATE patient_programmes SET status='STOPPED' WHERE enrolment_id=$1", [e.enrolment_id]);
+      applied.push({ type: 'STOP_PROGRAMME', sessions: cancelled });
+    }
+    const dayNumber = Math.max(1, Number(e.day_number));
+    const r = (await c.query(`INSERT INTO programme_reviews(enrolment_id,patient_id,day_number,tolerance,progress,decision,changes,reviewed_by)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [e.enrolment_id, e.patient_id, dayNumber, b.tolerance, progress, b.decision, JSON.stringify(applied), req.auth.user_id])).rows[0];
+    await audit(req, 'REVIEW_PROGRAMME', 'patient_programmes', e.enrolment_id, e.patient_id, { programme: e.name, day: dayNumber, decision: b.decision, changes: applied });
+    res.status(201).json({ ...r, reviewed_by_name: req.auth.display_name ?? null });
   }));
 }

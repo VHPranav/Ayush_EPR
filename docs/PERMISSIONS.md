@@ -1,6 +1,6 @@
 # Permission matrix
 
-_Generated 2026-12-07 from `server/permissions.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-08 from `server/permissions.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 Super Administrator has every permission. A user with several roles has the union of their permissions. The API enforces these on every request; the web app hides what a user may not use.
 
@@ -39,7 +39,7 @@ Super Administrator has every permission. A user with several roles has the unio
 | `products.read` | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● |  |  | ● |  |
 | `products.write` | ● |  | ● | ● | ● |  |  |  |  |  | ● |  |  |  |  |
 | `integration.manage` | ● |  |  |  |  |  |  |  |  |  |  |  |  | ● |  |
-| `billing.refund` | ● |  |  |  |  |  |  |  |  |  |  |  | ● |  |  |
+| `billing.refund` | ● |  |  |  |  |  |  |  |  |  |  |  | ● | ● |  |
 | `reports.read` | ● | ● |  |  |  |  |  |  |  |  |  |  | ● | ● |  |
 | `users.manage` | ● |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | `audit.read` | ● | ● |  |  |  |  |  |  |  |  |  |  |  | ● | ● |
@@ -59,5 +59,5 @@ Super Administrator has every permission. A user with several roles has the unio
 - **PHARMACIST**: `patients.view`, `allergies.read`, `medrec.read`, `prescriptions.read`, `pharmacy.read`, `pharmacy.write`, `products.read`, `products.write`
 - **RECEPTION**: `patients.view`, `patients.register`, `patients.merge`, `allergies.read`, `allergies.write`, `documents.read`, `documents.write`, `intake.write`, `appointments.read`, `appointments.write`, `billing.read`, `billing.write`, `contacts.read`, `contacts.write`, `treatments.read`
 - **FINANCE**: `patients.view`, `billing.read`, `billing.write`, `billing.refund`, `reports.read`
-- **MANAGER**: `patients.view`, `patients.merge`, `patients.merge_approve`, `appointments.read`, `billing.read`, `billing.write`, `pharmacy.read`, `treatments.read`, `products.read`, `integration.manage`, `reports.read`, `audit.read`
+- **MANAGER**: `patients.view`, `patients.merge`, `patients.merge_approve`, `appointments.read`, `billing.read`, `billing.write`, `pharmacy.read`, `treatments.read`, `products.read`, `integration.manage`, `billing.refund`, `reports.read`, `audit.read`
 - **AUDITOR**: `audit.read`

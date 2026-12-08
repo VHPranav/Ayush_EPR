@@ -28,6 +28,7 @@ const READ_PERMS: [RegExp, Perm][] = [
   [/^\/api\/appointments\/[^/]+\/history$/, "appointments.read"],
   [/^\/api\/system\/health$/, "users.manage"],
   [/^\/api\/queue$/, "appointments.read"],
+  [/^\/api\/calendar-blocks$/, "appointments.read"],
   [/^\/api\/patient-merges(\/candidates|\/compare)?$/, "patients.merge"],
   [/^\/api\/patients\/[^/]+\/allergies$/, "allergies.read"],
   [/^\/api\/patients\/[^/]+\/medication-reconciliation$/, "medrec.read"],
@@ -51,12 +52,15 @@ const READ_PERMS: [RegExp, Perm][] = [
   [/^\/api\/pharmacy\/queue$/, "pharmacy.write"],
   [/^\/api\/users$/, "users.manage"],
   [/^\/api\/billing\/[^/]+\/receipts$/, "billing.read"],
+  [/^\/api\/patients\/[^/]+\/deposits$/, "billing.read"],
+  [/^\/api\/refund-requests$/, "billing.read"],
   [/^\/api\/finance\/daily$/, "billing.read"],
   [/^\/api\/finance\/summary$/, "reports.read"],
+  [/^\/api\/finance\/ageing$/, "reports.read"],
   [/^\/api\/(assessment-scales|settings\/reviews)$/, "clinical.read"],
   [/^\/api\/reviews\/due$/, "appointments.read"],
   [/^\/api\/reports\/kpis$/, "reports.read"],
-  [/^\/api\/(suppliers|purchases|reports\/pharmacy)$/, "pharmacy.read"],
+  [/^\/api\/(suppliers|purchases|purchase-orders|reports\/pharmacy)$/, "pharmacy.read"],
 ];
 
 const DEMO_LOCATION = { id: "demo-location", name: "Ayush Montenegro", code: "ME" };
@@ -98,6 +102,7 @@ export async function demoRequest<T>(path: string, method: string, body: unknown
     return d.summaries.filter(p => !q || [p.uhid, p.name, p.phone ?? ""].some(v => v.toLowerCase().includes(q))).slice(0, 100) as T;
   }
   if (["/api/providers", "/api/pharmacy/queue", "/api/pharmacy/adjustments", "/api/rooms", "/api/therapists", "/api/therapy-schedule", "/api/resource-blocks", "/api/programmes"].includes(route)) return [] as T;
+  if (route === "/api/calendar-blocks") return [] as T;
   if (route === "/api/appointments") {
     const from = new Date(url.searchParams.get("from") ?? 0).getTime(), to = new Date(url.searchParams.get("to") ?? 0).getTime();
     return d.followups.filter(a => { const t = new Date(a.appointment_at).getTime(); return t >= from && t < to; })
@@ -128,7 +133,8 @@ export async function demoRequest<T>(path: string, method: string, body: unknown
     return { summary: { open_count: open.length, open_total: sum(open), invoiced_month: sum(all.filter(b => b.status !== "VOID")), paid_month: sum(all.filter(b => b.status === "PAID")) }, invoices } as T;
   }
   if (route === "/api/users") return d.users as T;
-  if (/^\/api\/billing\/[^/]+\/receipts$/.test(route) || route === "/api/assessment-scales" || route === "/api/reviews/due") return [] as T;
+  if (/^\/api\/billing\/[^/]+\/receipts$/.test(route) || route === "/api/refund-requests" || route === "/api/assessment-scales" || route === "/api/reviews/due") return [] as T;
+  if (/^\/api\/patients\/[^/]+\/deposits$/.test(route)) return { balance: 0, pendingReturns: 0, entries: [] } as T;
   if (route === "/api/system/health") {
     return { checkedAt: new Date().toISOString(), api: { uptimeSeconds: 86400 * 3, node: "demo", memoryMb: 90, env: "demo" }, database: { version: "16", bytes: 14_000_000 },
       migrations: { count: 23, latest: "023_system_errors.sql", applied_at: null }, storage: { files: 0, bytes: 0 }, backups: null, sessions: { active: 1 },
@@ -141,7 +147,7 @@ export async function demoRequest<T>(path: string, method: string, body: unknown
   if (route === "/api/patient-merges") return { requests: [], labels: {} } as T;
   if (route === "/api/patient-merges/compare") throw new ApiError(DEMO_WRITE_MESSAGE, 400);
   if (route === "/api/settings/reviews")return { weeks: [2, 4, 12] } as T;
-  if (route === "/api/suppliers" || route === "/api/purchases") return [] as T;
+  if (route === "/api/suppliers" || route === "/api/purchases" || route === "/api/purchase-orders") return [] as T;
   if (route === "/api/reports/pharmacy") {
     return {
       from: url.searchParams.get("from"), to: url.searchParams.get("to"),
@@ -162,6 +168,10 @@ export async function demoRequest<T>(path: string, method: string, body: unknown
   if (route === "/api/finance/daily") {
     const zero = { payments: 0, refunds: 0 };
     return { date: url.searchParams.get("date"), receipts: [], totals: { payments: 0, refunds: 0, net: 0, byMethod: { CASH: zero, CARD: zero, BANK: zero, OTHER: zero } } } as T;
+  }
+  if (route === "/api/finance/ageing") {
+    const buckets = [["0-30", "0–30 days"], ["31-60", "31–60 days"], ["61-90", "61–90 days"], ["90+", "Over 90 days"]].map(([key, label]) => ({ key, label, count: 0, amount: 0 }));
+    return { buckets, invoices: [], total: 0, overdue: 0 } as T;
   }
   if (route === "/api/finance/summary") {
     const all = d.summaries.flatMap(p => d.billing[p.patient_id] ?? []).filter(b => b.status !== "VOID");

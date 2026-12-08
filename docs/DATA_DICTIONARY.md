@@ -1,6 +1,6 @@
 # Data dictionary
 
-_Generated 2026-12-07 from the database schema (migrations applied) by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-08 from the database schema (migrations applied) by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown in the clinic time zone); dates are calendar dates; money is `numeric(12,2)` in the clinic currency. PK = primary key, → = references.
 
@@ -9,15 +9,18 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 - [`allergies`](#allergies): Patient allergies and intolerances (shown as warnings).
 - [`app_settings`](#app_settings): Clinic-wide settings stored as JSON by key (invoice details, review weeks…).
 - [`appointment_changes`](#appointment_changes): History of every change to an appointment (time, doctor, length, status), with who and why.
-- [`appointments`](#appointments): Booked visits per patient, location and doctor.
+- [`appointments`](#appointments): Booked visits per patient, location and doctor; series_id groups bookings made with repeat.
 - [`assessment_scales`](#assessment_scales): Scored scales used to track progress (pain, sleep, WHO-5…), with ranges.
 - [`audit_log`](#audit_log): Append-only log of who read or changed what, when and from where.
 - [`billing_accounts`](#billing_accounts): Invoices: number/series, status, totals, location.
 - [`billing_items`](#billing_items): Lines of an invoice.
+- [`calendar_blocks`](#calendar_blocks): Staff time on the calendar that is not a patient visit (meeting, lunch) for one doctor/therapist or the whole clinic; it blocks bookings and online slots.
 - [`care_plans`](#care_plans): Care plans and goals.
 - [`chart_changes`](#chart_changes): Correction history of patient demographics, allergies and problems.
 - [`clinical_notes`](#clinical_notes): Older free-text notes (kept for history).
 - [`clinical_records`](#clinical_records): Signed clinical records: assessments, notes, vitals, with versions.
+- [`deposit_entries`](#deposit_entries): Patient deposit money (append-only): deposits taken (DEP n/year), amounts used on invoices, and deposits paid back (DR n/year).
+- [`deposit_year_sequence`](#deposit_year_sequence): Last deposit and deposit-return number used in each year.
 - [`discharge_summaries`](#discharge_summaries): Discharge summaries.
 - [`dispensing_items`](#dispensing_items): Batches and quantities handed over per prescription line (stock ledger).
 - [`doctor_availability`](#doctor_availability): Online-booking settings per doctor (speciality, fee).
@@ -57,13 +60,18 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 - [`prescription_treatments`](#prescription_treatments): Therapies on a prescription.
 - [`prescriptions`](#prescriptions): Prescriptions.
 - [`programme_items`](#programme_items): Contents of a programme.
+- [`programme_reviews`](#programme_reviews): Doctor reviews of a running programme: day, tolerance, progress, decision (continue, modify, stop) and the session changes it made. Append-only.
 - [`programmes`](#programmes): Retreats and treatment programmes.
 - [`purchase_items`](#purchase_items): Lines of a stock purchase (receipt from a supplier).
+- [`purchase_order_items`](#purchase_order_items): Lines of a purchase order: medicine, quantity ordered and quantity received so far.
+- [`purchase_order_year_sequence`](#purchase_order_year_sequence): Last purchase order number used in each year.
+- [`purchase_orders`](#purchase_orders): Orders to suppliers (PO n/year): supplier, dates, status from ordered to received, closed or cancelled with a reason.
 - [`purchase_year_sequence`](#purchase_year_sequence): Purchase number counter.
 - [`purchases`](#purchases): Stock purchases from suppliers.
 - [`receipt_year_sequence`](#receipt_year_sequence): Receipt number counter.
 - [`receipts`](#receipts): Payments and refunds received against invoices.
 - [`referrals`](#referrals): Referrals in and out.
+- [`refund_requests`](#refund_requests): Refunds and deposit returns waiting for a second person to approve; who asked, who decided and when.
 - [`resource_blocks`](#resource_blocks): Room/therapist blocks in the schedule.
 - [`review_points`](#review_points): Planned progress reviews (2/4/12 weeks…).
 - [`roles`](#roles): Staff roles.
@@ -129,7 +137,7 @@ History of every change to an appointment (time, doctor, length, status), with w
 
 ### appointments
 
-Booked visits per patient, location and doctor.
+Booked visits per patient, location and doctor; series_id groups bookings made with repeat.
 
 | Column | Type | Null | Default | Key |
 |---|---|---|---|---|
@@ -151,6 +159,7 @@ Booked visits per patient, location and doctor.
 | checked_in_at | timestamp with time zone | yes |  |  |
 | consultation_started_at | timestamp with time zone | yes |  |  |
 | completed_at | timestamp with time zone | yes |  |  |
+| series_id | uuid | yes |  |  |
 
 ### assessment_scales
 
@@ -242,6 +251,26 @@ Lines of an invoice.
 | vat_rate | numeric | yes |  |  |
 | vat_amount | numeric |  | 0 |  |
 
+### calendar_blocks
+
+Staff time on the calendar that is not a patient visit (meeting, lunch) for one doctor/therapist or the whole clinic; it blocks bookings and online slots.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| block_id | uuid |  | gen_random_uuid() | PK |
+| location_id | uuid |  | default_location_id() | → locations.location_id |
+| kind | text |  |  |  |
+| title | text | yes |  |  |
+| provider_user | uuid | yes |  | → users.user_id |
+| starts_at | timestamp with time zone |  |  |  |
+| duration_minutes | integer |  |  |  |
+| series_id | uuid | yes |  |  |
+| note | text | yes |  |  |
+| created_by | uuid | yes |  | → users.user_id |
+| created_at | timestamp with time zone |  | now() |  |
+| updated_by | uuid | yes |  | → users.user_id |
+| updated_at | timestamp with time zone | yes |  |  |
+
 ### care_plans
 
 Care plans and goals.
@@ -307,6 +336,35 @@ Signed clinical records: assessments, notes, vitals, with versions.
 | amended_from | uuid | yes |  | → clinical_records.record_id |
 | amendment_reason | text | yes |  |  |
 | signed_at | timestamp with time zone | yes |  |  |
+
+### deposit_entries
+
+Patient deposit money (append-only): deposits taken (DEP n/year), amounts used on invoices, and deposits paid back (DR n/year).
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| entry_id | uuid |  | gen_random_uuid() | PK |
+| entry_number | text | yes |  |  |
+| patient_id | uuid |  |  | → patients.patient_id |
+| location_id | uuid |  |  | → locations.location_id |
+| kind | text |  |  |  |
+| amount | numeric |  |  |  |
+| method | text | yes |  |  |
+| reference | text | yes |  |  |
+| note | text | yes |  |  |
+| account_id | uuid | yes |  | → billing_accounts.id |
+| receipt_id | uuid | yes |  | → receipts.receipt_id |
+| created_by | uuid | yes |  | → users.user_id |
+| created_at | timestamp with time zone |  | now() |  |
+
+### deposit_year_sequence
+
+Last deposit and deposit-return number used in each year.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| year | integer |  |  | PK |
+| last_number | integer |  | 0 |  |
 
 ### discharge_summaries
 
@@ -976,6 +1034,23 @@ Contents of a programme.
 | room_id | uuid | yes |  | → treatment_rooms.room_id |
 | sort_order | integer |  | 0 |  |
 
+### programme_reviews
+
+Doctor reviews of a running programme: day, tolerance, progress, decision (continue, modify, stop) and the session changes it made. Append-only.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| review_id | uuid |  | gen_random_uuid() | PK |
+| enrolment_id | uuid |  |  | → patient_programmes.enrolment_id |
+| patient_id | uuid |  |  | → patients.patient_id |
+| day_number | integer |  |  |  |
+| tolerance | text |  |  |  |
+| progress | text |  |  |  |
+| decision | text |  |  |  |
+| changes | jsonb |  | '[]'::jsonb |  |
+| reviewed_by | uuid |  |  | → users.user_id |
+| reviewed_at | timestamp with time zone |  | now() |  |
+
 ### programmes
 
 Retreats and treatment programmes.
@@ -1009,6 +1084,54 @@ Lines of a stock purchase (receipt from a supplier).
 | unit_cost | numeric | yes |  |  |
 | sale_price | numeric | yes |  |  |
 | amount | numeric |  | 0 |  |
+| po_item_id | uuid | yes |  | → purchase_order_items.po_item_id |
+
+### purchase_order_items
+
+Lines of a purchase order: medicine, quantity ordered and quantity received so far.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| po_item_id | uuid |  | gen_random_uuid() | PK |
+| po_id | uuid |  |  | → purchase_orders.po_id |
+| medicine_name | text |  |  |  |
+| form | text | yes |  |  |
+| strength | text | yes |  |  |
+| quantity | numeric |  |  |  |
+| unit | text | yes |  |  |
+| unit_cost | numeric | yes |  |  |
+| received_quantity | numeric |  | 0 |  |
+| sort_order | integer |  | 0 |  |
+
+### purchase_order_year_sequence
+
+Last purchase order number used in each year.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| year | integer |  |  | PK |
+| last_number | integer |  | 0 |  |
+
+### purchase_orders
+
+Orders to suppliers (PO n/year): supplier, dates, status from ordered to received, closed or cancelled with a reason.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| po_id | uuid |  | gen_random_uuid() | PK |
+| po_number | text |  |  |  |
+| supplier_id | uuid |  |  | → suppliers.supplier_id |
+| location_id | uuid |  |  | → locations.location_id |
+| order_date | date |  | CURRENT_DATE |  |
+| expected_date | date | yes |  |  |
+| status | text |  | 'ORDERED'::text |  |
+| total | numeric |  | 0 |  |
+| notes | text | yes |  |  |
+| created_by | uuid | yes |  | → users.user_id |
+| created_at | timestamp with time zone |  | now() |  |
+| ended_by | uuid | yes |  | → users.user_id |
+| ended_at | timestamp with time zone | yes |  |  |
+| end_reason | text | yes |  |  |
 
 ### purchase_year_sequence
 
@@ -1035,6 +1158,7 @@ Stock purchases from suppliers.
 | notes | text | yes |  |  |
 | created_by | uuid | yes |  | → users.user_id |
 | created_at | timestamp with time zone |  | now() |  |
+| po_id | uuid | yes |  | → purchase_orders.po_id |
 
 ### receipt_year_sequence
 
@@ -1083,6 +1207,30 @@ Referrals in and out.
 | followup_date | date | yes |  |  |
 | created_by | uuid | yes |  | → users.user_id |
 | created_at | timestamp with time zone | yes | now() |  |
+
+### refund_requests
+
+Refunds and deposit returns waiting for a second person to approve; who asked, who decided and when.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| request_id | uuid |  | gen_random_uuid() | PK |
+| kind | text |  |  |  |
+| account_id | uuid | yes |  | → billing_accounts.id |
+| patient_id | uuid |  |  | → patients.patient_id |
+| location_id | uuid |  |  | → locations.location_id |
+| amount | numeric |  |  |  |
+| method | text |  |  |  |
+| reference | text | yes |  |  |
+| reason | text |  |  |  |
+| status | text |  | 'REQUESTED'::text |  |
+| requested_by | uuid |  |  | → users.user_id |
+| requested_at | timestamp with time zone |  | now() |  |
+| decided_by | uuid | yes |  | → users.user_id |
+| decided_at | timestamp with time zone | yes |  |  |
+| decision_note | text | yes |  |  |
+| receipt_id | uuid | yes |  | → receipts.receipt_id |
+| deposit_entry_id | uuid | yes |  | → deposit_entries.entry_id |
 
 ### resource_blocks
 

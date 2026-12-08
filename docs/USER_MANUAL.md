@@ -34,11 +34,24 @@ in the audit log under your name, so never share your login.
 Before saving, the EPR looks for a patient already registered with the same phone (in any format) or email, the same
 name (with the same or no date of birth) or the same surname and date of birth, and asks first. Open the existing record
 if it is the same person.
-The **Intake form (tablet)** opens full screen so the patient can fill in their own details and history.
+The **Intake form (tablet)** opens full screen so the patient can fill in their own details and history. When several
+patients arrive together, use **Add to list** for each (new or existing patients), then **Hand over the tablet**: after
+one patient submits, the thank-you screen offers **Next patient's form** without the staff password; after the last form
+the tablet locks again. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
+Timeline; the Initial exam page offers **Fill from intake form**.
 
 **Appointments**: Calendar view (click + or a free slot to book with a doctor or a therapist; click an appointment for details) or List view (book for
-the open patient). In the list, **Complete** and **Cancel** change status; **History** shows every change to the
-appointment — moves, change of doctor, cancellations — with who made it and when ("Online booking sync" = changed by Waflo).
+the open patient). Types: New exam, Follow-up, Treatment, Consultation, and **Meeting** / **Lunch** for staff time (for one
+person, or the whole clinic when no one is chosen; patients cannot then be booked into it without a warning, and online
+booking does not offer it). Choose the **Length**; a 60-minute visit fills the whole hour. **Repeat** books every day or
+every weekday, a number of times. In Week and Day view, **drag** an appointment to another time or day (in Day view, to
+another doctor's column) and drag its **bottom edge** to make it longer or shorter; or open it and use **Edit / move**
+(date, time, length, doctor, type, reason). **No-show** marks a patient who did not come (struck through in red).
+**Delete** removes a booking made by mistake (with a repeated booking: only this one, or this and the following); a visit
+that took place, has an invoice, or was booked online cannot be deleted — cancel it instead. In the list, **Complete**,
+**No-show** and **Cancel** change status; **History** shows every change to the appointment — moves, change of doctor,
+cancellations — with who made it and when ("Online booking sync" = changed by Waflo). A follow-up booked from a clinical
+note now has a length and a doctor too.
 
 **Waiting room** (Front desk): today's patients at your location in four columns — Expected, Waiting, In consultation
 and Finished. When a patient arrives press **Check in** (they join the waiting list in arrival order, with the minutes
@@ -52,12 +65,22 @@ The Dashboard shows how many are waiting now. The same steps are available from 
 
 **Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it.
 - **Take payment** records a payment (cash, card, bank transfer…) and prints a receipt number (`R n/year`).
-- **Refund** (Finance role) records money returned (`RF n/year`).
+- **Request refund** (anyone who bills) asks for money to be paid back. Nothing is paid yet: the request waits in
+  **Refunds waiting for approval** until a second person (Finance or a Manager, never the one who asked) approves it.
+  Approval records the refund (`RF n/year`); **Reject** needs a reason; the person who asked can **Withdraw** it.
+- **Deposit** card: **Take deposit** records an advance payment (`DEP n/year`). **Pay from deposit** pays an open
+  invoice from the money held. **Return deposit** asks to pay unused money back; it needs a second person's approval
+  like a refund, and is numbered `DR n/year` when approved.
 - Invoice numbers follow the location's series (`PR 12/2026` main clinic, e.g. `PR-LDN 3/2026` London).
 - **Details** shows lines, payments and receipts; **Print** prints the invoice. Printing is recorded in the audit log.
 
 **Finance**: Daily receipts (what was taken today, by method — for the till close) and the Financial summary (invoiced,
-received, refunded, still owed) for a period. Both print.
+received, refunded, still owed) for a period. Both print. Deposits taken and returned count as cash in and out;
+invoices paid from a deposit are shown as "From deposit" and do not count twice. Refunds and deposit returns waiting
+for approval are listed at the top of Daily receipts. The Financial summary also shows **Income by service** (what each
+treatment, medicine or programme brought in during the period, with its share). **Money owed** lists every open invoice
+that is still not fully paid, oldest first, grouped by age (0–30, 31–60, 61–90 and over 90 days since the invoice
+date); click a group to see only those invoices, click a patient to open their billing, and **Print** the list.
 
 ## 4. Clinical work
 
@@ -70,6 +93,13 @@ received, refunded, still owed) for a period. Both print.
     the Patient record.
 - **Prescription**: medicines and therapies. The pharmacy sees it for dispensing; it can be printed.
 - **Therapy sessions**: record each session given.
+- **Retreats & programmes** (on Therapy sessions): enrol the patient in a programme, which books all its sessions.
+  While it runs, the doctor presses **Doctor review**: the therapies still to come are listed; record the tolerance
+  (good, fair, poor), the progress, and a decision — **Continue as planned**, **Modify the programme** (stop a therapy,
+  replace it with another in the same slots, or add a therapy for chosen days; the programme can be extended by up to
+  30 days) or **Stop the programme** (every session still to come is cancelled and the programme shows "Stopped by
+  doctor"). Changes apply only to sessions from today on. Each review is kept with the day of the programme and what it
+  changed, and cannot be edited; the last one shows on the programme.
 - **Clinical modules**: problems, outcomes, investigations, referrals, care plans.
 - **Progress & reviews**:
   - *Record scores* on the scales (pain 0–10, sleep, stress, WHO-5, weight, blood pressure…), choose the timepoint
@@ -108,8 +138,14 @@ Open the patient → More → **Red flags & privacy**.
   found in count, returned by patient (add); count correction or other (either way, with a note). Every adjustment,
   and every change of quantity made with **Edit**, is listed under **Adjustments** with who did it and the quantity
   before and after. Adjustments cannot be changed or deleted; correct a mistake with another adjustment.
+- **Orders**: a purchase order to a supplier (number `PO n/year`): choose the supplier, the expected delivery date and the
+  medicines with quantity and cost. **Add low-stock medicines** fills in every medicine at or below its reorder level,
+  enough to reach twice that level. **Print** gives the order to send to the supplier. An order is *Ordered*, then
+  *Partly received* or *Received* as deliveries come. **Close** a partly received order when the rest will not come, or
+  **Cancel** one that nothing was received for (both need a reason). **Receive** opens Purchases with the order filled in.
 - **Purchases**: record a delivery from a supplier (number `NAB n/year`); quantities are added to the batch, or a new
-  batch is created.
+  batch is created. Choose **Against purchase order** to fill in what is still outstanding on an order; change the
+  quantities to what actually arrived (never more than is outstanding — add any extra as a separate line).
 - **Suppliers**: the supplier list. **Report**: stock value, expiring soon, low stock, purchases and dispensing.
 
 ## 7. Dashboard and reports

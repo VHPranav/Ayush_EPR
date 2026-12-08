@@ -17,7 +17,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   UPLOAD_DOCUMENT: "Uploaded document", DOWNLOAD_DOCUMENT: "Downloaded document", VIEW_DOCUMENT: "Viewed document",
   UPDATE_PATIENT_FROM_INTAKE: "Filled details from intake form", VERIFY_PASSWORD_FAILURE: "Wrong password at tablet unlock",
   CREATE_APPOINTMENT: "Booked appointment", UPDATE_APPOINTMENT: "Changed appointment",
-  RESCHEDULE_APPOINTMENT: "Rescheduled appointment",
+  RESCHEDULE_APPOINTMENT: "Rescheduled appointment", DELETE_APPOINTMENT: "Deleted appointment",
+  CREATE_CALENDAR_BLOCK: "Added meeting / lunch to calendar", UPDATE_CALENDAR_BLOCK: "Changed meeting / lunch", DELETE_CALENDAR_BLOCK: "Deleted meeting / lunch",
   CREATE_INVOICE: "Created invoice", UPDATE_INVOICE_STATUS: "Changed invoice status",
   CREATE_HERBAL_PRODUCT: "Added herbal product", UPDATE_HERBAL_PRODUCT: "Edited herbal product", RETIRE_HERBAL_PRODUCT: "Removed herbal product",
   CREATE_SHIPPING_DOCUMENTS: "Made DHL documents", SET_PATIENT_NUMBER: "Set the next patient number", UPDATE_PRESCRIPTION_SETTINGS: "Changed prescription letterhead / advice", RECORD_FISCAL_INVOICE: "Recorded fiscal invoice codes", UPDATE_INVOICE_SETTINGS: "Changed invoice seller details",
@@ -31,7 +32,10 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   REQUEST_PATIENT_MERGE: "Asked to merge duplicate patients", MERGE_PATIENT: "Merged duplicate patient", MERGED_INTO_OTHER_RECORD: "Record merged into another",
   REJECT_PATIENT_MERGE: "Rejected patient merge", CANCEL_PATIENT_MERGE: "Cancelled patient merge request",
   // Payments
-  RECORD_PAYMENT: "Took payment", RECORD_REFUND: "Recorded refund", VIEW_DAILY_RECEIPTS: "Viewed daily receipts", VIEW_FINANCIAL_SUMMARY: "Viewed financial summary",
+  RECORD_PAYMENT: "Took payment", RECORD_REFUND: "Recorded refund",
+  RECEIVE_DEPOSIT: "Received deposit", APPLY_DEPOSIT: "Paid invoice from deposit", REQUEST_REFUND: "Requested refund",
+  REQUEST_DEPOSIT_RETURN: "Requested deposit return", APPROVE_REFUND: "Approved refund", APPROVE_DEPOSIT_RETURN: "Approved deposit return",
+  REJECT_REFUND: "Rejected refund request", CANCEL_REFUND_REQUEST: "Withdrew refund request", VIEW_DAILY_RECEIPTS: "Viewed daily receipts", VIEW_FINANCIAL_SUMMARY: "Viewed financial summary", VIEW_AGEING: "Viewed money owed by age",
   // Printing
   PRINT_INVOICE: "Printed invoice", PRINT_PRESCRIPTION: "Printed prescription", PRINT_LABELS: "Printed labels", PRINT_REPORT: "Printed report",
   PRINT_RECEIPTS: "Printed receipts", PRINT_DISCHARGE: "Printed discharge summary", PRINT_LETTER: "Printed letter", PRINT_DOCUMENT: "Printed document", PRINT_OTHER: "Printed",
@@ -40,14 +44,15 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   CREATE_PORTAL_LINK: "Created patient portal link", REVOKE_PORTAL_LINK: "Revoked patient portal link", PORTAL_VIEW: "Patient opened portal",
   // Programmes, rooms, sessions, reviews
   CREATE_PROGRAMME: "Added programme", UPDATE_PROGRAMME: "Edited programme", REMOVE_PROGRAMME: "Removed programme",
-  ENROL_PROGRAMME: "Booked patient on programme", UPDATE_PROGRAMME_ENROLMENT: "Changed patient programme", UPDATE_TREATMENT_SESSION: "Changed therapy session",
+  ENROL_PROGRAMME: "Booked patient on programme", UPDATE_PROGRAMME_ENROLMENT: "Changed patient programme", REVIEW_PROGRAMME: "Doctor reviewed programme", UPDATE_TREATMENT_SESSION: "Changed therapy session",
   CREATE_ROOM: "Added room", UPDATE_ROOM: "Edited room", REMOVE_ROOM: "Removed room", CREATE_RESOURCE_BLOCK: "Blocked room / therapist time",
   DELETE_RESOURCE_BLOCK: "Removed time block", VIEW_THERAPY_SCHEDULE: "Viewed room schedule",
   CREATE_SCALE: "Added assessment scale", UPDATE_SCALE: "Edited assessment scale", RETIRE_SCALE: "Retired assessment scale", RESTORE_SCALE: "Restored assessment scale",
   PLAN_REVIEWS: "Planned reviews", UPDATE_REVIEW: "Changed review", COMPLETE_REVIEW: "Completed review", UPDATE_REVIEW_SETTINGS: "Changed review settings",
   // Pharmacy purchasing
   CREATE_SUPPLIER: "Added supplier", UPDATE_SUPPLIER: "Edited supplier", RETIRE_SUPPLIER: "Removed supplier", RESTORE_SUPPLIER: "Restored supplier",
-  RECEIVE_PURCHASE: "Received purchase into stock", VIEW_PHARMACY_REPORT: "Viewed pharmacy report",
+  RECEIVE_PURCHASE: "Received purchase into stock", CREATE_PURCHASE_ORDER: "Created purchase order",
+  CLOSE_PURCHASE_ORDER: "Closed purchase order", CANCEL_PURCHASE_ORDER: "Cancelled purchase order", VIEW_PHARMACY_REPORT: "Viewed pharmacy report",
   // Locations and reports
   CREATE_LOCATION: "Added location", UPDATE_LOCATION: "Edited location", CLOSE_LOCATION: "Closed location", SET_LOCATION_PRICE: "Set location price",
   SET_USER_LOCATIONS: "Changed user's locations", SWITCH_LOCATION: "Switched location", VIEW_REPORTS: "Viewed reports",

@@ -23,7 +23,7 @@ Use only synthetic patients ("Test …") on test servers. Never copy live patien
    check the patient in, call them in and complete the visit.
 5. Add a red flag; it shows on the patient card and the Dashboard; resolve it with a note.
 6. Record a pain score and plan reviews (2/4/12 weeks); the review appears on the Dashboard when due.
-7. Write and print a prescription; validate it in Dispensing, then dispense it from a batch; stock decreases. Write off
+7. Order medicines with a purchase order and receive it in Purchases; stock increases. Write and print a prescription; validate it in Dispensing, then dispense it from a batch; stock decreases. Write off
    one unit as damaged; it shows under Pharmacy → Adjustments.
 8. Create an invoice, take a payment (receipt number), print it; Finance → Daily receipts shows it.
 9. At the second location: invoice number uses that location's series; the location price applies.
@@ -44,12 +44,18 @@ only permitted pages; a forbidden page or API call is refused (403); the main ta
 | Progress | Scores on each scale, out-of-range value | Out of range refused; charts correct; reviews due/overdue correct |
 | Reports | Month with known data | Counts and revenue match the source lists |
 | Pharmacy | Purchase, dispensing, expiry, other location's batch | Batches per location; other location's batch refused |
+| Financial reports | Financial summary for a period with several services; Money owed with invoices of different ages, part paid, fully paid and void | Income by service matches the invoice lines of the period; each open invoice in the right age group with the right amount still owed; paid and void invoices not listed; totals match; print works |
+| Deposits and refund approval | Take a deposit, pay an invoice from it, ask for a refund and a deposit return, approve as the same person and as a second person, reject, withdraw | DEP/DR/RF numbers; same person cannot approve; reject needs a reason; deposit cannot go below zero; daily and summary totals count deposit money once |
+| Purchase orders | Order from a supplier (with low-stock lines), print, receive in two deliveries, receive more than ordered, wrong supplier, close and cancel | Numbers PO n/year; order partly received then received; over-receipt and wrong supplier refused; stock and purchase history correct; close/cancel need a reason |
 | Pharmacist review | Dispense without validating; query with a note; validate; dispense | Dispensing refused until validated; query note shows; both steps in the audit log |
 | Stock adjustments | Write-off (expired, damaged), add (found), count correction without note, remove more than on hand, edit quantity | Reason direction enforced; note required for correction/other; never below zero; edit recorded as batch edit; ledger shows user and before/after |
+| Programme review | Running programme: continue; modify (stop, replace, add past the end); stop; review by a therapist | Only sessions from today change; end date extends; stopped programme cancels the rest and cannot be cancelled or reviewed again; therapist refused; each review in the audit log |
 | Doctor assessment | Fill Differential diagnosis, Koshta, Ojas, Nidra, Dhatu, Srotas and the eight Ashtavidha boxes; open an older assessment | All show in the Patient record; older free-text Ashtavidha still shown |
 | Locations | Prices and invoice series per location | Correct price and number at each location |
 | Safety | Red flag lifecycle, privacy preferences, export | Visible everywhere until resolved; export complete and logged |
 | Appointments | Reschedule by staff and by Waflo | History shows both, with who and why |
+| Calendar | Book 60 min, book over it, drag to move and resize, lunch / clinic meeting, repeat every day and weekday, delete one and "this and following", delete a completed / invoiced / online booking, no-show | 60 min shown and blocks the slot; clash asks; lunch and meetings warn and hide online slots; series created and deleted; protected visits refused; no-show struck through; Waflo told "cancelled" on delete |
+| Intake tablet | Two or three patients in the list, submit each; leave one form with Staff | Next form opens without password, last locks; answers on Doctor page, Recent history and Timeline; list kept after leaving |
 | Waiting room | Check in, call in, back to waiting, complete, no-show; second computer and the waiting-room screen | Times and order correct; other computer updates within 20 s; screen shows initials only; online booking sync receives checked_in once and completed |
 | Patient merge | Two test records of one person: request, approve by a second person, reject, cancel | Requester cannot approve; all linked records on the kept record; old number opens it; nothing can be added to the duplicate; all steps in the audit log |
 | Portal | Create link, open on a phone, change preferences, revoke, expired link | Correct data only (no notes/red flags); staff see the change; revoked/expired link refused |
