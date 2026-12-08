@@ -36,8 +36,10 @@ name (with the same or no date of birth) or the same surname and date of birth, 
 if it is the same person.
 The **Intake form (tablet)** opens full screen so the patient can fill in their own details and history. When several
 patients arrive together, use **Add to list** for each (new or existing patients), then **Hand over the tablet**: after
-one patient submits, the thank-you screen offers **Next patient's form** without the staff password; after the last form
-the tablet locks again. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
+one patient submits, the thank-you screen offers **Next patient's form** without the staff password. After the last form
+in the list (or a single form) it still offers **Next patient's form**, a blank form for a new patient, so the tablet can
+go straight to the next person. Going back to the EPR, or choosing an existing patient (**Staff: choose a patient**),
+needs the staff password. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
 Timeline; the Initial exam page offers **Fill from intake form**.
 
 **Appointments**: Calendar view (click + or a free slot to book with a doctor or a therapist; click an appointment for details) or List view (book for

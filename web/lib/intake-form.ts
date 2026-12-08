@@ -195,6 +195,7 @@ export const T = {
   thanks: ["Thank you!", "Hvala vam!"],
   thanksHint: ["Your form has been saved. Please return the tablet to our staff.", "Vaš upitnik je sačuvan. Molimo vratite tablet osoblju."],
   thanksNext: ["Your form has been saved. Please pass the tablet to the next patient.", "Vaš upitnik je sačuvan. Molimo predajte tablet sljedećem pacijentu."],
+  thanksNextOrStaff: ["Your form has been saved. Please pass the tablet to the next patient, or return it to our staff.", "Vaš upitnik je sačuvan. Molimo predajte tablet sljedećem pacijentu ili ga vratite osoblju."],
   nextForm: ["Next patient's form", "Upitnik za sljedećeg pacijenta"],
   date: ["Date", "Datum"],
   signature: ["Signature", "Potpis"],

@@ -48,6 +48,14 @@ export default function IntakePage() {
   const [unlock, setUnlock] = useState<null | "exit" | "done" | "back">(null);
   const target = stage === "form" ? queue[0] ?? null : null;
   const begin = (t: Target) => { setAnswers({ ...blankAnswers(), ...t.prefill }); setStage("form"); };
+  // After the last form in the list: a blank form for the next new patient, straight away (staff who may register patients).
+  const canNewForm = can("patients.register");
+  const nextNewPatient = () => {
+    const t: Target = { slot: nextSlot++, patientId: null, label: "New patient", prefill: {} };
+    setQueue([t]);
+    setBatch({ total: 1, done: 0 });
+    begin(t);
+  };
 
   useEffect(() => {
     if (ready && !user) router.replace("/login");
@@ -135,11 +143,18 @@ export default function IntakePage() {
             </>
           ) : (
             <>
-              <p className="mt-4 max-w-xl text-xl text-ink-2"><Bi t={T.thanksHint} /></p>
-              {/* Both need the staff password: the tablet may still be in the patient's hands. */}
-              <div className="mt-16 flex flex-wrap items-center justify-center gap-3">
+              <p className="mt-4 max-w-xl text-xl text-ink-2"><Bi t={canNewForm ? T.thanksNextOrStaff : T.thanksHint} /></p>
+              {/* A blank form for the next (new) patient opens without the password: it shows nobody's data. Going back
+                  to the EPR or choosing an existing patient needs the staff password, as the tablet may still be with a patient. */}
+              {canNewForm && (
+                <button type="button" onClick={nextNewPatient}
+                  className="mt-10 inline-flex h-16 items-center justify-center gap-3 rounded-2xl bg-brand px-8 text-lg font-semibold text-white shadow-card hover:bg-brand-hover">
+                  {T.nextForm[0]} / {T.nextForm[1]} <ArrowRight />
+                </button>
+              )}
+              <div className={`${canNewForm ? "mt-10" : "mt-16"} flex flex-wrap items-center justify-center gap-3`}>
                 <Button onClick={() => setUnlock("back")} className="px-5 py-3"><ArrowLeft size={18} /> Back to the EPR</Button>
-                <Button onClick={() => setUnlock("done")} className="px-5 py-3"><Lock size={16} /> Next form</Button>
+                <Button onClick={() => setUnlock("done")} className="px-5 py-3"><Lock size={16} /> {canNewForm ? "Staff: choose a patient" : "Next form"}</Button>
               </div>
             </>
           )}
