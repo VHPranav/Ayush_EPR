@@ -19,7 +19,7 @@ const blank = {
 export default function SessionsPage() {
   return (
     <>
-      <PageHead title="Therapy / Panchakarma Sessions" subtitle="See what was prescribed, then record each session: assessment before and after, tolerance and any adverse event." />
+      <PageHead title="Treatments" subtitle="See what was prescribed, then record each session: assessment before and after, tolerance and any adverse event." />
       <RequirePatient><Sessions /></RequirePatient>
     </>
   );

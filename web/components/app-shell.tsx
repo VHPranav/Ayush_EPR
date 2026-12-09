@@ -50,7 +50,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { href: "/prescription", label: "Prescription", icon: FileText, perm: "prescriptions.read" },
       { href: "/timeline", label: "Timeline", icon: History, perm: "clinical.read" },
       { href: "/clinical", label: "Clinical Modules", icon: ClipboardList, perm: "clinical.read" },
-      { href: "/sessions", label: "Therapy Sessions", icon: Leaf, perm: "clinical.read" },
+      { href: "/sessions", label: "Treatments", icon: Leaf, perm: "clinical.read" },
       { href: "/progress", label: "Progress & reviews", icon: TrendingUp, perm: "clinical.read" },
       { href: "/safety", label: "Red flags & privacy", icon: ShieldAlert, perm: "patients.view" },
       { href: "/discharge", label: "Discharge", icon: FileCheck2, perm: "clinical.read" },

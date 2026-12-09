@@ -19,6 +19,7 @@ export const FORMS: { key: string; short: string; label: Bi; mixed?: Bi; oral: b
   { key: "ELIXIR", short: "Herbal elixir", label: { en: "Oral administration of herbal elixir", me: "Oralna upotreba biljnog eliksira" }, mixed: { en: "Oral administration of herbal powder/elixir", me: "Oralna upotreba biljnog praha/eliksira" }, oral: true },
   { key: "POWDER", short: "Herbal powder", label: { en: "Oral administration of herbal powder", me: "Oralna upotreba biljnog praha" }, oral: true },
   { key: "CAPSULE", short: "Herbal capsules", label: { en: "Oral administration of herbal powder/capsules", me: "Oralna upotreba biljnog praha/kapsula" }, oral: true },
+  { key: "TABLET", short: "Herbal tablets", label: { en: "Oral administration of herbal tablets", me: "Oralna upotreba biljnih tableta" }, oral: true },
   { key: "OIL_CAPSULE", short: "Herbal oil capsules", label: { en: "Oral administration of herbal oil capsules", me: "Oralna upotreba kapsula biljnog ulja" }, oral: true },
   { key: "OIL", short: "Herbal oil", label: { en: "Use of herbal oil", me: "Upotreba biljnog ulja" }, oral: false },
   { key: "OTHER", short: "Other", label: { en: "Use", me: "Upotreba" }, oral: true },
@@ -95,8 +96,8 @@ export function medicineSentence(m: RxMedicine, lang: Lang): { heading: string; 
   const mix = m.anupana?.trim();
   const when = timingSegs(m, dose, lang);
   const what = (lang === "en"
-    ? { ELIXIR: "of herbal elixir", POWDER: "of herbal powder", CAPSULE: "of herbal powder", OIL_CAPSULE: "of herbal oil capsules", OIL: "of herbal oil", OTHER: "" }
-    : { ELIXIR: "biljne tečnosti", POWDER: "biljnog praha", CAPSULE: "biljnog praha", OIL_CAPSULE: "biljnog ulja", OIL: "biljnog ulja", OTHER: "" })[f.key] ?? "";
+    ? { ELIXIR: "of herbal elixir", POWDER: "of herbal powder", CAPSULE: "of herbal powder", TABLET: "", OIL_CAPSULE: "of herbal oil capsules", OIL: "of herbal oil", OTHER: "" }
+    : { ELIXIR: "biljne tečnosti", POWDER: "biljnog praha", CAPSULE: "biljnog praha", TABLET: "", OIL_CAPSULE: "biljnog ulja", OIL: "biljnog ulja", OTHER: "" })[f.key] ?? "";
   const formula: Seg = { t: `( ${name} )`, k: "hl" };
   let segs: Seg[];
   if (f.key === "OIL") {

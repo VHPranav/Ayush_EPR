@@ -66,7 +66,7 @@ function Prescription() {
     setTreatments(r => [...r, { key: ++keySeq, treatmentId: master[0].treatment_id, frequency: "", duration: "" }]);
   };
   // Dose and timing start empty on purpose: a prescription must never carry a value the doctor did not pick.
-  const addMedicine = (form = "ELIXIR") => setMedicines(r => [...r, { key: ++keySeq, form, name: "", amount: "", unit: form === "ELIXIR" ? "ml" : form === "POWDER" ? "gr" : form.includes("CAPSULE") ? "capsule" : form === "OIL" ? "drop" : "ml", timing: "", customTiming: "", mix: "", instructions: "" }]);
+  const addMedicine = (form = "ELIXIR") => setMedicines(r => [...r, { key: ++keySeq, form, name: "", amount: "", unit: form === "ELIXIR" ? "ml" : form === "POWDER" ? "gr" : form.includes("CAPSULE") ? "capsule" : form === "TABLET" ? "tablet" : form === "OIL" ? "drop" : "ml", timing: "", customTiming: "", mix: "", instructions: "" }]);
   const patchT = (key: number, p: Partial<TrRow>) => setTreatments(r => r.map(x => (x.key === key ? { ...x, ...p } : x)));
   const patchM = (key: number, p: Partial<MedRow>) => setMedicines(r => r.map(x => (x.key === key ? { ...x, ...p } : x)));
 
@@ -159,7 +159,7 @@ function Prescription() {
                 </div>
                 <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-2">
                   {m.timing === "CUSTOM" && <Input className={BOX} placeholder={language === "me" ? "Kada, npr. svako veče u 20.00h" : "When, e.g. at 8pm every night"} aria-label="When (custom)" value={m.customTiming} onChange={e => patchM(m.key, { customTiming: e.target.value })} />}
-                  {f.oral && f.key !== "CAPSULE" && f.key !== "OIL_CAPSULE" && <Input className={BOX} placeholder={language === "me" ? "Pomiješati sa… (npr. eliksirom)" : "Mix with… (e.g. elixir)"} aria-label="Mix with" value={m.mix} onChange={e => patchM(m.key, { mix: e.target.value })} />}
+                  {f.oral && f.key !== "CAPSULE" && f.key !== "OIL_CAPSULE" && f.key !== "TABLET" && <Input className={BOX} placeholder={language === "me" ? "Pomiješati sa… (npr. eliksirom)" : "Mix with… (e.g. elixir)"} aria-label="Mix with" value={m.mix} onChange={e => patchM(m.key, { mix: e.target.value })} />}
                   <Input placeholder={language === "me" ? "Dodatna uputstva" : f.key === "OIL" ? "e.g. use on the vertex/crown of the head; wash or wipe in the morning" : "Extra instructions"} aria-label="Instructions" value={m.instructions} onChange={e => patchM(m.key, { instructions: e.target.value })} className={BOX} />
                 </div>
                 <p className="mb-0 mt-3 text-[15px] text-ink-2"><b>{preview.heading}:</b> {preview.text}</p>

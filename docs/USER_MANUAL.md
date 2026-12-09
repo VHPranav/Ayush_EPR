@@ -17,7 +17,7 @@ in the audit log under your name, so never share your login.
 - **Patients** (Front desk) lists today's and recent patients; **New patient** registers one.
 - An opened patient appears as a tab at the top; you can keep several open and switch between them. The patient card on
   the right shows age, contacts, **red flags** (red box) and **allergies**. Always check them.
-- Patient pages: Record, Initial exam, Doctor, Prescription, Therapy sessions, Billing, Documents and, under **More**,
+- Patient pages: Record, Initial exam, Doctor, Prescription, Treatments, Billing, Documents and, under **More**,
   Progress & reviews, Red flags & privacy, Clinical modules, Timeline, Discharge, Visits & corrections.
 - If you leave a form unsaved and switch patient, the EPR asks first. Unsaved text is not kept.
 - **Duplicate patients** (Front desk): if the same person was registered twice, open Duplicate patients. Possible
@@ -113,8 +113,8 @@ date); click a group to see only those invoices, click a patient to open their b
   Empty sections are left out. Doctors can change the title, opening and closing text of each document under **Edit
   templates**; the letterhead is the one under Prescription settings. Therapists can preview but not save.
 - **Prescription**: medicines and therapies. The pharmacy sees it for dispensing; it can be printed.
-- **Therapy sessions**: record each session given.
-- **Retreats & programmes** (on Therapy sessions): enrol the patient in a programme, which books all its sessions.
+- **Treatments** (formerly Therapy sessions): record each session given.
+- **Retreats & programmes** (on Treatments): enrol the patient in a programme, which books all its sessions.
   While it runs, the doctor presses **Doctor review**: the therapies still to come are listed; record the tolerance
   (good, fair, poor), the progress, and a decision — **Continue as planned**, **Modify the programme** (stop a therapy,
   replace it with another in the same slots, or add a therapy for chosen days; the programme can be extended by up to

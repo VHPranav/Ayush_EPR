@@ -31,7 +31,7 @@ const MODULES: { href: string; label: string; icon: LucideIcon; perm: Perm; more
   { href: "/exam", label: "Initial exam", icon: NotebookPen, perm: "clinical.read" },
   { href: "/doctor", label: "Doctor", icon: Stethoscope, perm: "clinical.read" },
   { href: "/prescription", label: "Prescription", icon: FileText, perm: "prescriptions.read" },
-  { href: "/sessions", label: "Therapy sessions", icon: Leaf, perm: "clinical.read" },
+  { href: "/sessions", label: "Treatments", icon: Leaf, perm: "clinical.read" },
   { href: "/progress", label: "Progress & reviews", icon: TrendingUp, perm: "clinical.read", more: true },
   { href: "/safety", label: "Red flags & privacy", icon: ShieldAlert, perm: "patients.view", more: true },
   { href: "/billing", label: "Billing", icon: Receipt, perm: "billing.read" },

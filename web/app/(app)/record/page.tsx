@@ -29,7 +29,7 @@ const KIND: Record<Kind, { label: string; one: string; icon: LucideIcon; href: s
   note: { label: "Clinical notes", one: "Clinical note", icon: MessageSquareText, href: "/notes" },
   doctor: { label: "Doctor", one: "Doctor's assessment", icon: Stethoscope, href: "/doctor" },
   rx: { label: "Prescriptions", one: "Prescription", icon: FileText, href: "/prescription" },
-  session: { label: "Therapy sessions", one: "Therapy session", icon: Leaf, href: "/sessions" },
+  session: { label: "Treatments", one: "Treatment", icon: Leaf, href: "/sessions" },
 };
 
 /** Latest version of each record: versions replaced by a correction are left out. */
