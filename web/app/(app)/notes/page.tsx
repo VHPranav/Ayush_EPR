@@ -106,7 +106,7 @@ function Context({ notes }: { notes: ClinicalRecord[] }) {
     ["Next appointment", next ? `${fmtDateTime(next.appointment_at)}${next.type ? ` · ${next.type.toLowerCase()}` : ""}` : <Link className="underline" href="/appointments">Book</Link>],
   ];
   return (
-    <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
       {items.map(([k, v]) => (
         <div key={k} className="rounded-2xl border border-line bg-white px-4 py-3">
           <div className="text-xs font-medium uppercase tracking-wider text-muted">{k}</div>

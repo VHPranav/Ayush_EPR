@@ -183,21 +183,21 @@ function Sidebar() {
 }
 
 /** Top row: the open patient tabs on the left (filling the width), then the patient search and the signed-in user on the right. */
-function TopBar({ panelHidden, onShowPanel, tabs }: { panelHidden: boolean; onShowPanel: () => void; tabs: ReactNode }) {
+function TopBar({ panelHidden, onShowPanel, tabs, bare = false }: { panelHidden: boolean; onShowPanel: () => void; tabs: ReactNode; bare?: boolean }) {
   const { user, can } = useAuth();
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 md:px-6">
+    <div className="flex flex-wrap items-center gap-2 px-3 py-2 md:px-4">
       {panelHidden && can("patients.view") && (
         <button type="button" onClick={onShowPanel} title="Show the patient list" aria-label="Show the patient list" className="hidden rounded-xl bg-white p-2.5 text-ink-2 shadow-card hover:text-ink lg:block">
           <PanelLeftOpen size={18} />
         </button>
       )}
       <div className="min-w-0 flex-1">{tabs}</div>
-      <div className="order-last w-full sm:order-none sm:w-[300px] sm:shrink-0"><GlobalSearch /></div>
+      {!bare && <div className="order-last w-full sm:order-none sm:w-[300px] sm:shrink-0"><GlobalSearch /></div>}
       <div className="flex items-center gap-3">
         {DEMO && <span className="hidden whitespace-nowrap rounded-lg bg-warn-soft px-2.5 py-1.5 text-xs font-semibold text-warn sm:inline-block">Demo · sample data, view only</span>}
         <LocationSwitch />
-        {user && (
+        {user && !bare && (
           <div className="flex items-center gap-2.5">
             <Avatar name={user.name} size={38} />
             <div className="hidden min-w-0 lg:block">
@@ -284,19 +284,20 @@ export function AppShell({ children }: { children: ReactNode }) {
             pharmacy or admin pages. */}
         {showPanel && <PatientsPanel searchRef={panelSearch} />}
         <div className="flex min-w-0 flex-1 flex-col bg-panel">
-          <TopBar panelHidden={panelHidden && onPatientPage} onShowPanel={() => patientPanelPref.set(false)} tabs={<PatientTabs onAdd={findPatient} />} />
+          <TopBar bare={pathname === "/appointments"} panelHidden={panelHidden && onPatientPage} onShowPanel={() => patientPanelPref.set(false)} tabs={<PatientTabs onAdd={findPatient} />} />
           <div className="flex min-h-0 flex-1">
-            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 pb-10 md:px-5">
+            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-2 pb-3 md:px-3">
               {/* Patient pages: module tabs and the page, with the patient's details in a column on the right (wide screens). */}
-              <div className={`mx-auto flex gap-4 ${isPatientRoute(pathname) ? "max-w-[1700px]" : "max-w-[1400px]"}`}>
+              <div className="flex w-full gap-3">
                 <div className="min-w-0 flex-1">
-                  {isPatientRoute(pathname) ? <PatientHead /> : <div className="h-3" />}
+                  {isPatientRoute(pathname) ? <PatientHead /> : null}
                   {/* Once the user is known, a page they lack permission for is not rendered at all (so it makes no API calls). */}
                   {ready && user && ROUTE_PERMS.get(pathname) && !can(ROUTE_PERMS.get(pathname)!) ? <NoAccess /> : <PatientPageBoundary>{children}</PatientPageBoundary>}
                 </div>
-                {isPatientRoute(pathname) && <PatientCard />}
               </div>
             </main>
+            {/* The patient's details sit flush against the right edge, full height. */}
+            {isPatientRoute(pathname) && <PatientCard />}
           </div>
         </div>
       </div>

@@ -2,6 +2,7 @@
 // Keys must match SECTIONS in server/intake.js, which validates the answers and prints the PDF with the paper
 // form's wording. The questions here are phrased for a patient filling them in on a tablet.
 
+import { phoneCountryMismatch } from "./phone";
 export type FieldKind = "text" | "long" | "yesno" | "date" | "email" | "tel" | "number" | "amount";
 export interface IntakeField {
   key: string;
@@ -172,6 +173,13 @@ export function phoneProblemBi(code: string, number: string): readonly [string, 
     return null;
   }
   if (d.length < 6 || d.length > 13 || d.length + code.replace(/\D/g, "").length > 15) return ["Check the mobile number: it has too few or too many digits", "Provjerite broj: ima premalo ili previše cifara"];
+  // Also check the number against its country (length and first digit): an Indian number under +382 is rejected.
+  const mm = phoneCountryMismatch(`${code} ${d}`);
+  const cc = mm && COUNTRY_CODES.find(x => x.code === mm.code);
+  if (mm && cc) {
+    const len = mm.min === mm.max ? `${mm.min}` : `${mm.min}–${mm.max}`;
+    return [`This doesn't look like a ${cc.en} (${cc.code}) number: it needs ${len} digits. Check the country code and the number.`, `Ovo nije ispravan broj za ${cc.me} (${cc.code}): potrebno je ${len} cifara. Provjerite pozivni broj i broj telefona.`];
+  }
   return null;
 }
 /** The full number as saved: "+382 69123456" (a leading 0 of the local number is dropped after the code). */
@@ -211,6 +219,9 @@ export const T = {
   needName: ["Please enter your name.", "Molimo unesite ime i prezime."],
   needSign: ["Please sign the form.", "Molimo potpišite upitnik."],
   needConsent: ["Please tick the confirmation.", "Molimo označite potvrdu."],
+  needPhone: ["Please enter your phone number.", "Molimo unesite broj telefona."],
+  needEmail: ["Please enter your email address.", "Molimo unesite email adresu."],
+  badPhone: ["Please check the phone number (7 to 15 digits).", "Molimo provjerite broj telefona (7 do 15 cifara)."],
   badEmail: ["Please check the email address.", "Molimo provjerite email adresu."],
   badDate: ["Please choose the full date of birth.", "Molimo izaberite cijeli datum rođenja."],
   amount: ["Amount", "Količina"],
@@ -269,7 +280,8 @@ export function intakeProblem(step: number, a: IntakeAnswers): { key: string; t:
         break;
       }
       case "email":
-        if (v && !/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(v)) return bad(T.badEmail);
+        if (!v) return bad(T.needEmail);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(v)) return bad(T.badEmail);
         break;
       case "city":
         if (v && !/^[\p{L}\p{M}' .()-]+$/u.test(v)) return bad(T.badCity);

@@ -9,7 +9,8 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg } from "@/lib/format";
-import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, joinPhone, phoneProblem } from "@/lib/intake-form";
+import { CountryCodeSelect } from "@/components/country-code-select";
+import { DEFAULT_COUNTRY_CODE, joinPhone, phoneProblem } from "@/lib/intake-form";
 import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { useToast } from "@/lib/toast";
@@ -20,7 +21,7 @@ import { Button, Field, Input, Modal, Pill, Select } from "./ui";
 const START_H = 7, END_H = 20;
 // Week and day views: an hour is tall enough that even a 30-minute card shows its time band, name and details
 // (the page scrolls instead of squeezing the day onto one screen).
-const HOUR_H = 120, GRID_HEAD_H = 52, BOTTOM_GAP = 2;
+const HOUR_H = 80, GRID_HEAD_H = 52, BOTTOM_GAP = 2;
 /** Patient visit types offered when booking; MEETING and LUNCH are staff time, not patient visits. */
 export const VISIT_TYPES = ["NEW EXAM", "FOLLOW-UP", "TREATMENT", "CONSULTATION"];
 const BLOCK_TYPES = ["MEETING", "LUNCH"] as const;
@@ -171,7 +172,7 @@ export function AppointmentCalendar() {
   const toast = useToast();
   const canWrite = can("appointments.write");
   // Month first: the calendar opens as a grid of day boxes; Week and Day show the hours.
-  const [view, setView] = useState<View>("month");
+  const [view, setView] = useState<View>("week");
   const [anchor, setAnchor] = useState(() => new Date(0));
   const [now, setNow] = useState<Date | null>(null);
   const [doctor, setDoctor] = useState("");
@@ -187,6 +188,8 @@ export function AppointmentCalendar() {
   // the container's visible height minus everything above the grid and everything below it (paddings, card edge).
   const gridRef = useRef<HTMLDivElement>(null);
   const [fitH, setFitH] = useState(0);
+  // Space taken above and below the grid on the screen; the day and week grids are 100dvh minus this, so the page fills the window.
+  const [gridOffset, setGridOffset] = useState(0);
   useEffect(() => {
     const el = gridRef.current;
     if (!el) return;
@@ -208,6 +211,7 @@ export function AppointmentCalendar() {
       // A horizontal scrollbar (week view on narrower screens) takes height from the grid too.
       const scrollbar = el.offsetHeight - el.clientHeight;
       setFitH(Math.floor(sp.clientHeight - above - below - scrollbar - BOTTOM_GAP));
+      setGridOffset(Math.ceil(g.top + sp.scrollTop + below + BOTTOM_GAP));
     };
     measure();
     // Re-measure when the scrolling area itself resizes (window resize, a bar appearing above it) or when anything
@@ -236,6 +240,24 @@ export function AppointmentCalendar() {
 
   const ready = now !== null;
   const span = `from=${encodeURIComponent(range[0].toISOString())}&to=${encodeURIComponent(range[1].toISOString())}`;
+  // Day and week views scroll inside the grid (the toolbar and the day names stay put). On opening, or when the day, week or
+  // view changes, the grid scrolls to the time now (a third of the way down), or to the morning for days other than today.
+  // It waits until the grid has its fixed height: before that there is nothing to scroll.
+  const scrolledFor = useRef("");
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el || view === "month" || !gridOffset || !ready) return;
+    const key = `${view}|${cur.toDateString()}`;
+    if (scrolledFor.current === key) return;
+    scrolledFor.current = key;
+    const now = new Date();
+    const showsToday = view === "day" ? sameDay(cur, now) : range[0].getTime() <= now.getTime() && now.getTime() < range[1].getTime();
+    const mins = now.getHours() * 60 + now.getMinutes();
+    const target = showsToday && mins >= START_H * 60 && mins < END_H * 60
+      ? ((mins - START_H * 60) / 60) * HOUR_H - (el.clientHeight - GRID_HEAD_H) / 3
+      : (8 - START_H) * HOUR_H;
+    el.scrollTop = Math.max(0, target);
+  }, [view, cur, gridOffset, range, ready]);
   const { data, error, reload } = useFetch<CalAppt[]>(ready ? `/api/appointments?${span}` : null);
   const { data: blocks, reload: reloadBlocks } = useFetch<CalendarBlock[]>(ready ? `/api/calendar-blocks?${span}` : null);
   const reloadAll = () => { reload(); reloadBlocks(); };
@@ -359,7 +381,7 @@ export function AppointmentCalendar() {
   return (
     <div className={drag?.moved ? "cursor-grabbing select-none" : undefined}>
       {/* Row 1: what to show (tabs), search, doctor and the booking buttons. */}
-      <div className="mb-4 flex flex-wrap items-end gap-3 border-b border-line">
+      <div className="mb-3 flex flex-wrap items-end gap-3 border-b border-line">
         <div role="tablist" aria-label="Show" className="flex gap-5">
           {SCOPES.map(([k, label, Icon]) => (
             <button key={k} role="tab" type="button" aria-selected={scope === k} onClick={() => setScope(k)}
@@ -380,13 +402,19 @@ export function AppointmentCalendar() {
             </Select>
           )}
           {/* One button: the booking window opens on the next free time; a new patient is added from inside it. */}
-          {canWrite && <Button variant="primary" onClick={() => bookNext(false)} title="Book the next free time (a new patient can be added in the window)"><Plus size={16} className="mr-1 inline" />Book an appointment</Button>}
+          {canWrite && <Button variant="primary" onClick={() => bookNext(false)} aria-label="Book an appointment" title="Book an appointment: the next free time (a new patient can be added in the window)"><Plus size={16} className="mr-1 inline" />New</Button>}
         </div>
       </div>
       {/* Row 2: the month, Today, the view switch and the dates shown. */}
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <h2 className="m-0 text-xl font-semibold text-ink">{ready ? monthTitle : "…"}</h2>
         <Button onClick={() => setAnchor(new Date())}>Today</Button>
+        {/* Back and forward by a day, a week or a month, depending on the view. */}
+        <div role="group" aria-label={`Move by ${view}`} className="flex items-center rounded-xl border border-line-strong bg-white">
+          <button type="button" aria-label={`Previous ${view}`} title={`Previous ${view}`} onClick={() => move(-1)} className="rounded-l-xl px-2.5 py-2 text-ink-2 hover:bg-hover hover:text-ink"><ChevronLeft size={18} /></button>
+          <span className="h-5 w-px bg-line-strong" aria-hidden="true" />
+          <button type="button" aria-label={`Next ${view}`} title={`Next ${view}`} onClick={() => move(1)} className="rounded-r-xl px-2.5 py-2 text-ink-2 hover:bg-hover hover:text-ink"><ChevronRight size={18} /></button>
+        </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div role="group" aria-label="View" className="flex gap-1 rounded-lg bg-hover p-1">
             {(["day", "week", "month"] as View[]).map(v => (
@@ -405,12 +433,9 @@ export function AppointmentCalendar() {
 
       {view === "month" ? (
         <div ref={gridRef} className="overflow-hidden rounded-xl border border-line bg-white text-sm">
-          {/* Same frame as the week view: arrows in the corner, weekday names across, the week number down the side. */}
+          {/* Same frame as the week view: weekday names across, the week number down the side. */}
           <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-line bg-white" style={{ height: GRID_HEAD_H }}>
-            <div className="flex items-center justify-center gap-0.5">
-              <button type="button" aria-label="Previous" onClick={() => move(-1)} className="rounded-md p-1 text-ink-2 hover:bg-hover hover:text-ink"><ChevronLeft size={16} /></button>
-              <button type="button" aria-label="Next" onClick={() => move(1)} className="rounded-md p-1 text-ink-2 hover:bg-hover hover:text-ink"><ChevronRight size={16} /></button>
-            </div>
+            <div />
             {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d, i) => {
               const todayCol = ready && cur.getMonth() === today.getMonth() && cur.getFullYear() === today.getFullYear() && (today.getDay() + 6) % 7 === i;
               return <div key={d} className={`flex items-center justify-center border-l border-line text-xs uppercase tracking-wide ${todayCol ? "bg-subtle font-bold text-ink" : "font-medium text-muted"}`}>{d}</div>;
@@ -467,13 +492,10 @@ export function AppointmentCalendar() {
           </div>
         </div>
       ) : (
-        <div ref={gridRef} className="overflow-x-auto rounded-xl border border-line bg-white">
+        <div ref={gridRef} style={gridOffset ? { height: `max(320px, calc(100dvh - ${gridOffset}px))` } : undefined} className="overflow-auto rounded-xl border border-line bg-white">
           <div style={{ minWidth: 56 + columns.length * (view === "day" ? 200 : 110) }}>
-            <div className="flex border-b border-line bg-white" style={{ height: GRID_HEAD_H }}>
-              <div className="flex w-14 shrink-0 items-center justify-center gap-0.5">
-                <button type="button" aria-label="Previous" onClick={() => move(-1)} className="rounded-md p-1 text-ink-2 hover:bg-hover hover:text-ink"><ChevronLeft size={16} /></button>
-                <button type="button" aria-label="Next" onClick={() => move(1)} className="rounded-md p-1 text-ink-2 hover:bg-hover hover:text-ink"><ChevronRight size={16} /></button>
-              </div>
+            <div className="sticky top-0 z-30 flex border-b border-line bg-white" style={{ height: GRID_HEAD_H }}>
+              <div className="w-14 shrink-0" />
               {columns.map(c => {
                 const isToday = ready && sameDay(c.date, today);
                 const count = c.items.filter(a => a.status !== "CANCELLED" && !a.block).length;
@@ -643,10 +665,12 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
   const { open } = usePatient();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [f, setF] = useState({ date: "", time: "", minutes: "30", provider: "", type: "", reason: "", title: "" });
+  const [f, setF] = useState({ date: "", time: "", minutes: "30", provider: "", type: "", reason: "", title: "", status: "" });
   const block = appt?.block;
   const writer = can("appointments.write");
   const canWrite = writer && !!appt && (!!block || appt.status === "SCHEDULED");
+  // A completed visit can still be corrected (time, length, doctor, type, reason); its status stays Completed.
+  const canEdit = canWrite || (writer && appt?.status === "COMPLETED");
   // Appointments booked online stay (cancel them instead) so the online system is told.
   const canDelete = writer && !!appt && (!!block || (!appt.external_source && ["SCHEDULED", "CANCELLED", "NO_SHOW"].includes(appt.status)));
 
@@ -655,7 +679,7 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
     const s = new Date(appt.appointment_at);
     const t = setTimeout(() => {
       setEditing(false); setDeleting(false);
-      setF({ date: ymd(s), time: hhmm(s), minutes: String(appt.duration_minutes), provider: appt.provider_user ?? "", type: appt.type ?? "", reason: appt.reason ?? "", title: appt.block?.title ?? "" });
+      setF({ date: ymd(s), time: hhmm(s), minutes: String(appt.duration_minutes), provider: appt.provider_user ?? "", type: appt.type ?? "", reason: appt.reason ?? "", title: appt.block?.title ?? "", status: appt.status });
     }, 0);
     return () => clearTimeout(t);
   }, [appt]);
@@ -690,7 +714,9 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
     if (changed && !confirmPast(at, "Move it there")) return;
     const when = at.toISOString();
     if (block) return put({ startsAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, kind: f.type, title: f.title, allowPast: changed && isPast(at) }, "Changes saved");
-    put({ appointmentAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, type: f.type || undefined, reason: f.reason, allowPast: changed && isPast(at) }, "Changes saved");
+    const newStatus = f.status && f.status !== appt!.status ? f.status : undefined;
+    if (newStatus && !window.confirm(`Change ${appt!.name} from ${statusLabel(appt!.status)} to ${statusLabel(newStatus)}?`)) return;
+    put({ appointmentAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, type: f.type || undefined, reason: f.reason, status: newStatus, allowPast: changed && isPast(at) }, "Changes saved");
   }
 
   async function openPatient() {
@@ -710,7 +736,7 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
           {canDelete && !deleting && <Button variant="danger" onClick={() => setDeleting(true)}>Delete</Button>}
           <span className="flex-1" />
           {!block && can("patients.view") && <Button onClick={openPatient}>Open patient</Button>}
-          {canWrite && !editing && <Button onClick={() => setEditing(true)}>Edit / move</Button>}
+          {canEdit && !editing && <Button onClick={() => setEditing(true)}>{canWrite ? "Edit / move" : "Edit"}</Button>}
           {!block && canWrite && <Button onClick={() => { if (window.confirm(`Record ${appt.name} as not attended?`)) put({ status: "NO_SHOW" }, "Recorded as no-show"); }}>No-show</Button>}
           {!block && canWrite && <Button onClick={() => put({ status: "CHECKED_IN" }, "Checked in: waiting")}>Check in</Button>}
           {!block && writer && appt.status === "CHECKED_IN" && <Button onClick={() => put({ status: "IN_CONSULTATION" }, "Called in")}>Call in</Button>}
@@ -750,7 +776,7 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
           </div>
         </div>
       )}
-      {editing && canWrite && (
+      {editing && canEdit && (
         <div className="mt-4 rounded-xl bg-subtle p-4">
           <div className="grid grid-cols-2 gap-3">
             <Field label="Date"><Input type="date" value={f.date} onChange={e => setF(x => ({ ...x, date: e.target.value }))} /></Field>
@@ -766,6 +792,14 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
             {block
               ? <Field label="Title"><Input value={f.title} onChange={e => setF(x => ({ ...x, title: e.target.value }))} placeholder={typeLabel(block.kind)} /></Field>
               : <Field label="Reason"><Input value={f.reason} onChange={e => setF(x => ({ ...x, reason: e.target.value }))} /></Field>}
+            {/* A completed visit marked by mistake can be moved to another status here. */}
+            {!block && appt.status === "COMPLETED" && (
+              <Field label="Status">
+                <Select value={f.status} onChange={e => setF(x => ({ ...x, status: e.target.value }))}>
+                  {["COMPLETED", "SCHEDULED", "CHECKED_IN", "IN_CONSULTATION", "NO_SHOW", "CANCELLED"].map(v => <option key={v} value={v}>{statusLabel(v)}</option>)}
+                </Select>
+              </Field>
+            )}
           </div>
           <div className="mt-3 flex gap-2">
             <Button variant="primary" onClick={saveEdit}>Save changes</Button>
@@ -891,9 +925,7 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
               <Field label="Name"><Input value={np!.name} onChange={e => setN("name")(e.target.value)} placeholder="First and last name" autoComplete="off" autoFocus /></Field>
               <Field label="Mobile number">
                 <div className="flex gap-2">
-                  <Select aria-label="Country code" value={np!.code} onChange={e => setN("code")(e.target.value)} className="w-27! shrink-0 px-2.5!">
-                    {COUNTRY_CODES.map(c => <option key={c.code + c.en} value={c.code}>{`${c.iso} ${c.code}${" ".repeat(6)}${c.en}`}</option>)}
-                  </Select>
+                  <CountryCodeSelect value={np!.code} onChange={setN("code")} className="w-27 shrink-0" />
                   <Input type="tel" inputMode="tel" value={np!.phone} onChange={e => setN("phone")(e.target.value.replace(/[^\d\s()+/.-]/g, ""))} onBlur={() => setPhoneSeen(true)} placeholder="69 123 456" autoComplete="off" aria-invalid={phoneSeen && !!phoneBad} className={`min-w-0 flex-1 ${phoneSeen && phoneBad ? "border-red-500!" : ""}`} />
                 </div>
                 {phoneSeen && phoneBad && <p role="alert" className="mt-1 text-xs text-red-600">{phoneBad}</p>}

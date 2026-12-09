@@ -5,15 +5,16 @@
 // without the password; after the last one the tablet locks again.
 // On submit the server stores the answers on the patient record and files the signed PDF under Documents.
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, Lock, Plus, Search, UserPlus, X } from "lucide-react";
 import { api, PATIENT_KEY } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { patientHome } from "@/lib/permissions";
 import { errMsg, fmtDateEU } from "@/lib/format";
-import { amountValue, blankAnswers, COUNTRY_CODES, INTAKE_STEPS, intakeProblem, joinPhone, MONTHS, parseAmount, PERIODS, splitPhone, T, visibleAnswers, type Amount, type IntakeAnswers, type IntakeField } from "@/lib/intake-form";
+import { amountValue, blankAnswers, INTAKE_STEPS, intakeProblem, joinPhone, MONTHS, parseAmount, PERIODS, splitPhone, T, visibleAnswers, type Amount, type IntakeAnswers, type IntakeField } from "@/lib/intake-form";
 import type { Patient, PatientSummary } from "@/lib/types";
 import { Button, Modal } from "@/components/ui";
+import { CountryCodeSelect } from "@/components/country-code-select";
 import { SignaturePad, type SignaturePadHandle } from "@/components/signature-pad";
 
 type Stage = "setup" | "form" | "done";
@@ -23,10 +24,10 @@ interface Result { patientId: string; uhid: string; fileName: string; newPatient
 let nextSlot = 1;
 
 /** English line with the Montenegrin translation underneath. */
-function Bi({ t, className = "" }: { t: readonly [string, string]; className?: string }) {
+function Bi({ t, className = "", mark = false }: { t: readonly [string, string]; className?: string; mark?: boolean }) {
   return (
     <span className={`block ${className}`}>
-      <span className="block">{t[0]}</span>
+      <span className="block">{t[0]}{mark && <span className="ml-1 text-danger" aria-hidden="true">*</span>}</span>
       <span className="block text-[0.85em] font-normal text-muted">{t[1]}</span>
     </span>
   );
@@ -45,8 +46,15 @@ export default function IntakePage() {
   const [answers, setAnswers] = useState<IntakeAnswers>(blankAnswers);
   const [result, setResult] = useState<Result | null>(null);
   const [saved, setSaved] = useState<Result[]>([]);
-  const [unlock, setUnlock] = useState<null | "exit" | "done" | "back">(null);
+  const [unlock, setUnlock] = useState<null | "done">(null);
   const target = stage === "form" ? queue[0] ?? null : null;
+  // Back to the EPR: no password. After a saved form it opens that patient's chart, otherwise the dashboard.
+  const backToEpr = () => {
+    if (result) {
+      try { sessionStorage.setItem(PATIENT_KEY, result.patientId); } catch {}
+      window.location.assign(patientHome(can));
+    } else router.push("/dashboard");
+  };
   const begin = (t: Target) => { setAnswers({ ...blankAnswers(), ...t.prefill }); setStage("form"); };
   // After the last form in the list: a blank form for the next new patient, straight away (staff who may register patients).
   const canNewForm = can("patients.register");
@@ -71,13 +79,6 @@ export default function IntakePage() {
     window.addEventListener("beforeunload", warn);
     return () => { window.removeEventListener("popstate", stay); window.removeEventListener("beforeunload", warn); };
   }, [stage]);
-
-  // Leaving a form without saving keeps the list (the patient whose form was open stays first), so staff can carry on.
-  const restart = useCallback(() => {
-    setStage("setup");
-    setAnswers(blankAnswers());
-    setResult(null);
-  }, []);
 
   if (!ready || !user) return null;
   if (!can("intake.write")) {
@@ -115,7 +116,7 @@ export default function IntakePage() {
           position={batch.total > 1 ? [batch.done + 1, batch.total] : null}
           answers={answers}
           setAnswers={setAnswers}
-          onExit={() => setUnlock("exit")}
+          onExit={() => router.push("/dashboard")}
           onDone={r => {
             setResult(r);
             setSaved(s => [...s, r]);
@@ -138,7 +139,7 @@ export default function IntakePage() {
                 {T.nextForm[0]} / {T.nextForm[1]} · {batch.done + 1} {T.of[0]} {batch.total} <ArrowRight />
               </button>
               <div className="mt-10">
-                <Button onClick={() => setUnlock("back")} className="px-5 py-3"><Lock size={16} /> Staff</Button>
+                <Button onClick={backToEpr} className="px-5 py-3"><ArrowLeft size={18} /> Back to the EPR</Button>
               </div>
             </>
           ) : (
@@ -153,7 +154,7 @@ export default function IntakePage() {
                 </button>
               )}
               <div className={`${canNewForm ? "mt-10" : "mt-16"} flex flex-wrap items-center justify-center gap-3`}>
-                <Button onClick={() => setUnlock("back")} className="px-5 py-3"><ArrowLeft size={18} /> Back to the EPR</Button>
+                <Button onClick={backToEpr} className="px-5 py-3"><ArrowLeft size={18} /> Back to the EPR</Button>
                 <Button onClick={() => setUnlock("done")} className="px-5 py-3"><Lock size={16} /> {canNewForm ? "Staff: choose a patient" : "Next form"}</Button>
               </div>
             </>
@@ -164,23 +165,14 @@ export default function IntakePage() {
       <StaffUnlock
         open={unlock !== null}
         username={user.username}
-        purpose={unlock === "exit" ? "Leave the form without saving? The patient's answers will be discarded."
-          : unlock === "back" ? `Unlock the tablet to go back to the EPR with this patient open.${queue.length ? ` ${queue.length} form${queue.length === 1 ? " is" : "s are"} still in the list.` : ""}`
-          : "Unlock the tablet to fill in a form for the next patient."}
+        purpose="Unlock the tablet to fill in a form for the next patient."
         onClose={() => setUnlock(null)}
         onUnlocked={() => {
-          const was = unlock;
           setUnlock(null);
-          if (was === "exit") restart();
-          if (was === "done") setStage("setup");
-          // Back to the EPR with this patient open, on their chart (the intake answers are at the top of the Doctor page).
-          if (was === "back" && result) {
-            try { sessionStorage.setItem(PATIENT_KEY, result.patientId); } catch {}
-            window.location.assign(patientHome(can));
-          }
+          setStage("setup");
         }}
       >
-        {unlock !== "exit" && result && (
+        {result && (
           <p className="mb-3 rounded-xl bg-good-soft px-3.5 py-2.5 text-sm text-good">
             Saved {result.newPatient ? "and registered " : ""}<b>{result.uhid}</b>: answers on the patient record, <b>{result.fileName}</b> in Documents.
           </p>
@@ -408,8 +400,8 @@ function PatientForm({ target, position, answers, setAnswers, onExit, onDone }: 
     <div ref={top} className="scroll-mt-6">
       <div className="mb-5 flex items-center justify-between gap-3">
         <div className="text-sm font-medium text-muted">{T.title[0]} / {T.title[1]}{position ? ` · ${position[0]} / ${position[1]}` : ""}</div>
-        <button type="button" onClick={onExit} aria-label="Staff: leave the form" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-hover">
-          <Lock size={14} /> Staff
+        <button type="button" onClick={onExit} aria-label="Back to the EPR dashboard" className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-white px-3 py-2 text-sm font-medium text-ink-2 hover:bg-hover">
+          <ArrowLeft size={16} /> Back to the EPR
         </button>
       </div>
 
@@ -453,7 +445,7 @@ function PatientForm({ target, position, answers, setAnswers, onExit, onDone }: 
           </label>
           <div className="rounded-2xl bg-white p-5 shadow-card">
             <div className="mb-3 flex items-end justify-between gap-3">
-              <span className="text-lg font-semibold text-ink"><Bi t={T.sign} /></span>
+              <span className="text-lg font-semibold text-ink"><Bi t={T.sign} mark /></span>
               <Button onClick={() => pad.current?.clear()} disabled={!signed}>{T.clear[0]} / {T.clear[1]}</Button>
             </div>
             <SignaturePad ref={pad} onChange={setSigned} label="Signature / Potpis" />
@@ -493,7 +485,8 @@ function PatientForm({ target, position, answers, setAnswers, onExit, onDone }: 
 }
 
 function Question({ field: f, value, onChange, invalid = false }: { field: IntakeField; value: string; onChange: (v: string) => void; invalid?: boolean }) {
-  const label = <span className="mb-2 block text-lg font-semibold text-ink"><Bi t={[f.en, f.me]} /></span>;
+  const required = f.key === "name" || f.key === "phone" || f.key === "email";
+  const label = <span className="mb-2 block text-lg font-semibold text-ink"><Bi t={[f.en, f.me]} mark={required} /></span>;
   // A field with a problem: red outline around its inputs (the message is shown under it by the form).
   const ring = invalid ? "rounded-2xl ring-2 ring-danger ring-offset-4" : "";
   if (f.kind === "yesno") {
@@ -551,9 +544,7 @@ function PhoneInput({ value, onChange, placeholder }: { value: string; onChange:
   };
   return (
     <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,2fr)] gap-3">
-      <select aria-label={`${T.countryCode[0]} / ${T.countryCode[1]}`} value={parts.code} onChange={e => update("code", e.target.value)} className={big}>
-        {COUNTRY_CODES.map(c => <option key={c.code + c.en} value={c.code}>{c.code}  {c.en}{c.me !== c.en ? ` / ${c.me}` : ""}</option>)}
-      </select>
+      <CountryCodeSelect size="lg" ariaLabel={`${T.countryCode[0]} / ${T.countryCode[1]}`} value={parts.code} onChange={v => update("code", v)} />
       <input
         value={parts.number}
         onChange={e => update("number", e.target.value)}

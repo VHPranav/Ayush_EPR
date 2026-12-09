@@ -121,7 +121,7 @@ export default function PharmacyPage() {
         subtitle={can("pharmacy.write") ? "Search, edit and remove stock. Low-stock and expiring items are flagged." : "Central stock database (read-only for your role)."}
         actions={tab === "stock" && can("pharmacy.write") && !showForm && !editing ? <Button variant="primary" onClick={() => setShowForm(true)}>+ Add stock</Button> : undefined}
       />
-      <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="View">
+      <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="View">
         {([["stock", "Stock"], ["adjustments", "Adjustments"], ["orders", "Orders"], ["purchases", "Purchases"], ["suppliers", "Suppliers"], ["report", "Report"]] as const).map(([k, label]) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? "bg-brand text-white" : "bg-hover text-ink-2 hover:text-ink"}`}>{label}</button>

@@ -6,7 +6,6 @@ import { AreaChart, Delta, type Point } from "@/components/charts";
 import { Avatar, Button, Card, Empty, PageHead, Pill, StatCard, Table, Td } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDate, fmtDateTime, money as fmtMoney } from "@/lib/format";
-import { actionLabel, detailText } from "@/lib/audit-labels";
 import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { roleLabel } from "@/lib/roles";
@@ -185,7 +184,7 @@ export default function DashboardPage() {
   );
 
   return (
-    <>
+    <div className="[&>section]:mb-3">
       <PageHead
         title="Dashboard"
         subtitle={`Welcome back${user ? `, ${firstName(user.name)}` : ""}. ${user ? `Signed in as ${user.roles.map(roleLabel).join(", ")}.` : ""}`}
@@ -199,10 +198,10 @@ export default function DashboardPage() {
         }
       />
 
-      {shown.length > 0 && <div className={`mb-5 grid grid-cols-1 gap-5 sm:grid-cols-2 ${COLS[shown.length]}`}>{shown}</div>}
+      {shown.length > 0 && <div className={`mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 ${COLS[shown.length]}`}>{shown}</div>}
 
       {(showChart || showAppts) && (
-        <div className="mb-5 grid grid-cols-1 gap-5 xl:grid-cols-3">
+        <div className="mb-3 grid grid-cols-1 gap-3 xl:grid-cols-3">
           {showChart && (
             <section className={`rounded-2xl bg-white p-6 shadow-card ${showAppts ? "xl:col-span-2" : "xl:col-span-3"}`}>
               <div className="flex items-start justify-between gap-3">
@@ -266,6 +265,21 @@ export default function DashboardPage() {
         </Card>
       )}
 
+      {showPatients && (
+        <Card title="Recent patients" aside={<Link href="/reception" className="text-sm font-semibold text-brand hover:underline">View directory</Link>}>
+          {patients.error ? <Empty>Could not load: {patients.error}</Empty> : patients.loading ? <Empty>Loading…</Empty> : patients.data?.length ? (
+            <Table head={["UHID", "Name", "DOB", "Sex", "Phone", ""]}>
+              {patients.data.slice(0, 5).map(p => (
+                <tr key={p.patient_id}>
+                  <Td>{p.uhid}</Td><Td>{p.name}</Td><Td>{fmtDate(p.dob)}</Td><Td>{p.sex || "—"}</Td><Td>{p.phone || "—"}</Td>
+                  <Td><Button onClick={() => openPatient(p.patient_id)}>Open</Button></Td>
+                </tr>
+              ))}
+            </Table>
+          ) : <Empty>No patients yet.</Empty>}
+        </Card>
+      )}
+
       {showMoney && (
         <Card title="Open invoices" aside={<Link href="/billing" className="text-sm font-semibold text-brand hover:underline">View all</Link>}>
           {money.error ? <Empty>Could not load: {money.error}</Empty> : money.loading ? <Empty>Loading…</Empty> : money.data?.invoices.length ? (
@@ -300,33 +314,6 @@ export default function DashboardPage() {
           ) : <Empty>Nothing needs attention — stock levels and expiry dates look fine.</Empty>}
         </Card>
       )}
-
-      {showAudit && (
-        <Card title="Recent audit activity" aside={<Link href="/audit" className="text-sm font-semibold text-brand hover:underline">View all</Link>}>
-          {audit.error ? <Empty>Could not load: {audit.error}</Empty> : audit.loading ? <Empty>Loading…</Empty> : audit.data?.length ? (
-            <Table head={["Time", "User", "Action", "Details"]}>
-              {audit.data.slice(0, 8).map((e, i) => (
-                <tr key={e.audit_id ?? i}><Td>{fmtDateTime(e.event_time)}</Td><Td>{e.username || "—"}</Td><Td>{actionLabel(e.action)}</Td><Td><span className="text-xs text-muted">{detailText(e.details)}</span></Td></tr>
-              ))}
-            </Table>
-          ) : <Empty>No audit events yet.</Empty>}
-        </Card>
-      )}
-
-      {showPatients && (
-        <Card title="Recent patients" aside={<Link href="/reception" className="text-sm font-semibold text-brand hover:underline">View directory</Link>}>
-          {patients.error ? <Empty>Could not load: {patients.error}</Empty> : patients.loading ? <Empty>Loading…</Empty> : patients.data?.length ? (
-            <Table head={["UHID", "Name", "DOB", "Sex", "Phone", ""]}>
-              {patients.data.slice(0, 5).map(p => (
-                <tr key={p.patient_id}>
-                  <Td>{p.uhid}</Td><Td>{p.name}</Td><Td>{fmtDate(p.dob)}</Td><Td>{p.sex || "—"}</Td><Td>{p.phone || "—"}</Td>
-                  <Td><Button onClick={() => openPatient(p.patient_id)}>Open</Button></Td>
-                </tr>
-              ))}
-            </Table>
-          ) : <Empty>No patients yet.</Empty>}
-        </Card>
-      )}
-    </>
+    </div>
   );
 }

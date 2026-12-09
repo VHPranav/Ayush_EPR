@@ -98,13 +98,13 @@ export default function ReportsPage() {
 function Report({ d }: { d: Kpis }) {
   return (
     <>
-      <div className="mb-5 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Appointments" value={d.appointments.total} hint={`${d.appointments.attended} attended${d.appointments.attendanceRate === null ? "" : ` (${d.appointments.attendanceRate}%)`} · ${plural(d.appointments.noShow, "no-show")}`} />
         <StatCard label="Therapy sessions done" value={d.sessions.completed} hint={`${plural(d.sessions.patients, "patient")} · ${d.sessions.missed} missed`} />
         <StatCard label="Received" value={money(d.revenue.received)} hint={`${money(d.revenue.invoiced)} invoiced`} />
         <StatCard label="Outstanding" value={money(d.outstanding.owed)} hint={`${plural(d.outstanding.invoices, "open invoice")}${d.outstanding.overdue ? ` · ${d.outstanding.overdue} overdue` : ""}`} />
       </div>
-      <div className="mb-5 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="New patients" value={d.newPatients} hint="registered at this location" />
         <StatCard label="Programmes sold" value={d.programmes.sold} hint={`${money(d.programmes.revenue)} in programme sales`} />
         <StatCard label="Programme attendance" value={pct(d.programmes.attendanceRate)} hint={`${d.programmes.sessionsDone} of ${d.programmes.sessionsTotal} sessions done · ${d.programmes.completed} completed`} />

@@ -13,6 +13,7 @@ import { transactional } from './transaction.js';
 import { registerChartSafety, visitForWrite, checkPrescriptionLine } from './chart-safety.js';
 import { validateUpload } from './uploads.js';
 import { registerIntake } from './intake.js';
+import { phoneError } from './phone.js';
 import { registerWafloAdmin } from './waflo-admin.js';
 import { registerWaflo } from './waflo.js';
 import { registerInvoices } from './invoices.js';
@@ -429,6 +430,8 @@ app.post('/api/patients', auth, requirePerm('patients.register'), async (req, re
     await c.query('BEGIN');
     const b = req.body || {};
     if (typeof b.name !== 'string' || !b.name.trim()) { await c.query('ROLLBACK'); return res.status(400).json({ error: 'Patient name is required' }); }
+    const phoneProblem = phoneError(b.phone);
+    if (phoneProblem) { await c.query('ROLLBACK'); return res.status(400).json({ error: phoneProblem }); }
     // Quick booking from the calendar may give only an age: the date of birth is then estimated as 1 January of the birth year.
     let dob = b.dob || null, dobEstimated = false;
     if (!dob && b.ageYears !== undefined && b.ageYears !== null && b.ageYears !== '') {

@@ -114,7 +114,7 @@ function Prescription() {
     <>
       {!canWrite && <ViewOnly what="prescriptions" />}
       {justSaved && (
-        <div role="status" className="mb-5 rounded-2xl bg-good-soft p-5 text-good">
+        <div role="status" className="mb-3 rounded-2xl bg-good-soft p-5 text-good">
           <div className="font-semibold">Prescription {justSaved.prescription_no} saved</div>
           <div className="mt-1 text-sm">{[...(justSaved.medicines ?? []).map(m => m.medicine_name), ...(justSaved.treatments ?? []).map(t => t.treatment_name)].join(", ")}</div>
           <div className="mt-3 flex flex-wrap gap-2">

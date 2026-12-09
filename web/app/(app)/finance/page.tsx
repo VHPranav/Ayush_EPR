@@ -36,7 +36,7 @@ export default function FinancePage() {
     <>
       <PageHead title="Finance" subtitle={`Money received and paid back${user?.location ? ` at ${user.location.name}` : ""}.`} />
       {tabs.length > 1 && (
-        <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="View">
+        <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="View">
           {tabs.map(([k, label]) => (
             <button key={k} type="button" aria-pressed={shown === k} onClick={() => setTab(k)}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium ${shown === k ? "bg-brand text-white" : "bg-hover text-ink-2 hover:text-ink"}`}>{label}</button>
@@ -74,7 +74,7 @@ function Daily() {
   return (
     <>
       <RefundRequests hideWhenEmpty />
-      <div className="mb-5 grid grid-cols-1 gap-5 sm:grid-cols-3">
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <StatCard label="Received" value={t ? money(t.payments) : "…"} hint={data ? [plural(data.receipts.filter(r => r.kind === "PAYMENT" && r.method !== "DEPOSIT").length, "payment"), t?.deposits?.received ? `incl. ${money(t.deposits.received)} deposits` : ""].filter(Boolean).join(" · ") : ""} />
         <StatCard label="Paid back" value={t ? money(t.refunds) : "…"} hint={data ? [plural(data.receipts.filter(r => isOut(r.kind)).length, "refund"), t?.deposits?.applied ? `${money(t.deposits.applied)} paid from deposits` : ""].filter(Boolean).join(" · ") : ""} />
         <StatCard label="Net for the day" value={t ? money(t.net) : "…"} hint={t ? `Cash in hand ${money(t.byMethod.CASH.payments - t.byMethod.CASH.refunds)}` : ""} />
@@ -175,7 +175,7 @@ function Summary() {
       </Card>
       {error ? <Card><Empty>Could not load: {error}</Empty></Card> : loading || !data ? <Card><Empty>Loading…</Empty></Card> : (
         <>
-          <div className="mb-5 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label="Invoiced" value={money(data.invoiced)} hint={`${data.invoices} invoice${data.invoices === 1 ? "" : "s"}${data.discounts > 0 ? ` · ${money(data.discounts)} discounts` : ""}`} />
             <StatCard label="Received" value={money(data.received)} hint={[data.deposits_received ? `incl. ${money(data.deposits_received)} deposits` : "", data.tax > 0 ? `PDV invoiced ${money(data.tax)}` : ""].filter(Boolean).join(" · ") || "payments in the period"} />
             <StatCard label="Paid back" value={money(data.refunded)} hint={`${data.refund_count} refund${data.refund_count === 1 ? "" : "s"} · net ${money(data.net)}`} />
@@ -283,7 +283,7 @@ function Ageing() {
   if (loading || !data) return <Card><Empty>Loading…</Empty></Card>;
   return (
     <>
-      <div className="mb-5 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {data.buckets.map(b => (
           <button key={b.key} type="button" aria-pressed={bucket === b.key} onClick={() => setBucket(x => (x === b.key ? null : b.key))}
             className={`rounded-2xl bg-white p-6 text-left shadow-card transition hover:ring-2 hover:ring-brand/30 ${bucket === b.key ? "ring-2 ring-brand" : ""}`}>

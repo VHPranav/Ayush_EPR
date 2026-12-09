@@ -187,7 +187,7 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
         </Grid>
       </Card>
       {canWrite && (
-        <div className="sticky bottom-0 z-10 -mx-1 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white/95 px-5 py-3 shadow-pop backdrop-blur">
+        <div className="sticky bottom-0 z-10 -mx-1 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white/95 px-5 py-3 shadow-pop backdrop-blur">
           <span className="text-sm text-muted">
             {dirty ? <b className="text-warn">Unsaved changes</b> : savedAt ? <>Saved at {savedAt}</> : latest ? <>Last saved {fmtDateTime(latest.created_at)}{latest.author_name ? ` by ${latest.author_name}` : ""}</> : "Not saved yet"}
           </span>

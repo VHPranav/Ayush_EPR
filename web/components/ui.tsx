@@ -10,7 +10,7 @@ const control =
 
 export function PageHead({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+    <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
       <div>
         <h1 className="m-0 text-[28px] font-semibold leading-9 tracking-tight text-ink">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
@@ -20,11 +20,11 @@ export function PageHead({ title, subtitle, actions }: { title: string; subtitle
   );
 }
 
-export function Card({ title, aside, children, bodyClass = "px-5 py-5" }: { title?: string; aside?: ReactNode; children: ReactNode; bodyClass?: string }) {
+export function Card({ title, aside, children, bodyClass = "px-4 py-4", className = "mb-3" }: { title?: string; aside?: ReactNode; children: ReactNode; bodyClass?: string; className?: string }) {
   return (
-    <section className="mb-5 overflow-hidden rounded-2xl bg-white shadow-card">
+    <section className={`${className} overflow-hidden rounded-2xl bg-white shadow-card`}>
       {title && (
-        <div className="flex items-center justify-between gap-3 px-5 pb-1 pt-5">
+        <div className="flex items-center justify-between gap-3 px-4 pb-0.5 pt-4">
           <h3 className="m-0 text-lg font-semibold text-ink">{title}</h3>
           {aside}
         </div>
@@ -56,13 +56,13 @@ export function Empty({ children }: { children: ReactNode }) {
 export function Grid({ cols, children }: { cols: 2 | 3 | 4; children: ReactNode }) {
   // Two columns on medium screens, the full count only on wide ones, so date/time/select boxes stay readable.
   const c = { 2: "md:grid-cols-2", 3: "md:grid-cols-2 xl:grid-cols-3", 4: "md:grid-cols-2 xl:grid-cols-4" }[cols];
-  return <div className={`grid grid-cols-1 gap-4 ${c}`}>{children}</div>;
+  return <div className={`grid grid-cols-1 gap-3 ${c}`}>{children}</div>;
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="my-2 block">
-      <span className="mb-1.5 block text-sm font-medium text-ink-2">{label}</span>
+    <label className="my-1.5 block">
+      <span className="mb-1 block text-sm font-medium text-ink-2">{label}</span>
       {children}
     </label>
   );
@@ -152,7 +152,7 @@ export function ageOf(dob: string | null) {
 /** Shown on a patient page the signed-in role may read but not change, so a missing form or greyed-out fields is explained. */
 export function ViewOnly({ what }: { what?: string }) {
   return (
-    <div role="note" className="mb-5 rounded-xl bg-subtle px-4 py-3 text-sm text-ink-2">
+    <div role="note" className="mb-3 rounded-xl bg-subtle px-4 py-3 text-sm text-ink-2">
       <b className="text-ink">View only.</b> Your role can read {what ?? "this page"} but cannot change anything here.
     </div>
   );

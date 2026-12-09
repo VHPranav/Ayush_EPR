@@ -38,7 +38,7 @@ function HealthView({ h }: { h: Health }) {
   const backupTone = !h.backups ? "gray" : backupAgeH == null ? "red" : backupAgeH > 26 ? "amber" : "green";
   return (
     <>
-      <div className="mb-5 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Errors · 24 hours" value={h.errors.day} hint={<><Pill tone={h.errors.day ? "amber" : "green"}>{h.errors.day ? "Look below" : "All clear"}</Pill>{h.errors.week} in 7 days</>} />
         <StatCard label="Database" value={bytes(h.database.bytes)} hint={<><Pill tone="green">Connected</Pill>PostgreSQL {h.database.version?.split(" ")[0] ?? "—"}</>} />
         <StatCard label="Documents" value={h.storage ? h.storage.files : "—"} hint={h.storage ? <><Pill tone="green">Readable</Pill>{bytes(h.storage.bytes)}</> : <Pill tone="red">Storage not readable</Pill>} />

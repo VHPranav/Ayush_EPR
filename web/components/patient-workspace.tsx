@@ -174,7 +174,8 @@ export function PatientHead() {
   const { close } = usePatient();
   const { can } = useAuth();
   const pathname = usePathname();
-  if (!info) return null;
+  // No patient open: keep the same space under the top bar so the page heading does not touch it.
+  if (!info) return <div className="h-4" />;
   const { p, age, openVisits, allergies, alerts } = info;
   const modules = MODULES.filter(m => can(m.perm));
   const main = modules.filter(m => !m.more);
@@ -182,7 +183,7 @@ export function PatientHead() {
   const moreActive = more.find(m => m.href === pathname);
 
   return (
-    <div className="sticky top-0 z-20 -mx-1 mb-5 bg-panel px-1 pt-3">
+    <div className="sticky top-0 z-20 -mx-1 mb-3 bg-panel px-1 pt-2">
       <div className="rounded-2xl bg-white shadow-card">
         <div className="min-[1440px]:hidden">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
@@ -282,14 +283,14 @@ export function PatientCard() {
     ["Phone", p.phone], ["Email", p.email], ["Address", p.address],
   ];
   return (
-    <aside aria-label="Patient details" className="sticky top-3 mt-3 hidden w-[280px] shrink-0 self-start min-[1440px]:block">
+    <aside aria-label="Patient details" className="hidden w-[236px] shrink-0 border-l border-line bg-white min-[1440px]:block">
       {/* Scrolls on its own when the details and history are taller than the window. */}
-      <div className="max-h-[calc(100vh-110px)] overflow-y-auto rounded-2xl bg-white p-5 shadow-card [scrollbar-width:thin]">
+      <div className="h-full overflow-y-auto p-3.5 [scrollbar-width:thin]">
         <div className="flex items-start justify-between gap-2">
-          <Avatar name={p.name} size={52} />
+          <Avatar name={p.name} size={42} />
           <button type="button" onClick={close} aria-label="Close patient" title="Close patient" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink"><X size={17} /></button>
         </div>
-        <div className="mt-3 break-words text-lg font-semibold leading-tight text-ink">{p.name}</div>
+        <div className="mt-2.5 break-words text-base font-semibold leading-tight text-ink">{p.name}</div>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand">{p.uhid}</span>
                 <MergedNumbers p={p} />
@@ -297,15 +298,15 @@ export function PatientCard() {
         </div>
         <RedFlagAlert alerts={alerts} className="mt-4" />
         <AllergyAlert allergies={allergies} className="mt-2" />
-        <dl className="m-0 mt-4 space-y-2.5 border-t border-line pt-4 text-sm">
+        <dl className="m-0 mt-3 space-y-2 border-t border-line pt-3 text-[13px]">
           {rows.map(([k, v]) => (
-            <div key={k} className="grid grid-cols-[96px_1fr] gap-2">
+            <div key={k} className="grid grid-cols-[76px_1fr] gap-1.5">
               <dt className="text-muted">{k}</dt>
               <dd className="m-0 break-words text-ink">{v || "—"}</dd>
             </div>
           ))}
         </dl>
-        <div className="mt-5 space-y-2 border-t border-line pt-4">
+        <div className="mt-3 space-y-1.5 border-t border-line pt-3">
           <QuickActions wide />
         </div>
         <RecentHistory patient={p} />
@@ -508,20 +509,20 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
   }
 
   return (
-    <aside className="hidden w-[248px] shrink-0 flex-col border-r border-line bg-white lg:flex" aria-label="Patient list">
+    <aside className="hidden w-[216px] shrink-0 flex-col border-r border-line bg-white lg:flex" aria-label="Patient list">
       <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-4">
         <h2 className="m-0 text-base font-semibold text-ink">Patients</h2>
-        <div className="flex items-center gap-1">
-          {can("patients.register") && (
-            <Button variant="primary" className="whitespace-nowrap px-2.5 py-1.5 text-xs" onClick={() => setAdding(true)}><UserPlus size={14} /> New patient</Button>
-          )}
-          <button type="button" onClick={() => patientPanelPref.set(true)} title="Hide the patient list" aria-label="Hide the patient list" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink">
-            <PanelLeftClose size={17} />
-          </button>
-        </div>
+        <button type="button" onClick={() => patientPanelPref.set(true)} title="Hide the patient list" aria-label="Hide the patient list" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink">
+          <PanelLeftClose size={16} />
+        </button>
       </div>
-      <div className="px-3 pb-2">
-        <label className="flex items-center gap-2 rounded-xl border border-line-strong bg-white px-3 py-2 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand-ring">
+      {can("patients.register") && (
+        <div className="px-3 pb-3">
+          <Button variant="primary" className="w-full justify-center whitespace-nowrap py-2 text-sm" onClick={() => setAdding(true)}><UserPlus size={15} /> New patient</Button>
+        </div>
+      )}
+      <div className="px-3 pb-3">
+        <label className="flex items-center gap-2 rounded-lg border border-line-strong bg-white px-2.5 py-1.5 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand-ring">
           <Search size={15} className="shrink-0 text-muted" aria-hidden />
           <input
             ref={searchRef}
@@ -532,18 +533,18 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
             onChange={e => setQ(e.target.value)}
             placeholder="Name, phone or UHID"
             aria-label="Search patients"
-            className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-muted focus:outline-none"
           />
         </label>
       </div>
       {!searching && (
-        <div role="tablist" aria-label="Patient list" className="mx-3 mb-2 flex gap-1 rounded-xl bg-hover p-1">
+        <div role="tablist" aria-label="Patient list" className="mx-3 mb-2 flex gap-1 rounded-lg bg-hover p-0.5">
           {([...(canToday ? [["today", "Today"]] : []), ["recent", "Recent"]] as [typeof view, string][]).map(([k, label]) => (
-            <button key={k} role="tab" type="button" aria-selected={view === k} onClick={() => setView(k)} className={`flex-1 rounded-lg px-3 py-1 text-sm font-medium ${view === k ? "bg-white text-ink shadow-xs" : "text-ink-2 hover:text-ink"}`}>{label}</button>
+            <button key={k} role="tab" type="button" aria-selected={view === k} onClick={() => setView(k)} className={`flex-1 rounded-md px-2 py-0.5 text-[13px] font-medium ${view === k ? "bg-white text-ink shadow-xs" : "text-ink-2 hover:text-ink"}`}>{label}</button>
           ))}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">{body}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4">{body}</div>
 
       <Modal open={adding} onClose={() => setAdding(false)} title="New patient" description="Register the patient; they open in a new tab when saved." width="max-w-4xl">
         <RegistrationForm onSaved={registered} />

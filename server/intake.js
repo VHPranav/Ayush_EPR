@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { requirePerm } from './permissions.js';
+import { phoneError } from './phone.js';
 import { transactional } from './transaction.js';
 import { visitForWrite } from './chart-safety.js';
 
@@ -91,6 +92,10 @@ export function cleanAnswers(raw) {
   }
   for (const [amount, toggle] of Object.entries(AMOUNT_OF)) if (out[toggle] !== 'YES') out[amount] = '';
   if (!out.name) fail(400, 'Name is required');
+  if (!out.phone) fail(400, 'Phone no. is required');
+  if (!out.email) fail(400, 'Email is required');
+  const phoneProblem = phoneError(out.phone, 'Phone no.');
+  if (phoneProblem) fail(400, phoneProblem);
   if (out.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email)) fail(400, 'Email: check the address');
   if (out.weight && !(Number(out.weight.replace(',', '.')) > 0 && Number(out.weight.replace(',', '.')) < 500)) fail(400, 'Weight: enter a number in kg');
   return out;

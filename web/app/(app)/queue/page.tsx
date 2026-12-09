@@ -131,7 +131,7 @@ export default function QueuePage() {
           </div>
         } />
 
-      <div className="mb-5 grid grid-cols-2 gap-5 lg:grid-cols-4">
+      <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Expected" value={loading && !data ? "…" : lanes.expected.length} />
         <StatCard label="Waiting" value={loading && !data ? "…" : lanes.waiting.length}
           hint={lanes.waiting.length ? <Pill tone={waitTone(longest)}>Longest wait {longest} min</Pill> : null} />
@@ -141,7 +141,7 @@ export default function QueuePage() {
       </div>
 
       {error && !data ? <Card><Empty>Could not load the queue: {error}</Empty></Card> : (
-        <div className="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="mb-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
           {lane("expected", "Expected", "Nobody else is expected today.")}
           {lane("waiting", "Waiting", "Nobody is waiting.")}
           {lane("consulting", "In consultation", "No consultation in progress.")}

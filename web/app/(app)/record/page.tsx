@@ -72,7 +72,7 @@ function Record() {
     <>
       <ExamSection r={exam} />
 
-      <div className="mb-5 flex flex-wrap items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         {(Object.keys(KIND) as Kind[]).map(k => {
           const { label, icon: Icon } = KIND[k];
           return <button key={k} type="button" className={`${chip(show.has(k))} inline-flex items-center gap-1.5`} aria-pressed={show.has(k)} onClick={() => toggle(k)}><Icon size={16} /> {label}</button>;
@@ -82,7 +82,7 @@ function Record() {
 
       {sessions.error && <p className="mb-3 text-sm text-danger">Could not load therapy sessions: {sessions.error}</p>}
       {days.length ? days.map(({ day, items }) => (
-        <section key={day} className="mb-6">
+        <section key={day} className="mb-3">
           <h2 className="mb-3 flex items-center gap-3 text-base font-semibold text-ink">
             <span className="rounded-lg bg-brand-soft px-2.5 py-1 text-brand">{fmtDate(day)}</span>
             <span className="h-px flex-1 bg-line" />
@@ -138,7 +138,7 @@ function ExamSection({ r }: { r?: ClinicalRecord }) {
   const meds = (p.medicines ?? []).filter(m => m.name || m.generic)
     .sort((a, b) => (KIND_ORDER.indexOf(a.kind ?? "") + 4) % 4 - (KIND_ORDER.indexOf(b.kind ?? "") + 4) % 4);
   return (
-    <section className="mb-6 overflow-hidden rounded-2xl bg-white shadow-card">
+    <section className="mb-3 overflow-hidden rounded-2xl bg-white shadow-card">
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-4 text-base font-semibold text-ink">
         {head}
         {r.author_name && <span className="text-sm font-normal text-muted">· {r.author_name}</span>}

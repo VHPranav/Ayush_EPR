@@ -51,7 +51,7 @@ export default function BillingPage() {
 
 function PatientSection() {
   const { patient } = usePatient();
-  if (!patient) return <p className="m-0 mb-6 text-sm text-muted">To create or review one patient&apos;s invoices, find them with the search bar above.</p>;
+  if (!patient) return <p className="m-0 mb-3 text-sm text-muted">To create or review one patient&apos;s invoices, find them with the search bar above.</p>;
   return <Billing />;
 }
 
@@ -81,7 +81,7 @@ function Overview() {
   const sum = data?.summary;
   return (
     <>
-      <div className="mb-5 grid grid-cols-1 gap-5 sm:grid-cols-3">
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
         {[["Outstanding", sum ? money(sum.open_total) : "…", sum ? `${sum.open_count} open invoice${sum.open_count === 1 ? "" : "s"}` : ""], ["Invoiced this month", sum ? money(sum.invoiced_month) : "…", "excluding voided"], ["Paid this month", sum ? money(sum.paid_month) : "…", "invoices dated this month"]].map(([label, value, hint]) => (
           <section key={label} className="rounded-2xl bg-white p-5 shadow-card">
             <div className="text-sm font-medium text-muted">{label}</div>

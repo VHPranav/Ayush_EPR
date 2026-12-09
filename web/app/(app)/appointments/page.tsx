@@ -76,9 +76,9 @@ export default function AppointmentsPage() {
             ))}
           </div>
         } />
-      {tab === "calendar" ? <Card><AppointmentCalendar /></Card> : <>
+      {tab === "calendar" ? <Card className="mb-0" bodyClass="p-3"><AppointmentCalendar /></Card> : <>
       {booked && (
-        <div ref={confirmRef} role="status" className="mb-5 rounded-2xl bg-good-soft p-5 text-good">
+        <div ref={confirmRef} role="status" className="mb-3 rounded-2xl bg-good-soft p-5 text-good">
           <div className="font-semibold">Appointment booked</div>
           <div className="mt-1 text-sm">{booked.text}</div>
           <div className="mt-3 flex flex-wrap gap-2">

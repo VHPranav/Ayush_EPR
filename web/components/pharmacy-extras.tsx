@@ -307,7 +307,7 @@ export function PharmacyReport() {
       </Card>
       {error ? <Card><Empty>Could not load: {error}</Empty></Card> : !d ? <Card><Empty>Loading…</Empty></Card> : (
         <>
-          <div className="mb-5 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label="Stock value" value={money(d.stock.cost_value)} hint={`at cost · ${money(d.stock.sale_value)} at selling price`} />
             <StatCard label="Purchased" value={money(d.purchases.total)} hint={`${d.purchases.purchases} purchase${d.purchases.purchases === 1 ? "" : "s"} in the period`} />
             <StatCard label="Dispensed" value={money(d.dispensed.sale_value)} hint={`${d.dispensed.prescriptions} prescription${d.dispensed.prescriptions === 1 ? "" : "s"} · margin ${money(d.dispensed.margin)}`} />

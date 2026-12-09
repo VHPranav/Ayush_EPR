@@ -1,7 +1,9 @@
 "use client";
 // The patient registration form, used on the Patients page and in the "New patient" window of the patient panel.
 import { useState } from "react";
-import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, joinPhone } from "@/lib/intake-form";
+import { phoneError } from "@/lib/phone";
+import { CountryCodeSelect } from "@/components/country-code-select";
+import { DEFAULT_COUNTRY_CODE, joinPhone } from "@/lib/intake-form";
 import { api } from "@/lib/api";
 import { errMsg, fmtDateEU } from "@/lib/format";
 import { useToast } from "@/lib/toast";
@@ -67,6 +69,8 @@ export function RegistrationForm({ onSaved, submitLabel = "Save & generate UHID"
     if (!f.first.trim() || !f.last.trim()) return toast("First and last name are required");
     const fullName = [f.first, f.middle, f.last].filter(Boolean).join(" ").trim();
     const dob = buildDob(f.dobDay, f.dobMonth, f.dobYear);
+    const pe = phoneError(f.phone, "Phone") || phoneError(f.emergencyPhone, "Emergency contact phone");
+    if (pe) return toast(pe);
     const emergency = [f.emergencyName, f.emergencyPhone].filter(Boolean).join(" — ");
     // Saved with the country code: "+382 69123456".
     const phone = joinPhone(f.phoneCode, f.phone);
@@ -140,9 +144,7 @@ export function RegistrationForm({ onSaved, submitLabel = "Save & generate UHID"
       <SelectField label="Sex" value={f.sex} onChange={set("sex")} options={["Female", "Male", "Other"]} />
       <Field label="Phone">
         <div className="flex gap-2">
-          <Select aria-label="Country code" value={f.phoneCode} onChange={e => set("phoneCode")(e.target.value)} className="w-27! shrink-0 px-2.5!">
-            {COUNTRY_CODES.map(c => <option key={c.code + c.en} value={c.code}>{`${c.iso} ${c.code}${" ".repeat(6)}${c.en}`}</option>)}
-          </Select>
+          <CountryCodeSelect value={f.phoneCode} onChange={set("phoneCode")} className="w-27 shrink-0" />
           <input type="tel" name="tel" autoComplete="tel-national" value={f.phone} onChange={e => set("phone")(e.target.value)}
             placeholder="69 123 456" className={`${telClass} min-w-0 flex-1`} />
         </div>

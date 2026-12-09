@@ -117,7 +117,7 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
       {!canWrite && <ViewOnly what="the initial exam" />}
       {/* No exam yet but the patient filled in the tablet form: point to it, so nobody types it in again. */}
       {canWrite && intake && !latest && !dirty && (
-        <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl bg-brand-soft px-5 py-4 text-sm text-ink">
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-brand-soft px-5 py-4 text-sm text-ink">
           <span className="min-w-0 flex-1">The patient filled in the intake form on the tablet ({fmtDateTime(intake.created_at)}). Their answers are on the Doctor page; you can copy them into this exam.</span>
           <Button variant="primary" onClick={prefill}><Wand2 size={16} /> Fill from intake form</Button>
         </div>
@@ -162,7 +162,7 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
       </div>
 
       {canWrite && (
-        <div className="sticky bottom-0 z-10 -mx-1 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white/95 px-5 py-3 shadow-pop backdrop-blur">
+        <div className="sticky bottom-0 z-10 -mx-1 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white/95 px-5 py-3 shadow-pop backdrop-blur">
           <span className="text-sm text-muted">
             {dirty ? <b className="text-warn">Unsaved changes</b> : latest ? <>Last saved {fmtDateTime(latest.created_at)}{latest.author_name ? ` by ${latest.author_name}` : ""}</> : "Not saved yet"}
           </span>

@@ -268,3 +268,7 @@ body { background: var(--color-page); color: var(--color-ink); font-family: var(
   .availability-save .waflo-actions { justify-content: stretch; }
   .availability-save .waflo-actions button { flex: 1; }
 }
+
+/* Scroll bars are hidden everywhere; scrolling still works with the wheel, trackpad, touch and keyboard. */
+* { scrollbar-width: none !important; -ms-overflow-style: none; }
+*::-webkit-scrollbar { display: none !important; width: 0; height: 0; }
