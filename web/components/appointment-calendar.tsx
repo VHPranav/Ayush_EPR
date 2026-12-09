@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg } from "@/lib/format";
-import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, joinPhone } from "@/lib/intake-form";
+import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, joinPhone, phoneProblem } from "@/lib/intake-form";
 import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { useToast } from "@/lib/toast";
@@ -141,7 +141,7 @@ function visibleLayout(items: CalAppt[], cap: number) {
 }
 
 /** Calls the API and, when the server reports a double-booking, asks before repeating the call with confirmClash. */
-async function withClashCheck<T>(send: (confirmClash: boolean) => Promise<T>): Promise<T | undefined> {
+export async function withClashCheck<T>(send: (confirmClash: boolean) => Promise<T>): Promise<T | undefined> {
   try {
     return await send(false);
   } catch (e) {
@@ -791,6 +791,7 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
   const [np, setNp] = useState<NewPatient | null>(null);
+  const [phoneSeen, setPhoneSeen] = useState(false);
   const [saving, setSaving] = useState(false);
   const canRegister = can("patients.register");
   const [f, setF] = useState({ date: "", time: "", minutes: "30", type: "CONSULTATION", provider: "", reason: "", title: "", every: "", count: "5" });
@@ -802,6 +803,7 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
       setF({ date: slot.date, time: slot.time, minutes: "30", type: "CONSULTATION", provider: slot.provider, reason: "", title: "", every: "", count: "5" });
       setPicked(patient && !slot.newPatient ? { id: patient.patient_id, name: patient.name, uhid: patient.uhid } : null);
       setNp(slot.newPatient ? { ...BLANK_PATIENT } : null);
+      setPhoneSeen(false);
       setQ(""); setTerm("");
     }, 0);
     return () => clearTimeout(t);
@@ -828,8 +830,8 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
     if (!isBlock && !picked && !np) return toast("Choose the patient");
     if (!isBlock && !picked && np) {
       if (!np.name.trim()) return toast("Enter the patient's name");
-      if (!np.phone.trim()) return toast("Enter the mobile number");
-      if (!/^[\d\s()+-]{5,20}$/.test(np.phone.trim())) return toast("Check the mobile number");
+      const bad = phoneProblem(np.code, np.phone);
+      if (bad) { setPhoneSeen(true); return toast(bad); }
       if (np.age.trim() && !/^\d{1,3}$/.test(np.age.trim())) return toast("Age must be a whole number of years");
       if (np.age.trim() && Number(np.age) > 130) return toast("Check the age");
     }
@@ -866,6 +868,7 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
   }
 
   const newMode = !isBlock && !picked && !!np;
+  const phoneBad = np ? phoneProblem(np.code, np.phone) : null;
   const setN = (k: keyof NewPatient) => (v: string) => setNp(x => (x ? { ...x, [k]: v } : x));
   return (
     <Modal open={!!slot} onClose={onClose} title={isBlock ? `Add ${typeLabel(f.type).toLowerCase()}` : newMode ? "New patient and appointment" : "Book an appointment"}
@@ -891,8 +894,9 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
                   <Select aria-label="Country code" value={np!.code} onChange={e => setN("code")(e.target.value)} className="w-27! shrink-0 px-2.5!">
                     {COUNTRY_CODES.map(c => <option key={c.code + c.en} value={c.code}>{`${c.iso} ${c.code}${" ".repeat(6)}${c.en}`}</option>)}
                   </Select>
-                  <Input type="tel" value={np!.phone} onChange={e => setN("phone")(e.target.value)} placeholder="69 123 456" autoComplete="off" className="min-w-0 flex-1" />
+                  <Input type="tel" inputMode="tel" value={np!.phone} onChange={e => setN("phone")(e.target.value.replace(/[^\d\s()+/.-]/g, ""))} onBlur={() => setPhoneSeen(true)} placeholder="69 123 456" autoComplete="off" aria-invalid={phoneSeen && !!phoneBad} className={`min-w-0 flex-1 ${phoneSeen && phoneBad ? "border-red-500!" : ""}`} />
                 </div>
+                {phoneSeen && phoneBad && <p role="alert" className="mt-1 text-xs text-red-600">{phoneBad}</p>}
               </Field>
               <div className="grid grid-cols-[110px_1fr] gap-3">
                 <Field label="Age"><Input inputMode="numeric" value={np!.age} onChange={e => setN("age")(e.target.value.replace(/\D/g, "").slice(0, 3))} placeholder="Years" autoComplete="off" /></Field>

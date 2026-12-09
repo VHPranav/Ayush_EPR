@@ -129,7 +129,7 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
   return (
     <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
       {!canWrite && <ViewOnly what="the clinical record" />}
-      <Card title="Modern Clinical Assessment">
+      <Card title="Clinical Assessment">
         <AreaField className={NOTE_BOX} label="Chief complaints" value={f.cc} onChange={set("cc")} />
         <Grid cols={2}>
           <AreaField className={NOTE_BOX} label="History of Present Illness (HPI)" value={f.hpi} onChange={set("hpi")} />

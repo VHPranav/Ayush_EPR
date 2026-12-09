@@ -43,9 +43,26 @@ export function startTimes(first, alsoAt) {
 
 /**
  * What already fills [start, start+minutes) for this doctor/therapist: a scheduled patient appointment, or a meeting /
- * lunch of theirs or of the whole clinic. With no doctor set only whole-clinic blocks count.
+ * lunch of theirs or of the whole clinic. With patientId, the same patient already booked then (with anyone) also
+ * counts; with no doctor set, any patient already booked at that time at this location counts.
  */
-export async function findClash(c, { providerId, start, minutes, locationId, ignoreAppointment = null, ignoreBlock = null }) {
+export async function findClash(c, { providerId, patientId = null, start, minutes, locationId, ignoreAppointment = null, ignoreBlock = null }) {
+  const overlap = `a.status='SCHEDULED' AND ($4::uuid IS NULL OR a.appointment_id<>$4::uuid)
+          AND a.appointment_at < $2::timestamptz + make_interval(mins => $3) AND a.appointment_at + make_interval(mins => a.duration_minutes) > $2::timestamptz`;
+  if (patientId) {
+    const a = (await c.query(
+      `SELECT a.appointment_at AS at, p.name AS label, u.display_name AS provider_name FROM appointments a
+         JOIN patients p ON p.patient_id=a.patient_id LEFT JOIN users u ON u.user_id=a.provider_user
+        WHERE a.patient_id=$1 AND ${overlap} ORDER BY a.appointment_at LIMIT 1`, [patientId, start.toISOString(), minutes, ignoreAppointment])).rows[0];
+    if (a) return { ...a, kind: 'SAME_PATIENT' };
+  }
+  if (!providerId) {
+    const a = (await c.query(
+      `SELECT a.appointment_at AS at, p.name AS label, u.display_name AS provider_name FROM appointments a
+         JOIN patients p ON p.patient_id=a.patient_id LEFT JOIN users u ON u.user_id=a.provider_user
+        WHERE a.location_id=$1 AND ${overlap} ORDER BY a.appointment_at LIMIT 1`, [locationId, start.toISOString(), minutes, ignoreAppointment])).rows[0];
+    if (a) return { ...a, kind: 'SLOT_TAKEN' };
+  }
   if (providerId) {
     const a = (await c.query(
       `SELECT a.appointment_at AS at, p.name AS label, u.display_name AS provider_name FROM appointments a
@@ -66,6 +83,10 @@ export async function findClash(c, { providerId, start, minutes, locationId, ign
 
 /** "Dr X already has <patient> booked at that time." / "... has lunch at that time." */
 export function clashMessage(clash, question) {
+  const end = question ? `. ${question}` : '.';
+  const withWhom = clash.provider_name ? ` with ${clash.provider_name}` : '';
+  if (clash.kind === 'SAME_PATIENT') return `${clash.label} already has an appointment${withWhom} at that time${end}`;
+  if (clash.kind === 'SLOT_TAKEN') return `${clash.label} is already booked${withWhom} at that time${end}`;
   const who = clash.provider_name || 'That doctor';
   const what = clash.kind === 'APPOINTMENT' ? `${clash.label} booked` : clash.label;
   return `${who} already has ${what} at that time${question ? `. ${question}` : '.'}`;

@@ -774,7 +774,7 @@ app.post('/api/patients/:id/appointments', auth, requirePerm('appointments.write
   const minutes = minutesOf(b.durationMinutes);
   if (b.providerUser) await c.query('SELECT doctor_id FROM doctor_availability WHERE doctor_id=$1 FOR UPDATE',[b.providerUser]);
   if (!b.confirmClash) {
-    const found = await clashesFor(c, times, { providerId: b.providerUser || null, minutes, locationId: req.auth.location_id });
+    const found = await clashesFor(c, times, { providerId: b.providerUser || null, patientId: req.params.id, minutes, locationId: req.auth.location_id });
     if (found) return res.status(409).json(clashError(found, times.length, 'Book anyway?'));
   }
   const series = times.length > 1 ? crypto.randomUUID() : null;
@@ -822,10 +822,11 @@ app.put('/api/appointments/:id', auth, requirePerm('appointments.write'), transa
   const minutes = b.durationMinutes === undefined ? a.duration_minutes : Number(b.durationMinutes);
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 480) return res.status(400).json({ error: 'Appointment length must be between 5 and 480 minutes' });
   const provider = b.providerUser === undefined ? a.provider_user : (b.providerUser || null);
-  const moved = b.appointmentAt !== undefined || b.providerUser !== undefined || b.durationMinutes !== undefined;
+  // Only a real change of time, length or doctor counts as a move (saving the same values back is just an edit).
+  const moved = when.getTime() !== new Date(a.appointment_at).getTime() || minutes !== a.duration_minutes || (provider || null) !== (a.provider_user || null);
   if (provider) await c.query('SELECT doctor_id FROM doctor_availability WHERE doctor_id=$1 FOR UPDATE',[provider]);
   if (moved && !b.confirmClash && (b.status ?? a.status) === 'SCHEDULED') {
-    const clash = await findClash(c, { providerId: provider, start: when, minutes, locationId: a.location_id, ignoreAppointment: a.appointment_id });
+    const clash = await findClash(c, { providerId: provider, patientId: a.patient_id, start: when, minutes, locationId: a.location_id, ignoreAppointment: a.appointment_id });
     if (clash) return res.status(409).json({ error: clashMessage(clash, 'Book anyway?'), clash: true });
   }
   // Who made the change (and why) for the appointment history trigger.

@@ -11,7 +11,7 @@ import { api, PATIENT_KEY } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { patientHome } from "@/lib/permissions";
 import { errMsg, fmtDateEU } from "@/lib/format";
-import { amountValue, blankAnswers, COUNTRY_CODES, INTAKE_STEPS, joinPhone, MONTHS, parseAmount, PERIODS, splitPhone, T, visibleAnswers, type Amount, type IntakeAnswers, type IntakeField } from "@/lib/intake-form";
+import { amountValue, blankAnswers, COUNTRY_CODES, INTAKE_STEPS, intakeProblem, joinPhone, MONTHS, parseAmount, PERIODS, splitPhone, T, visibleAnswers, type Amount, type IntakeAnswers, type IntakeField } from "@/lib/intake-form";
 import type { Patient, PatientSummary } from "@/lib/types";
 import { Button, Modal } from "@/components/ui";
 import { SignaturePad, type SignaturePadHandle } from "@/components/signature-pad";
@@ -356,30 +356,38 @@ function PatientForm({ target, position, answers, setAnswers, onExit, onDone }: 
   const [sending, setSending] = useState(false);
   const pad = useRef<SignaturePadHandle>(null);
   const top = useRef<HTMLDivElement>(null);
-  const set = (k: string) => (v: string) => setAnswers(a => ({ ...a, [k]: v }));
+  /** The field with a problem: marked in red with its message until the patient changes it. */
+  const [bad, setBad] = useState<{ key: string; t: readonly [string, string] } | null>(null);
+  const set = (k: string) => (v: string) => {
+    setAnswers(a => ({ ...a, [k]: v }));
+    if (bad?.key === k) { setBad(null); setProblem(null); }
+  };
 
   const go = (n: number) => {
     setProblem(null);
+    setBad(null);
     setStep(n);
     top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  function check(n: number): readonly [string, string] | null {
-    if (n !== 0) return null;
-    if (!answers.name.trim()) return T.needName;
-    if (answers.dob === "invalid") return T.badDate;
-    if (answers.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(answers.email.trim())) return T.badEmail;
-    return null;
+  /** Shows the problem on its field and scrolls the field into view. */
+  function show(p: { key: string; t: readonly [string, string] }) {
+    setBad(p);
+    setProblem(p.t);
+    setTimeout(() => document.getElementById(`q-${p.key}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
   }
 
   function next() {
-    const p = check(step);
-    if (p) return setProblem(p);
+    const p = intakeProblem(step, answers);
+    if (p) return show(p);
     go(step + 1);
   }
 
   async function submit() {
-    for (let i = 0; i < REVIEW; i++) { const p = check(i); if (p) { go(i); setProblem(p); return; } }
+    for (let i = 0; i < REVIEW; i++) {
+      const p = intakeProblem(i, answers);
+      if (p) { setStep(i); show(p); return; }
+    }
     if (!consent) return setProblem(T.needConsent);
     const signature = pad.current?.toDataUrl();
     if (!signature) return setProblem(T.needSign);
@@ -426,7 +434,10 @@ function PatientForm({ target, position, answers, setAnswers, onExit, onDone }: 
       {step < REVIEW ? (
         <div className="space-y-6">
           {current.fields.filter(f => !f.showIf || answers[f.showIf] === "YES").map(f => (
-            <Question key={f.key} field={f} value={answers[f.key]} onChange={set(f.key)} />
+            <div key={f.key} id={`q-${f.key}`} className="scroll-mt-24">
+              <Question field={f} value={answers[f.key]} onChange={set(f.key)} invalid={bad?.key === f.key} />
+              {bad?.key === f.key && <p className="mt-2 text-base font-medium text-danger"><Bi t={bad.t} /></p>}
+            </div>
           ))}
           {step > 0 && <p className="text-sm text-muted"><Bi t={T.optional} /></p>}
         </div>
@@ -481,13 +492,15 @@ function PatientForm({ target, position, answers, setAnswers, onExit, onDone }: 
   );
 }
 
-function Question({ field: f, value, onChange }: { field: IntakeField; value: string; onChange: (v: string) => void }) {
+function Question({ field: f, value, onChange, invalid = false }: { field: IntakeField; value: string; onChange: (v: string) => void; invalid?: boolean }) {
   const label = <span className="mb-2 block text-lg font-semibold text-ink"><Bi t={[f.en, f.me]} /></span>;
+  // A field with a problem: red outline around its inputs (the message is shown under it by the form).
+  const ring = invalid ? "rounded-2xl ring-2 ring-danger ring-offset-4" : "";
   if (f.kind === "yesno") {
     return (
       <fieldset>
         <legend className="w-full">{label}</legend>
-        <div className="grid grid-cols-2 gap-3">
+        <div className={`grid grid-cols-2 gap-3 ${ring}`}>
           {(["YES", "NO"] as const).map(v => (
             <button
               key={v}
@@ -503,23 +516,25 @@ function Question({ field: f, value, onChange }: { field: IntakeField; value: st
       </fieldset>
     );
   }
-  if (f.kind === "date") return <fieldset><legend className="w-full">{label}</legend><DateInput value={value} onChange={onChange} /></fieldset>;
-  if (f.kind === "tel") return <fieldset><legend className="w-full">{label}</legend><PhoneInput value={value} onChange={onChange} placeholder={f.placeholder} /></fieldset>;
-  if (f.kind === "amount") return <fieldset><legend className="w-full">{label}</legend><AmountInput field={f} value={value} onChange={onChange} /></fieldset>;
+  if (f.kind === "date") return <fieldset><legend className="w-full">{label}</legend><div className={ring}><DateInput value={value} onChange={onChange} /></div></fieldset>;
+  if (f.kind === "tel") return <fieldset><legend className="w-full">{label}</legend><div className={ring}><PhoneInput value={value} onChange={onChange} placeholder={f.placeholder} /></div></fieldset>;
+  if (f.kind === "amount") return <fieldset><legend className="w-full">{label}</legend><div className={ring}><AmountInput field={f} value={value} onChange={onChange} /></div></fieldset>;
   return (
     <label className="block">
       {label}
       {f.kind === "long" ? (
-        <textarea value={value} onChange={e => onChange(e.target.value)} rows={3} className={`${big} min-h-[120px]`} />
+        <textarea value={value} onChange={e => onChange(e.target.value)} rows={3} aria-invalid={invalid} className={`${big} min-h-[120px] ${invalid ? "border-danger!" : ""}`} />
       ) : (
         <input
           value={value}
-          onChange={e => onChange(e.target.value)}
+          // Numbers (weight, hours of sleep) take digits and one decimal point or comma only.
+          onChange={e => onChange(f.kind === "number" ? e.target.value.replace(/[^0-9.,]/g, "") : e.target.value)}
           placeholder={f.placeholder}
           type={f.kind === "email" ? "email" : "text"}
           inputMode={f.kind === "number" ? "decimal" : f.kind === "email" ? "email" : undefined}
           autoComplete={f.key === "name" ? "name" : f.kind === "email" ? "email" : "off"}
-          className={big}
+          aria-invalid={invalid}
+          className={`${big} ${invalid ? "border-danger!" : ""}`}
         />
       )}
     </label>

@@ -149,6 +149,31 @@ export function splitPhone(v: string): { code: string; number: string } {
   const c = [...COUNTRY_CODES].sort((a, b) => b.code.length - a.code.length).find(x => t.startsWith(x.code));
   return c ? { code: c.code, number: t.slice(c.code.length).trim() } : { code: DEFAULT_COUNTRY_CODE, number: t };
 }
+/**
+ * What is wrong with a mobile number, or null when it looks right. Montenegrin mobiles have 8 digits after +382 and
+ * start with 6 (e.g. 69 123 456; a leading 0 is allowed); other countries need 6 to 13 digits (15 in all with the code).
+ */
+export function phoneProblem(code: string, number: string): string | null {
+  return phoneProblemBi(code, number)?.[0] ?? null;
+}
+/** The same check with the message in English and Montenegrin (for the patient's tablet form). */
+export function phoneProblemBi(code: string, number: string): readonly [string, string] | null {
+  const n = number.trim();
+  if (!n) return ["Enter the mobile number", "Unesite broj mobilnog telefona"];
+  if (!/^\+?[\d\s()/.-]+$/.test(n)) return ["Use digits only in the mobile number", "Broj telefona može sadržati samo cifre"];
+  if (n.startsWith("+")) {
+    const all = n.replace(/\D/g, "");
+    return all.length < 8 || all.length > 15 ? ["Check the mobile number: it should have 8 to 15 digits with the country code", "Provjerite broj: treba da ima 8 do 15 cifara sa pozivnim brojem"] : null;
+  }
+  const d = n.replace(/\D/g, "").replace(/^0+/, "");
+  if (code === "+382") {
+    if (d.length !== 8) return ["A Montenegrin mobile number has 8 digits, e.g. 69 123 456", "Crnogorski broj mobilnog ima 8 cifara, npr. 69 123 456"];
+    if (!d.startsWith("6")) return ["A Montenegrin mobile number starts with 6, e.g. 69 123 456", "Crnogorski broj mobilnog počinje sa 6, npr. 69 123 456"];
+    return null;
+  }
+  if (d.length < 6 || d.length > 13 || d.length + code.replace(/\D/g, "").length > 15) return ["Check the mobile number: it has too few or too many digits", "Provjerite broj: ima premalo ili previše cifara"];
+  return null;
+}
 /** The full number as saved: "+382 69123456" (a leading 0 of the local number is dropped after the code). */
 export function joinPhone(code: string, number: string) {
   const n = number.trim();
@@ -200,4 +225,70 @@ export const T = {
   date: ["Date", "Datum"],
   signature: ["Signature", "Potpis"],
   empty: ["—", "—"],
+  needFullName: ["Please enter your first and last name.", "Molimo unesite ime i prezime."],
+  badName: ["The name can contain letters only.", "Ime može sadržati samo slova."],
+  needDate: ["Please choose your date of birth.", "Molimo izaberite datum rođenja."],
+  futureDate: ["The date of birth cannot be in the future.", "Datum rođenja ne može biti u budućnosti."],
+  badCity: ["Please check the city name.", "Molimo provjerite naziv grada."],
+  badWeight: ["Please enter your weight in kg as a number, e.g. 72.", "Molimo unesite kilažu u kg kao broj, npr. 72."],
+  needAllergies: ["Please write which allergies you have.", "Molimo navedite koje alergije imate."],
+  needAmount: ["Please tell us how much.", "Molimo navedite koliko."],
+  badAmount: ["Please enter a number greater than 0.", "Molimo unesite broj veći od 0."],
+  badSleep: ["Hours of sleep must be a number from 0 to 24.", "Sati sna moraju biti broj od 0 do 24."],
+  tooLong: ["This answer is too long.", "Ovaj odgovor je predug."],
 } as const;
+
+const num = (v: string) => Number(v.trim().replace(",", "."));
+const isNum = (v: string) => /^\d+([.,]\d+)?$/.test(v.trim());
+
+/**
+ * The first problem with the answers on one step of the form, with the field it belongs to (so the form can mark it
+ * and scroll to it), or null when the step is fine. Hidden follow-up questions are not checked.
+ */
+export function intakeProblem(step: number, a: IntakeAnswers): { key: string; t: readonly [string, string] } | null {
+  const fields = (INTAKE_STEPS[step]?.fields ?? []).filter(f => !f.showIf || a[f.showIf] === "YES");
+  for (const f of fields) {
+    const v = (a[f.key] ?? "").trim();
+    const bad = (t: readonly [string, string]) => ({ key: f.key, t });
+    if (v.length > (f.kind === "long" ? 4000 : 200)) return bad(T.tooLong);
+    switch (f.key) {
+      case "name":
+        if (!v) return bad(T.needName);
+        if (!/^[\p{L}\p{M}' .-]+$/u.test(v)) return bad(T.badName);
+        if (v.split(/\s+/).filter(w => /\p{L}/u.test(w)).length < 2) return bad(T.needFullName);
+        break;
+      case "dob":
+        if (!v) return bad(T.needDate);
+        if (v === "invalid") return bad(T.badDate);
+        if (new Date(`${v}T00:00:00`) > new Date()) return bad(T.futureDate);
+        break;
+      case "phone": {
+        const p = splitPhone(v);
+        const problem = phoneProblemBi(p.code, p.number);
+        if (problem) return bad(problem);
+        break;
+      }
+      case "email":
+        if (v && !/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(v)) return bad(T.badEmail);
+        break;
+      case "city":
+        if (v && !/^[\p{L}\p{M}' .()-]+$/u.test(v)) return bad(T.badCity);
+        break;
+      case "weight":
+        if (v && (!isNum(v) || num(v) < 2 || num(v) > 400)) return bad(T.badWeight);
+        break;
+      case "sleepHours":
+        if (v && (!isNum(v) || num(v) > 24)) return bad(T.badSleep);
+        break;
+      case "allergies":
+        if (!v) return bad(T.needAllergies);
+        break;
+    }
+    if (f.kind === "amount") {
+      const m = parseAmount(v, f);
+      if (!m.n && !m.note) return bad(T.needAmount);
+      if (m.n && (!isNum(m.n) || num(m.n) <= 0 || num(m.n) > 10000)) return bad(T.badAmount);
+    }
+  }
+  return null;
+}

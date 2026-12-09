@@ -40,12 +40,18 @@ one patient submits, the thank-you screen offers **Next patient's form** without
 in the list (or a single form) it still offers **Next patient's form**, a blank form for a new patient, so the tablet can
 go straight to the next person. Going back to the EPR, or choosing an existing patient (**Staff: choose a patient**),
 needs the staff password. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
-Timeline; the Initial exam page offers **Fill from intake form**.
+Timeline; the Initial exam page offers **Fill from intake form**. The form checks the answers before going on: first and
+last name (letters only), the full date of birth (not in the future) and the mobile number are required; the email, city,
+weight (2 to 400 kg) and hours of sleep (0 to 24) must look right when given; answering Yes to allergies, smoking,
+alcohol or drugs needs the details. A problem is shown in red under the question, in English and Montenegrin.
 
 **Appointments**: Calendar view (click a day in Month view, or a free slot in Week or Day view, to book with a doctor or a therapist; click an appointment for details; each card shows its time, patient, type, doctor and reason, and where several share a time, **Show N more** lists them all). Past days and times can be booked too, e.g. to record a visit that already took place: you are asked to confirm first, and the audit log marks it as backdated or List view (book for
 the open patient). **Book an appointment** (top of the calendar) opens the booking window on the next free time. In the booking window, **New patient** registers
 a patient who is not yet in the EPR with only **Name**, **Mobile number**, **Age** and **Location** (town or city) and books
-the slot in one step; you are warned first if the name or number may already be registered. The date of birth is then
+the slot in one step; you are warned first if the name or number may already be registered. The mobile number is checked
+as you type (a Montenegrin mobile has 8 digits and starts with 6, e.g. 69 123 456; other countries 6 to 13 digits).
+If the time is already taken (the doctor already has a patient then, the same patient is already booked then, or, with
+**Any available**, another patient is already booked at that time) a warning names who is booked and asks **Book anyway?** The date of birth is then
 marked *estimated* (from the age) until the patient gives the real date on the tablet form or staff correct it.
 Types: New exam, Follow-up, Treatment, Consultation, and **Meeting** / **Lunch** for staff time (for one
 person, or the whole clinic when no one is chosen; patients cannot then be booked into it without a warning, and online

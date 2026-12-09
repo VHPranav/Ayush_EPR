@@ -9,7 +9,7 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import type { FollowUp } from "@/lib/types";
 import { Select } from "@/components/ui";
-import { AppointmentCalendar, VISIT_TYPES } from "@/components/appointment-calendar";
+import { AppointmentCalendar, VISIT_TYPES, withClashCheck } from "@/components/appointment-calendar";
 import { Button, Card, Empty, Grid, PageHead, SelectField, Table, TextField, Td } from "@/components/ui";
 
 export default function AppointmentsPage() {
@@ -54,7 +54,8 @@ export default function AppointmentsPage() {
     if (past && !window.confirm("This time has already passed. Add it to the calendar anyway?")) return;
     try {
       const when = new Date(`${date}T${time}`);
-      const made = await api<{ appointment_id: string }>(`/api/patients/${patient!.patient_id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(minutes), type, reason, providerUser: provider || null, allowPast: past } });
+      const made = await withClashCheck(c => api<{ appointment_id: string }>(`/api/patients/${patient!.patient_id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(minutes), type, reason, providerUser: provider || null, allowPast: past, confirmClash: c } }));
+      if (!made) return;
       const doc = providers?.find(p => p.user_id === provider)?.display_name;
       setBooked({ id: made.appointment_id, text: `${patient!.name} · ${fmtDateTime(when.toISOString())} · ${minutes} min · ${type.toLowerCase()}${doc ? ` · ${doc}` : ""}` });
       setReason("");
