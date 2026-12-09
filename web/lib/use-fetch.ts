@@ -8,6 +8,10 @@ import { errMsg } from "./format";
  * results that belong to a different path. Because Next's Activity re-creates effects when a cached
  * route is shown again, pages refetch automatically on navigation back.
  */
+/** Fired after a patient is registered or an appointment booked outside the patient panel, so its lists refresh. */
+export const PATIENTS_CHANGED = "ayush:patients-changed";
+export const announcePatientsChanged = () => { if (typeof window !== "undefined") window.dispatchEvent(new Event(PATIENTS_CHANGED)); };
+
 export function useFetch<T>(path: string | null) {
   const [state, setState] = useState<{ path: string; data?: T; error?: string } | null>(null);
   const [nonce, setNonce] = useState(0);

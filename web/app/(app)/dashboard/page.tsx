@@ -6,13 +6,13 @@ import { AreaChart, Delta, type Point } from "@/components/charts";
 import { Avatar, Button, Card, Empty, PageHead, Pill, StatCard, Table, Td } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDate, fmtDateTime, money as fmtMoney } from "@/lib/format";
-import { actionLabel, detailText } from "@/lib/audit-labels";
 import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { roleLabel } from "@/lib/roles";
 import { useToast } from "@/lib/toast";
-import type { AuditEntry, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, StockItem } from "@/lib/types";
+import type { AuditEntry, ActiveAlert, DueReview, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, StockItem } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
+import { useQueue } from "@/lib/queue";
 
 type Range = 6 | 12;
 const monthKey = (d: Date) => d.getFullYear() * 12 + d.getMonth();
@@ -59,7 +59,8 @@ export default function DashboardPage() {
   const dispenser = can("pharmacy.write"); // pharmacist: the dashboard is about dispensing and stock, not registrations
   const showMoney = can("billing.read");
   // Finance and the pharmacist have no patient-flow duties, so their dashboards skip registration figures.
-  const showPatients = can("patients.view") && !dispenser && !(showMoney && !can("appointments.read"));
+  const admin = can("users.manage"); // administrators hold every permission, pharmacy included, but need the clinic overview
+  const showPatients = can("patients.view") && (admin || (!dispenser && !(showMoney && !can("appointments.read"))));
   const showChart = showPatients && (can("patients.register") || can("billing.read"));
   const showAppts = can("appointments.read");
   const showStock = can("pharmacy.read");
@@ -72,6 +73,11 @@ export default function DashboardPage() {
   const queue = useFetch<unknown[]>(dispenser ? "/api/pharmacy/queue" : null);
   const money = useFetch<{ summary: InvoiceSummary; invoices: InvoiceRow[] }>(showMoney ? "/api/billing/invoices?status=OPEN" : null);
   const audit = useFetch<AuditEntry[]>(showAudit ? "/api/audit" : null);
+  const reviews = useFetch<DueReview[]>(showAppts && can("clinical.read") ? "/api/reviews/due?days=14" : null);
+  // Administrators see when the last backup was written (same check as System health).
+  const health = useFetch<{ checkedAt: string; backups: { latest: string | null } | null }>(admin ? "/api/system/health" : null);
+  const flags = useFetch<ActiveAlert[]>(can("clinical.read") ? "/api/alerts/active" : null);
+  const waiting = useQueue(showAppts);
 
   const series = useMemo(() => (stats.data ? monthlySeries(stats.data.months, range) : null), [stats.data, range]);
   const thisMonth = series?.[series.length - 1]?.value ?? 0;
@@ -92,12 +98,28 @@ export default function DashboardPage() {
   const cards: ReactNode[] = [];
   if (showPatients) {
     cards.push(<StatCard key="p" label="Patients" value={num(stats, stats.data?.total ?? 0)} />);
-    cards.push(
+    if (!admin) cards.push(
       <StatCard key="n" label="New this month" value={num(stats, thisMonth)}
         hint={!stats.loading && !stats.error ? <Delta value={thisMonth - lastMonth} label=" vs last month" /> : null} />,
     );
   }
-  if (showAppts) cards.push(<StatCard key="a" label="Appointments · 14 days" value={num(followups, followups.data?.length ?? 0)} />);
+  if (admin) {
+    const latest = health.data?.backups?.latest;
+    const ageH = latest ? (new Date(health.data!.checkedAt).getTime() - new Date(latest).getTime()) / 36e5 : null;
+    const label = !health.data ? null : !health.data.backups ? "Not monitored here" : ageH == null ? "No backup found" : ageH > 26 ? "Older than a day" : "Recent";
+    cards.push(
+      <StatCard key="bk" label="Last backup" value={health.loading ? "…" : latest ? fmtDateTime(latest) : "—"}
+        hint={label ? <Link href="/system"><Pill tone={!health.data!.backups ? "gray" : ageH == null ? "red" : ageH > 26 ? "amber" : "green"}>{label}</Pill></Link> : null} />,
+    );
+  }
+  if (showAppts) {
+    // Today at this location: who is in the waiting room now, out of all of today's appointments.
+    const g = waiting.groups;
+    cards.push(
+      <StatCard key="a" label="Waiting now" value={num(waiting, g.waiting.length)}
+        hint={waiting.data ? <Link href="/queue" className="font-semibold text-brand hover:underline">{g.total} today · {g.consulting.length} with doctor · {g.expected.length} expected</Link> : null} />,
+    );
+  }
   if (showMoney) {
     const s = money.data?.summary;
     cards.push(<StatCard key="out" label="Outstanding" value={num(money, s ? fmtMoney(s.open_total) : 0)} hint={s?.open_count ? <Link href="/billing" className="font-semibold text-brand hover:underline">{s.open_count} open invoice{s.open_count === 1 ? "" : "s"}</Link> : null} />);
@@ -162,7 +184,7 @@ export default function DashboardPage() {
   );
 
   return (
-    <>
+    <div className="[&>section]:mb-3">
       <PageHead
         title="Dashboard"
         subtitle={`Welcome back${user ? `, ${firstName(user.name)}` : ""}. ${user ? `Signed in as ${user.roles.map(roleLabel).join(", ")}.` : ""}`}
@@ -176,10 +198,10 @@ export default function DashboardPage() {
         }
       />
 
-      {shown.length > 0 && <div className={`mb-5 grid grid-cols-1 gap-5 sm:grid-cols-2 ${COLS[shown.length]}`}>{shown}</div>}
+      {shown.length > 0 && <div className={`mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 ${COLS[shown.length]}`}>{shown}</div>}
 
       {(showChart || showAppts) && (
-        <div className="mb-5 grid grid-cols-1 gap-5 xl:grid-cols-3">
+        <div className="mb-3 grid grid-cols-1 gap-3 xl:grid-cols-3">
           {showChart && (
             <section className={`rounded-2xl bg-white p-6 shadow-card ${showAppts ? "xl:col-span-2" : "xl:col-span-3"}`}>
               <div className="flex items-start justify-between gap-3">
@@ -201,6 +223,61 @@ export default function DashboardPage() {
           )}
           {apptPanel}
         </div>
+      )}
+
+      {!!flags.data?.length && (
+        <Card title={`Red flags · ${flags.data.length}`} bodyClass="p-0">
+          <ul className="m-0 list-none divide-y divide-line p-0">
+            {flags.data.slice(0, 8).map(a => (
+              <li key={a.alert_id}>
+                <button type="button" onClick={async () => { try { await open(a.patient_id); router.push("/safety"); } catch (e) { toast(errMsg(e)); } }}
+                  className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-subtle">
+                  <Avatar name={a.name} size={34} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold text-ink">{a.name} <span className="font-normal text-muted">{a.uhid}</span></div>
+                    <div className="truncate text-xs text-muted">{a.title}</div>
+                  </div>
+                  <Pill tone={a.severity === "CRITICAL" ? "red" : "amber"}>{a.severity === "CRITICAL" ? "Critical" : "Warning"}</Pill>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {!!reviews.data?.length && (
+        <Card title="Reviews due · 14 days" bodyClass="p-0">
+          <ul className="m-0 list-none divide-y divide-line p-0">
+            {reviews.data.slice(0, 8).map(r => (
+              <li key={r.review_id}>
+                <button type="button" onClick={async () => { try { await open(r.patient_id); router.push("/progress"); } catch (e) { toast(errMsg(e)); } }}
+                  className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-subtle">
+                  <Avatar name={r.name} size={34} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold text-ink">{r.name} <span className="font-normal text-muted">{r.uhid}</span></div>
+                    <div className="truncate text-xs text-muted">{r.label} · due {fmtDate(r.due_date)}</div>
+                  </div>
+                  <Pill tone={r.overdue ? "red" : "amber"}>{r.overdue ? "Overdue" : "Due"}</Pill>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {showPatients && (
+        <Card title="Recent patients" aside={<Link href="/reception" className="text-sm font-semibold text-brand hover:underline">View directory</Link>}>
+          {patients.error ? <Empty>Could not load: {patients.error}</Empty> : patients.loading ? <Empty>Loading…</Empty> : patients.data?.length ? (
+            <Table head={["UHID", "Name", "DOB", "Sex", "Phone", ""]}>
+              {patients.data.slice(0, 5).map(p => (
+                <tr key={p.patient_id}>
+                  <Td>{p.uhid}</Td><Td>{p.name}</Td><Td>{fmtDate(p.dob)}</Td><Td>{p.sex || "—"}</Td><Td>{p.phone || "—"}</Td>
+                  <Td><Button onClick={() => openPatient(p.patient_id)}>Open</Button></Td>
+                </tr>
+              ))}
+            </Table>
+          ) : <Empty>No patients yet.</Empty>}
+        </Card>
       )}
 
       {showMoney && (
@@ -237,33 +314,6 @@ export default function DashboardPage() {
           ) : <Empty>Nothing needs attention — stock levels and expiry dates look fine.</Empty>}
         </Card>
       )}
-
-      {showAudit && (
-        <Card title="Recent audit activity" aside={<Link href="/audit" className="text-sm font-semibold text-brand hover:underline">View all</Link>}>
-          {audit.error ? <Empty>Could not load: {audit.error}</Empty> : audit.loading ? <Empty>Loading…</Empty> : audit.data?.length ? (
-            <Table head={["Time", "User", "Action", "Details"]}>
-              {audit.data.slice(0, 8).map((e, i) => (
-                <tr key={e.audit_id ?? i}><Td>{fmtDateTime(e.event_time)}</Td><Td>{e.username || "—"}</Td><Td>{actionLabel(e.action)}</Td><Td><span className="text-xs text-muted">{detailText(e.details)}</span></Td></tr>
-              ))}
-            </Table>
-          ) : <Empty>No audit events yet.</Empty>}
-        </Card>
-      )}
-
-      {showPatients && (
-        <Card title="Recent patients" aside={<Link href="/reception" className="text-sm font-semibold text-brand hover:underline">View directory</Link>}>
-          {patients.error ? <Empty>Could not load: {patients.error}</Empty> : patients.loading ? <Empty>Loading…</Empty> : patients.data?.length ? (
-            <Table head={["UHID", "Name", "DOB", "Sex", "Phone", ""]}>
-              {patients.data.slice(0, 5).map(p => (
-                <tr key={p.patient_id}>
-                  <Td>{p.uhid}</Td><Td>{p.name}</Td><Td>{fmtDate(p.dob)}</Td><Td>{p.sex || "—"}</Td><Td>{p.phone || "—"}</Td>
-                  <Td><Button onClick={() => openPatient(p.patient_id)}>Open</Button></Td>
-                </tr>
-              ))}
-            </Table>
-          ) : <Empty>No patients yet.</Empty>}
-        </Card>
-      )}
-    </>
+    </div>
   );
 }

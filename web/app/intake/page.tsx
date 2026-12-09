@@ -1,28 +1,33 @@
 "use client";
-// Tablet intake form (SAGLASNOST). Staff pick the patient (or "new patient"), then hand the tablet over.
-// While the patient fills it in there is no navigation to the rest of the EPR: leaving needs the staff password.
+// Tablet intake form (SAGLASNOST). Staff put one or more patients in the list (existing patients, or "new patient"
+// forms), then hand the tablet over. While a patient fills it in there is no navigation to the rest of the EPR: leaving
+// needs the staff password. When several patients are waiting, the thank-you screen opens the next form in the list
+// without the password; after the last one the tablet locks again.
 // On submit the server stores the answers on the patient record and files the signed PDF under Documents.
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Check, Lock, Search, UserPlus } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, Check, Lock, Plus, Search, UserPlus, X } from "lucide-react";
 import { api, PATIENT_KEY } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { patientHome } from "@/lib/permissions";
 import { errMsg, fmtDateEU } from "@/lib/format";
-import { amountValue, blankAnswers, COUNTRY_CODES, INTAKE_STEPS, joinPhone, MONTHS, parseAmount, PERIODS, splitPhone, T, visibleAnswers, type Amount, type IntakeAnswers, type IntakeField } from "@/lib/intake-form";
+import { amountValue, blankAnswers, INTAKE_STEPS, intakeProblem, joinPhone, MONTHS, parseAmount, PERIODS, splitPhone, T, visibleAnswers, type Amount, type IntakeAnswers, type IntakeField } from "@/lib/intake-form";
 import type { Patient, PatientSummary } from "@/lib/types";
 import { Button, Modal } from "@/components/ui";
+import { CountryCodeSelect } from "@/components/country-code-select";
 import { SignaturePad, type SignaturePadHandle } from "@/components/signature-pad";
 
 type Stage = "setup" | "form" | "done";
-interface Target { patientId: string | null; label: string }
+/** One form to fill: an existing patient (with their details filled in) or a new patient. */
+interface Target { slot: number; patientId: string | null; label: string; prefill: IntakeAnswers }
 interface Result { patientId: string; uhid: string; fileName: string; newPatient: boolean }
+let nextSlot = 1;
 
 /** English line with the Montenegrin translation underneath. */
-function Bi({ t, className = "" }: { t: readonly [string, string]; className?: string }) {
+function Bi({ t, className = "", mark = false }: { t: readonly [string, string]; className?: string; mark?: boolean }) {
   return (
     <span className={`block ${className}`}>
-      <span className="block">{t[0]}</span>
+      <span className="block">{t[0]}{mark && <span className="ml-1 text-danger" aria-hidden="true">*</span>}</span>
       <span className="block text-[0.85em] font-normal text-muted">{t[1]}</span>
     </span>
   );
@@ -34,10 +39,31 @@ export default function IntakePage() {
   const { user, ready, can } = useAuth();
   const router = useRouter();
   const [stage, setStage] = useState<Stage>("setup");
-  const [target, setTarget] = useState<Target | null>(null);
+  // Forms still to fill, in order; while a form is open it is the first one.
+  const [queue, setQueue] = useState<Target[]>([]);
+  // How many forms this hand-over started with, and how many have been saved since (for "form 2 of 3").
+  const [batch, setBatch] = useState({ total: 0, done: 0 });
   const [answers, setAnswers] = useState<IntakeAnswers>(blankAnswers);
   const [result, setResult] = useState<Result | null>(null);
-  const [unlock, setUnlock] = useState<null | "exit" | "done" | "back">(null);
+  const [saved, setSaved] = useState<Result[]>([]);
+  const [unlock, setUnlock] = useState<null | "done">(null);
+  const target = stage === "form" ? queue[0] ?? null : null;
+  // Back to the EPR: no password. After a saved form it opens that patient's chart, otherwise the dashboard.
+  const backToEpr = () => {
+    if (result) {
+      try { sessionStorage.setItem(PATIENT_KEY, result.patientId); } catch {}
+      window.location.assign(patientHome(can));
+    } else router.push("/dashboard");
+  };
+  const begin = (t: Target) => { setAnswers({ ...blankAnswers(), ...t.prefill }); setStage("form"); };
+  // After the last form in the list: a blank form for the next new patient, straight away (staff who may register patients).
+  const canNewForm = can("patients.register");
+  const nextNewPatient = () => {
+    const t: Target = { slot: nextSlot++, patientId: null, label: "New patient", prefill: {} };
+    setQueue([t]);
+    setBatch({ total: 1, done: 0 });
+    begin(t);
+  };
 
   useEffect(() => {
     if (ready && !user) router.replace("/login");
@@ -53,13 +79,6 @@ export default function IntakePage() {
     window.addEventListener("beforeunload", warn);
     return () => { window.removeEventListener("popstate", stay); window.removeEventListener("beforeunload", warn); };
   }, [stage]);
-
-  const restart = useCallback(() => {
-    setStage("setup");
-    setTarget(null);
-    setAnswers(blankAnswers());
-    setResult(null);
-  }, []);
 
   if (!ready || !user) return null;
   if (!can("intake.write")) {
@@ -79,52 +98,81 @@ export default function IntakePage() {
       {stage === "setup" && (
         <StaffSetup
           canRegister={can("patients.register")}
-          onStart={(t, prefill) => { setTarget(t); setAnswers({ ...blankAnswers(), ...prefill }); setStage("form"); }}
+          queue={queue}
+          onAdd={(t, startNow) => {
+            const list = [...queue, t];
+            setQueue(list);
+            if (startNow) { setBatch({ total: list.length, done: 0 }); begin(list[0]); }
+          }}
+          onRemove={slot => setQueue(q => q.filter(x => x.slot !== slot))}
+          onStart={() => { if (queue.length) { setBatch({ total: queue.length, done: 0 }); begin(queue[0]); } }}
           onLeave={() => router.push("/dashboard")}
         />
       )}
       {stage === "form" && target && (
         <PatientForm
+          key={target.slot}
           target={target}
+          position={batch.total > 1 ? [batch.done + 1, batch.total] : null}
           answers={answers}
           setAnswers={setAnswers}
-          onExit={() => setUnlock("exit")}
-          onDone={r => { setResult(r); setStage("done"); }}
+          onExit={() => router.push("/dashboard")}
+          onDone={r => {
+            setResult(r);
+            setSaved(s => [...s, r]);
+            setQueue(q => q.slice(1));
+            setBatch(b => ({ ...b, done: b.done + 1 }));
+            setStage("done");
+          }}
         />
       )}
       {stage === "done" && (
         <div className="flex min-h-[70vh] flex-col items-center justify-center text-center">
           <div className="mb-6 flex h-24 w-24 items-center justify-center rounded-full bg-good-soft text-good"><Check size={52} strokeWidth={2.5} /></div>
           <h1 className="text-4xl font-semibold text-ink"><Bi t={T.thanks} /></h1>
-          <p className="mt-4 max-w-xl text-xl text-ink-2"><Bi t={T.thanksHint} /></p>
-          {/* Both need the staff password: the tablet may still be in the patient's hands. */}
-          <div className="mt-16 flex flex-wrap items-center justify-center gap-3">
-            <Button onClick={() => setUnlock("back")} className="px-5 py-3"><ArrowLeft size={18} /> Back to the EPR</Button>
-            <Button onClick={() => setUnlock("done")} className="px-5 py-3"><Lock size={16} /> Next form</Button>
-          </div>
+          {queue.length > 0 ? (
+            <>
+              {/* More patients are waiting: staff set the list up, so the next form opens without the password. */}
+              <p className="mt-4 max-w-xl text-xl text-ink-2"><Bi t={T.thanksNext} /></p>
+              <button type="button" onClick={() => begin(queue[0])}
+                className="mt-10 inline-flex h-16 items-center justify-center gap-3 rounded-2xl bg-brand px-8 text-lg font-semibold text-white shadow-card hover:bg-brand-hover">
+                {T.nextForm[0]} / {T.nextForm[1]} · {batch.done + 1} {T.of[0]} {batch.total} <ArrowRight />
+              </button>
+              <div className="mt-10">
+                <Button onClick={backToEpr} className="px-5 py-3"><ArrowLeft size={18} /> Back to the EPR</Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="mt-4 max-w-xl text-xl text-ink-2"><Bi t={canNewForm ? T.thanksNextOrStaff : T.thanksHint} /></p>
+              {/* A blank form for the next (new) patient opens without the password: it shows nobody's data. Going back
+                  to the EPR or choosing an existing patient needs the staff password, as the tablet may still be with a patient. */}
+              {canNewForm && (
+                <button type="button" onClick={nextNewPatient}
+                  className="mt-10 inline-flex h-16 items-center justify-center gap-3 rounded-2xl bg-brand px-8 text-lg font-semibold text-white shadow-card hover:bg-brand-hover">
+                  {T.nextForm[0]} / {T.nextForm[1]} <ArrowRight />
+                </button>
+              )}
+              <div className={`${canNewForm ? "mt-10" : "mt-16"} flex flex-wrap items-center justify-center gap-3`}>
+                <Button onClick={backToEpr} className="px-5 py-3"><ArrowLeft size={18} /> Back to the EPR</Button>
+                <Button onClick={() => setUnlock("done")} className="px-5 py-3"><Lock size={16} /> {canNewForm ? "Staff: choose a patient" : "Next form"}</Button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
       <StaffUnlock
         open={unlock !== null}
         username={user.username}
-        purpose={unlock === "exit" ? "Leave the form without saving? The patient's answers will be discarded."
-          : unlock === "back" ? "Unlock the tablet to go back to the EPR with this patient open."
-          : "Unlock the tablet to fill in a form for the next patient."}
+        purpose="Unlock the tablet to fill in a form for the next patient."
         onClose={() => setUnlock(null)}
         onUnlocked={() => {
-          const was = unlock;
           setUnlock(null);
-          if (was === "exit") restart();
-          if (was === "done") setStage("setup");
-          // Back to the EPR with this patient open, on their chart (the intake answers are at the top of the Doctor page).
-          if (was === "back" && result) {
-            try { sessionStorage.setItem(PATIENT_KEY, result.patientId); } catch {}
-            window.location.assign(patientHome(can));
-          }
+          setStage("setup");
         }}
       >
-        {unlock !== "exit" && result && (
+        {result && (
           <p className="mb-3 rounded-xl bg-good-soft px-3.5 py-2.5 text-sm text-good">
             Saved {result.newPatient ? "and registered " : ""}<b>{result.uhid}</b>: answers on the patient record, <b>{result.fileName}</b> in Documents.
           </p>
@@ -135,9 +183,11 @@ export default function IntakePage() {
       {stage === "setup" && result && (
         <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-white px-4 py-3 shadow-pop">
           <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-3">
-            <span className="text-sm text-ink-2">Last form saved for <b>{result.uhid}</b>.</span>
+            <span className="text-sm text-ink-2">
+              {saved.length > 1 ? <>Forms saved for <b>{saved.map(s => s.uhid).join(", ")}</b>.</> : <>Last form saved for <b>{result.uhid}</b>.</>}
+            </span>
             <div className="ml-auto flex gap-2">
-              <Button onClick={() => setResult(null)}>Dismiss</Button>
+              <Button onClick={() => { setResult(null); setSaved([]); }}>Dismiss</Button>
               <Button variant="primary" onClick={() => { try { sessionStorage.setItem(PATIENT_KEY, result.patientId); } catch {} router.push("/documents"); }}>Open patient record</Button>
             </div>
           </div>
@@ -157,15 +207,22 @@ function Shell({ children }: { children: ReactNode }) {
 
 // ── Staff: choose the patient ───────────────────────────────────────────────
 
-function StaffSetup({ canRegister, onStart, onLeave }: {
+function StaffSetup({ canRegister, queue, onAdd, onRemove, onStart, onLeave }: {
   canRegister: boolean;
-  onStart: (t: Target, prefill: IntakeAnswers) => void;
+  queue: Target[];
+  /** Adds a form to the list; with startNow (only offered while the list is empty) it opens straight away. */
+  onAdd: (t: Target, startNow: boolean) => void;
+  onRemove: (slot: number) => void;
+  onStart: () => void;
   onLeave: () => void;
 }) {
   const [q, setQ] = useState("");
   const [list, setList] = useState<PatientSummary[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const empty = queue.length === 0;
+  const queued = new Set(queue.map(t => t.patientId).filter(Boolean));
+  const newPatient = (startNow: boolean) => onAdd({ slot: nextSlot++, patientId: null, label: "New patient", prefill: {} }, startNow);
 
   useEffect(() => {
     let live = true;
@@ -177,17 +234,17 @@ function StaffSetup({ canRegister, onStart, onLeave }: {
     return () => { live = false; clearTimeout(t); };
   }, [q]);
 
-  async function choose(p: PatientSummary) {
+  async function choose(p: PatientSummary, startNow: boolean) {
     setBusy(p.patient_id);
     try {
       const full = await api<Patient>(`/api/patients/${p.patient_id}`);
-      onStart({ patientId: full.patient_id, label: `${full.name} · ${full.uhid}` }, {
+      onAdd({ slot: nextSlot++, patientId: full.patient_id, label: `${full.name} · ${full.uhid}`, prefill: {
         name: full.name ?? "",
-        dob: full.dob?.slice(0, 10) ?? "",
+        dob: full.dob_estimated ? "" : full.dob?.slice(0, 10) ?? "",
         phone: full.phone ?? "",
         email: full.email ?? "",
         address: full.address ?? "",
-      });
+      } }, startNow);
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -200,24 +257,48 @@ function StaffSetup({ canRegister, onStart, onLeave }: {
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="m-0 text-[28px] font-semibold leading-9 tracking-tight text-ink">Patient intake form</h1>
-          <p className="mt-1 text-sm text-muted">Choose who is filling in the form, then hand the tablet to the patient. The signed form is saved to their record and Documents.</p>
+          <p className="mt-1 text-sm text-muted">Choose who is filling in the form, then hand the tablet to the patient. The signed form is saved to their record and Documents. Several patients at once? Add each to the list: after one submits, the next form opens without your password.</p>
         </div>
         <Button onClick={onLeave}><ArrowLeft size={16} /> Back to the EPR</Button>
       </div>
 
+      {!empty && (
+        <section className="mb-5 rounded-2xl bg-white p-5 shadow-card" aria-label="Forms to fill">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="m-0 text-lg font-semibold">Forms to fill · {queue.length}</h2>
+            <button type="button" onClick={onStart}
+              className="inline-flex h-12 items-center gap-2 rounded-2xl bg-brand px-5 text-base font-semibold text-white hover:bg-brand-hover">
+              Hand over the tablet <ArrowRight size={18} />
+            </button>
+          </div>
+          <ol className="m-0 list-none divide-y divide-line p-0">
+            {queue.map((t, i) => (
+              <li key={t.slot} className="flex items-center gap-3 py-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-sm font-semibold text-brand">{i + 1}</span>
+                <span className="min-w-0 flex-1 truncate font-medium text-ink">{t.label}</span>
+                <button type="button" onClick={() => onRemove(t.slot)} aria-label={`Remove ${t.label} from the list`} className="rounded-lg p-2 text-muted hover:bg-hover hover:text-danger"><X size={18} /></button>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       {canRegister && (
-        <button
-          type="button"
-          onClick={() => onStart({ patientId: null, label: "New patient" }, {})}
-          className="mb-5 flex w-full items-center gap-4 rounded-2xl bg-brand px-6 py-5 text-left text-white shadow-card hover:bg-brand-hover"
-        >
+        <div className="mb-5 flex w-full items-center gap-4 rounded-2xl bg-brand px-6 py-5 text-white shadow-card">
           <UserPlus size={28} />
-          <span>
+          <span className="min-w-0 flex-1">
             <span className="block text-lg font-semibold">New patient</span>
             <span className="block text-sm text-white/80">The patient is registered from the form when they submit it.</span>
           </span>
-          <ArrowRight className="ml-auto" />
-        </button>
+          <button type="button" onClick={() => newPatient(false)} className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2.5 text-sm font-semibold hover:bg-white/25">
+            <Plus size={16} /> Add to list
+          </button>
+          {empty && (
+            <button type="button" onClick={() => newPatient(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-brand hover:bg-white/90">
+              Start form <ArrowRight size={16} />
+            </button>
+          )}
+        </div>
       )}
 
       <section className="rounded-2xl bg-white p-5 shadow-card">
@@ -229,19 +310,18 @@ function StaffSetup({ canRegister, onStart, onLeave }: {
         {error && <p className="mt-3 text-sm text-danger">{error}</p>}
         <div className="mt-3 divide-y divide-line">
           {list === null ? <p className="py-6 text-center text-sm text-muted">Loading…</p> : list.length ? list.map(p => (
-            <button
-              key={p.patient_id}
-              type="button"
-              disabled={busy !== null}
-              onClick={() => choose(p)}
-              className="flex w-full items-center gap-3 px-2 py-4 text-left hover:bg-subtle disabled:opacity-50"
-            >
-              <span className="min-w-0">
+            <div key={p.patient_id} className="flex w-full items-center gap-3 px-2 py-3">
+              <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold text-ink">{p.name}</span>
                 <span className="block text-sm text-muted">{p.uhid} · DOB {fmtDateEU(p.dob)} · {p.phone || "no phone"}</span>
               </span>
-              <span className="ml-auto text-sm font-semibold text-brand">{busy === p.patient_id ? "Opening…" : "Start form"}</span>
-            </button>
+              {queued.has(p.patient_id) ? <span className="text-sm font-medium text-muted">In the list</span> : busy === p.patient_id ? <span className="text-sm font-semibold text-brand">Opening…</span> : (
+                <span className="flex shrink-0 gap-2">
+                  <Button disabled={busy !== null} onClick={() => choose(p, false)}><Plus size={15} /> Add to list</Button>
+                  {empty && <Button variant="primary" disabled={busy !== null} onClick={() => choose(p, true)}>Start form</Button>}
+                </span>
+              )}
+            </div>
           )) : <p className="py-6 text-center text-sm text-muted">No patients found.</p>}
         </div>
       </section>
@@ -251,8 +331,10 @@ function StaffSetup({ canRegister, onStart, onLeave }: {
 
 // ── Patient: the form ───────────────────────────────────────────────────────
 
-function PatientForm({ target, answers, setAnswers, onExit, onDone }: {
+function PatientForm({ target, position, answers, setAnswers, onExit, onDone }: {
   target: Target;
+  /** [this form, of how many] when several patients are in the list. */
+  position: [number, number] | null;
   answers: IntakeAnswers;
   setAnswers: (f: (a: IntakeAnswers) => IntakeAnswers) => void;
   onExit: () => void;
@@ -266,30 +348,38 @@ function PatientForm({ target, answers, setAnswers, onExit, onDone }: {
   const [sending, setSending] = useState(false);
   const pad = useRef<SignaturePadHandle>(null);
   const top = useRef<HTMLDivElement>(null);
-  const set = (k: string) => (v: string) => setAnswers(a => ({ ...a, [k]: v }));
+  /** The field with a problem: marked in red with its message until the patient changes it. */
+  const [bad, setBad] = useState<{ key: string; t: readonly [string, string] } | null>(null);
+  const set = (k: string) => (v: string) => {
+    setAnswers(a => ({ ...a, [k]: v }));
+    if (bad?.key === k) { setBad(null); setProblem(null); }
+  };
 
   const go = (n: number) => {
     setProblem(null);
+    setBad(null);
     setStep(n);
     top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  function check(n: number): readonly [string, string] | null {
-    if (n !== 0) return null;
-    if (!answers.name.trim()) return T.needName;
-    if (answers.dob === "invalid") return T.badDate;
-    if (answers.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(answers.email.trim())) return T.badEmail;
-    return null;
+  /** Shows the problem on its field and scrolls the field into view. */
+  function show(p: { key: string; t: readonly [string, string] }) {
+    setBad(p);
+    setProblem(p.t);
+    setTimeout(() => document.getElementById(`q-${p.key}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
   }
 
   function next() {
-    const p = check(step);
-    if (p) return setProblem(p);
+    const p = intakeProblem(step, answers);
+    if (p) return show(p);
     go(step + 1);
   }
 
   async function submit() {
-    for (let i = 0; i < REVIEW; i++) { const p = check(i); if (p) { go(i); setProblem(p); return; } }
+    for (let i = 0; i < REVIEW; i++) {
+      const p = intakeProblem(i, answers);
+      if (p) { setStep(i); show(p); return; }
+    }
     if (!consent) return setProblem(T.needConsent);
     const signature = pad.current?.toDataUrl();
     if (!signature) return setProblem(T.needSign);
@@ -309,9 +399,9 @@ function PatientForm({ target, answers, setAnswers, onExit, onDone }: {
   return (
     <div ref={top} className="scroll-mt-6">
       <div className="mb-5 flex items-center justify-between gap-3">
-        <div className="text-sm font-medium text-muted">{T.title[0]} / {T.title[1]}</div>
-        <button type="button" onClick={onExit} aria-label="Staff: leave the form" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-hover">
-          <Lock size={14} /> Staff
+        <div className="text-sm font-medium text-muted">{T.title[0]} / {T.title[1]}{position ? ` · ${position[0]} / ${position[1]}` : ""}</div>
+        <button type="button" onClick={onExit} aria-label="Back to the EPR dashboard" className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-white px-3 py-2 text-sm font-medium text-ink-2 hover:bg-hover">
+          <ArrowLeft size={16} /> Back to the EPR
         </button>
       </div>
 
@@ -336,7 +426,10 @@ function PatientForm({ target, answers, setAnswers, onExit, onDone }: {
       {step < REVIEW ? (
         <div className="space-y-6">
           {current.fields.filter(f => !f.showIf || answers[f.showIf] === "YES").map(f => (
-            <Question key={f.key} field={f} value={answers[f.key]} onChange={set(f.key)} />
+            <div key={f.key} id={`q-${f.key}`} className="scroll-mt-24">
+              <Question field={f} value={answers[f.key]} onChange={set(f.key)} invalid={bad?.key === f.key} />
+              {bad?.key === f.key && <p className="mt-2 text-base font-medium text-danger"><Bi t={bad.t} /></p>}
+            </div>
           ))}
           {step > 0 && <p className="text-sm text-muted"><Bi t={T.optional} /></p>}
         </div>
@@ -352,7 +445,7 @@ function PatientForm({ target, answers, setAnswers, onExit, onDone }: {
           </label>
           <div className="rounded-2xl bg-white p-5 shadow-card">
             <div className="mb-3 flex items-end justify-between gap-3">
-              <span className="text-lg font-semibold text-ink"><Bi t={T.sign} /></span>
+              <span className="text-lg font-semibold text-ink"><Bi t={T.sign} mark /></span>
               <Button onClick={() => pad.current?.clear()} disabled={!signed}>{T.clear[0]} / {T.clear[1]}</Button>
             </div>
             <SignaturePad ref={pad} onChange={setSigned} label="Signature / Potpis" />
@@ -391,13 +484,16 @@ function PatientForm({ target, answers, setAnswers, onExit, onDone }: {
   );
 }
 
-function Question({ field: f, value, onChange }: { field: IntakeField; value: string; onChange: (v: string) => void }) {
-  const label = <span className="mb-2 block text-lg font-semibold text-ink"><Bi t={[f.en, f.me]} /></span>;
+function Question({ field: f, value, onChange, invalid = false }: { field: IntakeField; value: string; onChange: (v: string) => void; invalid?: boolean }) {
+  const required = f.key === "name" || f.key === "phone" || f.key === "email";
+  const label = <span className="mb-2 block text-lg font-semibold text-ink"><Bi t={[f.en, f.me]} mark={required} /></span>;
+  // A field with a problem: red outline around its inputs (the message is shown under it by the form).
+  const ring = invalid ? "rounded-2xl ring-2 ring-danger ring-offset-4" : "";
   if (f.kind === "yesno") {
     return (
       <fieldset>
         <legend className="w-full">{label}</legend>
-        <div className="grid grid-cols-2 gap-3">
+        <div className={`grid grid-cols-2 gap-3 ${ring}`}>
           {(["YES", "NO"] as const).map(v => (
             <button
               key={v}
@@ -413,23 +509,25 @@ function Question({ field: f, value, onChange }: { field: IntakeField; value: st
       </fieldset>
     );
   }
-  if (f.kind === "date") return <fieldset><legend className="w-full">{label}</legend><DateInput value={value} onChange={onChange} /></fieldset>;
-  if (f.kind === "tel") return <fieldset><legend className="w-full">{label}</legend><PhoneInput value={value} onChange={onChange} placeholder={f.placeholder} /></fieldset>;
-  if (f.kind === "amount") return <fieldset><legend className="w-full">{label}</legend><AmountInput field={f} value={value} onChange={onChange} /></fieldset>;
+  if (f.kind === "date") return <fieldset><legend className="w-full">{label}</legend><div className={ring}><DateInput value={value} onChange={onChange} /></div></fieldset>;
+  if (f.kind === "tel") return <fieldset><legend className="w-full">{label}</legend><div className={ring}><PhoneInput value={value} onChange={onChange} placeholder={f.placeholder} /></div></fieldset>;
+  if (f.kind === "amount") return <fieldset><legend className="w-full">{label}</legend><div className={ring}><AmountInput field={f} value={value} onChange={onChange} /></div></fieldset>;
   return (
     <label className="block">
       {label}
       {f.kind === "long" ? (
-        <textarea value={value} onChange={e => onChange(e.target.value)} rows={3} className={`${big} min-h-[120px]`} />
+        <textarea value={value} onChange={e => onChange(e.target.value)} rows={3} aria-invalid={invalid} className={`${big} min-h-[120px] ${invalid ? "border-danger!" : ""}`} />
       ) : (
         <input
           value={value}
-          onChange={e => onChange(e.target.value)}
+          // Numbers (weight, hours of sleep) take digits and one decimal point or comma only.
+          onChange={e => onChange(f.kind === "number" ? e.target.value.replace(/[^0-9.,]/g, "") : e.target.value)}
           placeholder={f.placeholder}
           type={f.kind === "email" ? "email" : "text"}
           inputMode={f.kind === "number" ? "decimal" : f.kind === "email" ? "email" : undefined}
           autoComplete={f.key === "name" ? "name" : f.kind === "email" ? "email" : "off"}
-          className={big}
+          aria-invalid={invalid}
+          className={`${big} ${invalid ? "border-danger!" : ""}`}
         />
       )}
     </label>
@@ -446,9 +544,7 @@ function PhoneInput({ value, onChange, placeholder }: { value: string; onChange:
   };
   return (
     <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,2fr)] gap-3">
-      <select aria-label={`${T.countryCode[0]} / ${T.countryCode[1]}`} value={parts.code} onChange={e => update("code", e.target.value)} className={big}>
-        {COUNTRY_CODES.map(c => <option key={c.code + c.en} value={c.code}>{c.code}  {c.en}{c.me !== c.en ? ` / ${c.me}` : ""}</option>)}
-      </select>
+      <CountryCodeSelect size="lg" ariaLabel={`${T.countryCode[0]} / ${T.countryCode[1]}`} value={parts.code} onChange={v => update("code", v)} />
       <input
         value={parts.number}
         onChange={e => update("number", e.target.value)}

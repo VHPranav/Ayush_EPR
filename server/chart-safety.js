@@ -1,5 +1,6 @@
 import { requirePerm } from './permissions.js';
 import { transactional } from './transaction.js';
+import { phoneError } from './phone.js';
 import { hasText } from './validation.js';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
@@ -47,7 +48,9 @@ export function registerChartSafety({ app, pool, auth, audit }) {
     if (!hasText(b.name)) return res.status(400).json({ error: 'Name is required' });
     if (b.dob && (!/^\d{4}-\d{2}-\d{2}$/.test(b.dob) || b.dob > new Date().toISOString().slice(0,10))) return res.status(400).json({ error: 'Date of birth must be a valid date in the past or today' });
     for (const key of ['name','dob','sex','phone','email','address']) if (b[key] !== null && typeof b[key] !== 'string') return res.status(400).json({ error: `Invalid ${key}` });
-    const after = (await c.query(`UPDATE patients SET name=$2,dob=$3,sex=$4,phone=$5,email=$6,address=$7 WHERE patient_id=$1 RETURNING *`,
+    const phoneProblem = phoneError(b.phone);
+    if (phoneProblem) return res.status(400).json({ error: phoneProblem });
+    const after = (await c.query(`UPDATE patients SET name=$2,dob=$3,sex=$4,phone=$5,email=$6,address=$7,dob_estimated=(dob_estimated AND dob IS NOT DISTINCT FROM $3::date) WHERE patient_id=$1 RETURNING *`,
       [req.params.id,b.name.trim(),b.dob || null,b.sex || null,b.phone || null,b.email || null,b.address || null])).rows[0];
     await change(req, c, 'patients', before, after);
     res.json(after);

@@ -12,7 +12,18 @@ import { Button, Card, Empty, Field, Input, PageHead, Pill, Select } from "@/com
 interface QueueItem {
   prescription_id: string; prescription_no: string; prescribed_at: string; notes: string | null;
   patient_id: string; name: string; uhid: string; allergies: string[]; medicines: RxMedicine[];
+  prescriber_name: string | null;
+  /** The pharmacist's review: VALIDATED may be dispensed; QUERIED waits for the prescriber. */
+  review_status: "VALIDATED" | "QUERIED" | null; review_note: string | null; reviewed_at: string | null; reviewed_by_name: string | null;
 }
+
+/** What the pharmacist confirms before validating a prescription. */
+const CHECKS = [
+  "Right patient, and allergies checked against every medicine",
+  "Doses, frequency and duration are appropriate",
+  "No interactions or duplicate medicines",
+  "The prescription is complete and signed by the prescriber",
+];
 
 /** Total quantity on hand for a medicine name across batches (null when the name is not in stock at all). */
 function onHand(stock: StockItem[] | null, name: string) {
@@ -39,14 +50,15 @@ export default function DispensingPage() {
 
   return (
     <>
-      <PageHead title="Dispensing" subtitle="Prescriptions waiting to be dispensed, oldest first. Check allergies, select the batches and quantities handed over, then confirm dispensing." />
+      <PageHead title="Dispensing" subtitle="Prescriptions waiting to be dispensed, oldest first. Review and validate each prescription, select the batches and quantities handed over, then confirm dispensing." />
       {error ? <Card><Empty>Could not load: {error}</Empty></Card> : queue === null ? <Card><Empty>Loading…</Empty></Card> : !queue.length ? (
         <Card><Empty>Nothing waiting. New prescriptions from doctors appear here.</Empty></Card>
       ) : queue.map(q => (
         <Card key={q.prescription_id}>
           <div className="flex flex-wrap items-center gap-2">
             <b className="text-base">{q.name}</b><Pill>{q.uhid}</Pill>
-            <span className="text-sm text-muted">{q.prescription_no} · {fmtDateTime(q.prescribed_at)}</span>
+            <span className="text-sm text-muted">{q.prescription_no} · {fmtDateTime(q.prescribed_at)}{q.prescriber_name ? ` · ${q.prescriber_name}` : ""}</span>
+            <span className="ml-auto">{q.review_status === "VALIDATED" ? <Pill tone="green">Validated</Pill> : q.review_status === "QUERIED" ? <Pill tone="amber">Queried</Pill> : <Pill tone="gray">Awaiting review</Pill>}</span>
           </div>
           {q.allergies.length > 0 && (
             <div role="alert" className="mt-3 rounded-xl bg-danger-soft px-3.5 py-2.5 text-sm text-danger"><b>Allergies:</b> {[...new Set(q.allergies)].join(", ")}</div>
@@ -68,13 +80,71 @@ export default function DispensingPage() {
             </ul>
           ) : <p className="mt-3 text-sm text-muted">No medicines on this prescription (treatments only).</p>}
           {q.notes && <p className="mb-0 mt-2 text-sm text-ink-2">Notes: {q.notes}</p>}
-          <div className="mt-4 flex flex-wrap gap-2">
-            <DispenseForm prescription={q} stock={stock} onDone={() => { reload(); reloadStock(); }} />
-            <Button onClick={() => view(q)}>Open prescription</Button>
-          </div>
+          {q.review_status === "VALIDATED" ? (
+            <>
+              <p className="mb-0 mt-3 text-sm text-muted">Validated by {q.reviewed_by_name ?? "—"} · {fmtDateTime(q.reviewed_at)}{q.review_note ? ` — ${q.review_note}` : ""}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <DispenseForm prescription={q} stock={stock} onDone={() => { reload(); reloadStock(); }} />
+                <Button onClick={() => view(q)}>Open prescription</Button>
+              </div>
+            </>
+          ) : (
+            <ReviewForm key={(q.reviewed_at ?? "") + q.prescription_id} prescription={q} onDone={reload} onOpen={() => view(q)} />
+          )}
         </Card>
       ))}
     </>
+  );
+}
+
+/** The pharmacist's check before dispensing: confirm each point and validate, or query the prescriber with a note. */
+function ReviewForm({ prescription, onDone, onOpen }: { prescription: QueueItem; onDone: () => void; onOpen: () => void }) {
+  const toast = useToast();
+  const [ticked, setTicked] = useState<boolean[]>(() => CHECKS.map(() => false));
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function decide(decision: "VALIDATED" | "QUERIED") {
+    if (busy) return;
+    if (decision === "VALIDATED" && ticked.some(x => !x)) return toast("Confirm every check before validating");
+    if (decision === "QUERIED" && !note.trim()) return toast("Write what the prescriber needs to check");
+    setBusy(true);
+    try {
+      await api(`/api/prescriptions/${prescription.prescription_id}/review`, { body: { decision, note } });
+      toast(decision === "VALIDATED" ? `${prescription.prescription_no} validated; ready to dispense` : `${prescription.prescription_no} queried with the prescriber`);
+      onDone();
+    } catch (e) {
+      toast(errMsg(e));
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="mt-4 rounded-xl border border-line bg-subtle p-4">
+      <b className="text-sm">Pharmacist review</b>
+      {prescription.review_status === "QUERIED" && (
+        <div role="note" className="mt-2 rounded-xl bg-warn-soft px-3.5 py-2.5 text-sm text-ink-2">
+          <b>Queried</b> by {prescription.reviewed_by_name ?? "—"} · {fmtDateTime(prescription.reviewed_at)}: {prescription.review_note}
+        </div>
+      )}
+      <ul className="m-0 mt-3 list-none space-y-2 p-0">
+        {CHECKS.map((c, i) => (
+          <li key={c}>
+            <label className="flex cursor-pointer items-start gap-2.5 text-sm text-ink-2">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand" disabled={busy} checked={ticked[i]} onChange={e => setTicked(all => all.map((x, j) => (j === i ? e.target.checked : x)))} />
+              {c}
+            </label>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3">
+        <Field label="Note (needed to query the prescriber)"><Input disabled={busy} value={note} maxLength={1000} onChange={e => setNote(e.target.value)} placeholder="e.g. Dose higher than usual, please confirm" /></Field>
+      </div>
+      <div className="mt-1 flex flex-wrap gap-2">
+        <Button variant="primary" disabled={busy} onClick={() => decide("VALIDATED")}>Validate</Button>
+        <Button disabled={busy} onClick={() => decide("QUERIED")}>Query prescriber</Button>
+        <Button onClick={onOpen}>Open prescription</Button>
+      </div>
+    </div>
   );
 }
 

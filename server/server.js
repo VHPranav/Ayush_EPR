@@ -13,11 +13,28 @@ import { transactional } from './transaction.js';
 import { registerChartSafety, visitForWrite, checkPrescriptionLine } from './chart-safety.js';
 import { validateUpload } from './uploads.js';
 import { registerIntake } from './intake.js';
+import { phoneError } from './phone.js';
 import { registerWafloAdmin } from './waflo-admin.js';
 import { registerWaflo } from './waflo.js';
 import { registerInvoices } from './invoices.js';
 import { registerPrescriptionSettings } from './prescription-settings.js';
 import { registerShipping } from './shipping.js';
+import { registerPatientImport } from './patient-import.js';
+import { registerTherapyRooms, checkBooking, isUuid } from './therapy-rooms.js';
+import { registerProgrammes } from './programmes.js';
+import { registerLocations, ensureSessionLocation, userLocations } from './locations.js';
+import { registerFinance, accountMoney, recordReceipt, METHODS } from './finance.js';
+import { registerReviews, scoreError, TIMEPOINTS } from './reviews.js';
+import { registerReports } from './reports.js';
+import { registerPurchases } from './purchases.js';
+import { registerGovernance } from './governance.js';
+import { logError, registerMonitoring, requestLogger } from './monitoring.js';
+import { registerPortal } from './portal.js';
+import { registerPatientMerge } from './patient-merge.js';
+import { registerStockAdjustments, recordAdjustment } from './stock-adjustments.js';
+import { registerClinicalDocuments } from './clinical-documents.js';
+import { registerDepartments, departmentFrom } from './departments.js';
+import { registerCalendar, findClash, clashesFor, clashError, clashMessage, minutesOf, startTimes } from './calendar.js';
 import { dispensePrescription } from './dispensing.js';
 import { hasText, finiteNumber, missing, nonNegative, prescriptionError, requiredText } from './validation.js';
 
@@ -50,6 +67,7 @@ const upload = multer({
 });
 
 app.use(helmet({ contentSecurityPolicy: false }));
+app.use('/api', requestLogger);
 const parseClinicalBody = express.json({ limit: '4mb' });
 app.use((req,res,next)=> /^\/api\/integration\/v1(?:\/|$)/i.test(req.path) ? next() : parseClinicalBody(req,res,next));
 // API responses carry patient data: never let a browser or proxy cache them.
@@ -133,19 +151,28 @@ async function auth(req, res, next) {
   const raw = req.get('authorization')?.replace(/^Bearer\s+/i, '');
   if (!raw) return res.status(401).json({ error: 'Authentication required' });
   const { rows } = await pool.query(
-    `SELECT s.session_id,s.user_id,u.username,u.display_name,(SELECT billing_currency FROM integration_settings) AS billing_currency,array_agg(r.name) roles
+    `SELECT s.session_id,s.user_id,u.username,u.display_name,(SELECT billing_currency FROM integration_settings) AS billing_currency,array_agg(r.name) roles,
+            s.location_id, l.name AS location_name, l.code AS location_code,
+            -- the session's location is still open and still one of the user's (Super Administrators may use every location)
+            (l.active AND (bool_or(r.name='SUPER_ADMIN') OR EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id=u.user_id AND ul.location_id=l.location_id))) AS location_ok
      FROM sessions s
      JOIN users u ON u.user_id=s.user_id
+     LEFT JOIN locations l ON l.location_id=s.location_id
      LEFT JOIN user_roles ur ON ur.user_id=u.user_id
      LEFT JOIN roles r ON r.role_id=ur.role_id
      WHERE s.token_hash=$1 AND s.logout_at IS NULL AND s.expires_at>now() AND u.active
-     GROUP BY s.session_id,u.user_id`,
+     GROUP BY s.session_id,u.user_id,l.location_id`,
     [sha256(raw)]
   );
   if (!rows[0]) return res.status(401).json({ error: 'Session expired or invalid' });
   res.set('X-Clinic-Currency',rows[0].billing_currency);
   const roles = rows[0].roles.filter(Boolean);
   req.auth = { ...rows[0], roles, permissions: permissionsFor(roles) };
+  if (!rows[0].location_ok) {
+    // No location yet (a session from before locations), or it was closed or taken from the user: use an allowed one.
+    const { current } = await ensureSessionLocation(pool, req.auth);
+    Object.assign(req.auth, { location_id: current?.id ?? null, location_name: current?.name ?? null, location_code: current?.code ?? null });
+  }
   next();
 }
 
@@ -194,7 +221,10 @@ app.post('/api/auth/login', transactional(pool, async (req, res, c) => {
     [u.user_id, sha256(raw), exp, req.ip, req.get('user-agent')]
   );
   await audit(c, { userId: u.user_id, sessionId: s.rows[0].session_id, action: 'SESSION_CREATED', tableName: 'sessions', recordId: s.rows[0].session_id, req });
-  res.json({ token: raw, expiresAt: exp, user: { currency:(await c.query("SELECT billing_currency FROM integration_settings")).rows[0].billing_currency, id: u.user_id, username: u.username, name: u.display_name, roles: u.roles, permissions: permissionsFor(u.roles) } });
+  // The session starts in the user's first location; with more than one, the app asks which one (POST /api/auth/location).
+  const { current, allowed } = await ensureSessionLocation(c, { session_id: s.rows[0].session_id, user_id: u.user_id, roles: u.roles, location_id: null });
+  res.json({ token: raw, expiresAt: exp, user: { currency:(await c.query("SELECT billing_currency FROM integration_settings")).rows[0].billing_currency, id: u.user_id, username: u.username, name: u.display_name, roles: u.roles, permissions: permissionsFor(u.roles),
+    location: current, locations: allowed, chooseLocation: allowed.length > 1 } });
 }));
 
 app.post('/api/auth/logout', auth, transactional(pool, async (req, res, c) => {
@@ -203,7 +233,8 @@ app.post('/api/auth/logout', auth, transactional(pool, async (req, res, c) => {
   res.json({ ok: true });
 }));
 
-app.get('/api/me', auth, (req, res) => res.json({ id: req.auth.user_id, username: req.auth.username, name: req.auth.display_name, roles: req.auth.roles, permissions: req.auth.permissions }));
+app.get('/api/me', auth, async (req, res) => res.json({ id: req.auth.user_id, username: req.auth.username, name: req.auth.display_name, roles: req.auth.roles, permissions: req.auth.permissions,
+  location: { id: req.auth.location_id, name: req.auth.location_name, code: req.auth.location_code }, locations: await userLocations(pool, req.auth.user_id, req.auth.roles) }));
 
 // Re-checks the signed-in user's password, e.g. before a tablet handed to a patient returns to the EPR.
 // Shares the failed-login throttle so it cannot be used to guess passwords.
@@ -243,7 +274,9 @@ const USER_SELECT = `
   SELECT u.user_id, u.username, u.display_name, u.active, u.created_at,
          COALESCE(array_remove(array_agg(DISTINCT r.name), NULL), '{}') AS roles,
          (SELECT max(s.created_at) FROM sessions s WHERE s.user_id = u.user_id) AS last_login,
-         (u.password_hash NOT LIKE 'scrypt$%') AS legacy_password
+         (u.password_hash NOT LIKE 'scrypt$%') AS legacy_password,
+         (SELECT COALESCE(array_agg(ul.location_id::text), '{}') FROM user_locations ul WHERE ul.user_id = u.user_id) AS location_ids,
+         (SELECT COALESCE(array_agg(ud.department_id::text), '{}') FROM user_departments ud JOIN departments d ON d.department_id=ud.department_id AND d.active WHERE ud.user_id = u.user_id) AS department_ids
   FROM users u
   LEFT JOIN user_roles ur ON ur.user_id = u.user_id
   LEFT JOIN roles r ON r.role_id = ur.role_id`;
@@ -277,6 +310,12 @@ app.post('/api/users', auth, requirePerm('users.manage'), async (req, res) => {
     await c.query('BEGIN');
     const u = await c.query('INSERT INTO users(username, display_name, password_hash) VALUES($1,$2,$3) RETURNING user_id', [username.toLowerCase(), displayName.trim(), securePassword(password)]);
     await setUserRoles(c, u.rows[0].user_id, roles);
+    // Works at the locations chosen, or else at the main one.
+    const locs = Array.isArray(req.body.locationIds) ? req.body.locationIds.filter(x => typeof x === 'string' && UUID_RE.test(x)) : [];
+    await c.query(`INSERT INTO user_locations(user_id,location_id) SELECT $1, location_id FROM locations
+      WHERE active AND (CASE WHEN cardinality($2::uuid[])>0 THEN location_id=ANY($2::uuid[]) ELSE is_default END)`, [u.rows[0].user_id, locs]);
+    const deps = Array.isArray(req.body.departmentIds) ? req.body.departmentIds.filter(x => typeof x === 'string' && UUID_RE.test(x)) : [];
+    if (deps.length) await c.query('INSERT INTO user_departments(user_id,department_id) SELECT $1, department_id FROM departments WHERE active AND department_id=ANY($2::uuid[])', [u.rows[0].user_id, deps]);
     await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'CREATE_USER', tableName: 'users', recordId: u.rows[0].user_id, req, details: { username: username.toLowerCase(), roles } });
     await c.query('COMMIT');
     const { rows } = await pool.query(`${USER_SELECT} WHERE u.user_id=$1 GROUP BY u.user_id`, [u.rows[0].user_id]);
@@ -368,6 +407,22 @@ registerWaflo({app,pool,auth});
 registerInvoices({ app, pool, auth, audit });
 registerPrescriptionSettings({ app, pool, auth, audit });
 registerShipping({ app, pool, auth, audit, storageDir: STORAGE_DIR });
+registerPatientImport({ app, pool, auth, audit });
+registerTherapyRooms({ app, pool, auth, audit });
+registerProgrammes({ app, pool, auth, audit });
+registerLocations({ app, pool, auth, audit });
+registerFinance({ app, pool, auth, audit });
+registerReviews({ app, pool, auth, audit });
+registerReports({ app, pool, auth, audit });
+registerPurchases({ app, pool, auth, audit });
+registerGovernance({ app, pool, auth, audit });
+registerMonitoring({ app, pool, auth, storageDir: STORAGE_DIR });
+registerPortal({ app, pool, auth, audit });
+registerPatientMerge({ app, pool, auth, audit });
+registerStockAdjustments({ app, pool, auth, audit });
+registerCalendar({ app, pool, auth, audit });
+registerClinicalDocuments({ app, pool, auth, audit, storageDir: STORAGE_DIR });
+registerDepartments({ app, pool, auth, audit });
 
 app.post('/api/patients', auth, requirePerm('patients.register'), async (req, res) => {
   const c = await pool.connect();
@@ -375,12 +430,21 @@ app.post('/api/patients', auth, requirePerm('patients.register'), async (req, re
     await c.query('BEGIN');
     const b = req.body || {};
     if (typeof b.name !== 'string' || !b.name.trim()) { await c.query('ROLLBACK'); return res.status(400).json({ error: 'Patient name is required' }); }
+    const phoneProblem = phoneError(b.phone);
+    if (phoneProblem) { await c.query('ROLLBACK'); return res.status(400).json({ error: phoneProblem }); }
+    // Quick booking from the calendar may give only an age: the date of birth is then estimated as 1 January of the birth year.
+    let dob = b.dob || null, dobEstimated = false;
+    if (!dob && b.ageYears !== undefined && b.ageYears !== null && b.ageYears !== '') {
+      const age = Number(b.ageYears);
+      if (!Number.isInteger(age) || age < 0 || age > 130) { await c.query('ROLLBACK'); return res.status(400).json({ error: 'Age must be a whole number from 0 to 130' }); }
+      dob = `${new Date().getFullYear() - age}-01-01`; dobEstimated = true;
+    }
     const { rows } = await c.query(
-      `INSERT INTO patients(name,dob,sex,phone,email,nationality,blood_group,insurance,emergency_contact,referral,primary_physician,address,registration_user)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-      [b.name.trim(), b.dob || null, b.sex || null, b.phone || null, b.email || null, b.nationality || null, b.blood || null, b.insurance || null, b.emergency || null, b.referral || null, b.physician || null, b.address || null, req.auth.user_id]
+      `INSERT INTO patients(name,dob,sex,phone,email,nationality,blood_group,insurance,emergency_contact,referral,primary_physician,address,registration_user,location_id,dob_estimated)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+      [b.name.trim(), dob, b.sex || null, b.phone || null, b.email || null, b.nationality || null, b.blood || null, b.insurance || null, b.emergency || null, b.referral || null, b.physician || null, b.address || null, req.auth.user_id, req.auth.location_id, dobEstimated]
     );
-    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'CREATE_PATIENT', tableName: 'patients', recordId: rows[0].patient_id, req, details: { uhid: rows[0].uhid } });
+    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'CREATE_PATIENT', tableName: 'patients', recordId: rows[0].patient_id, req, details: { uhid: rows[0].uhid, ...(dobEstimated ? { dobEstimated: true, source: 'appointment booking' } : {}) } });
     await c.query('COMMIT');
     res.status(201).json(rows[0]);
   } catch (e) {
@@ -396,16 +460,51 @@ app.get('/api/patients', auth, requirePerm('patients.view'), async (req, res) =>
   const q = String(req.query.q || '').trim().slice(0, 100);
   const { rows } = await pool.query(
     `SELECT patient_id,uhid,name,dob,sex,phone,registered_at FROM patients
-     WHERE archived_at IS NULL AND ($1='' OR uhid ILIKE $2 OR name ILIKE $2 OR phone ILIKE $2)
+     WHERE archived_at IS NULL AND ($1='' OR uhid ILIKE $2 OR name ILIKE $2 OR phone ILIKE $2
+       -- the number of a merged duplicate still finds the kept record
+       OR patient_id IN (SELECT merged_into FROM patients WHERE merged_into IS NOT NULL AND uhid ILIKE $2))
      ORDER BY registered_at DESC LIMIT 100`,
     [q, `%${q.replace(/[\\%_]/g, '\\$&')}%`]
   );
   res.json(rows);
 });
 
+// GET /api/patients/possible-duplicates?name=&dob=&phone=&email=  Checked before registering a new patient: existing
+// records with the same phone (in any format) or email, the same name with the same or a missing date of birth, or the
+// same surname and date of birth.
+app.get('/api/patients/possible-duplicates', auth, requirePerm('patients.register'), async (req, res) => {
+  const str = (v, n) => String(v ?? '').trim().slice(0, n);
+  const name = str(req.query.name, 200), phone = str(req.query.phone, 40), email = str(req.query.email, 200).toLowerCase();
+  const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.dob || '')) ? String(req.query.dob) : null;
+  if (!name && !phone && !email) return res.json([]);
+  const { rows } = await pool.query(
+    `WITH q AS (SELECT regexp_replace(lower($1), '\\s+', ' ', 'g') AS nname, $2::date AS dob,
+                       integration_phone(NULLIF($3, ''), (SELECT default_country_code FROM integration_settings)) AS nphone,
+                       NULLIF($4, '') AS email)
+     SELECT p.patient_id, p.uhid, p.name, to_char(p.dob,'YYYY-MM-DD') AS dob, p.phone, p.email,
+            array_remove(ARRAY[
+              CASE WHEN q.nphone IS NOT NULL AND p.phone_normalized=q.nphone THEN 'same phone' END,
+              CASE WHEN q.email IS NOT NULL AND lower(btrim(p.email))=q.email THEN 'same email' END,
+              CASE WHEN q.nname<>'' AND regexp_replace(lower(btrim(p.name)), '\\s+', ' ', 'g')=q.nname THEN 'same name'
+                   WHEN q.nname<>'' AND substring(lower(btrim(p.name)) from '[^\\s]+$')=substring(q.nname from '[^ ]+$') THEN 'same surname' END,
+              CASE WHEN q.dob IS NOT NULL AND p.dob=q.dob THEN 'same date of birth' END], NULL) AS reasons
+       FROM patients p, q
+      WHERE p.archived_at IS NULL AND (
+            (q.nphone IS NOT NULL AND p.phone_normalized=q.nphone)
+         OR (q.email IS NOT NULL AND lower(btrim(p.email))=q.email)
+         OR (q.nname<>'' AND regexp_replace(lower(btrim(p.name)), '\\s+', ' ', 'g')=q.nname AND (q.dob IS NULL OR p.dob IS NULL OR p.dob=q.dob))
+         OR (q.dob IS NOT NULL AND p.dob=q.dob AND q.nname<>'' AND substring(lower(btrim(p.name)) from '[^\\s]+$')=substring(q.nname from '[^ ]+$')))
+      ORDER BY p.registered_at DESC LIMIT 5`,
+    [name, dob, phone, email]);
+  res.json(rows);
+});
+
 app.get('/api/patients/:id', auth, requirePerm('patients.view'), async (req, res) => {
-  const p = await pool.query('SELECT * FROM patients WHERE patient_id::text=$1 OR uhid=$1', [req.params.id]);
+  let p = await pool.query('SELECT * FROM patients WHERE patient_id::text=$1 OR uhid=$1', [req.params.id]);
   if (!p.rows[0]) return res.status(404).json({ error: 'Patient not found' });
+  // A merged duplicate (by its id or old number) opens the record it was merged into.
+  const mergedFrom = p.rows[0].merged_into ? p.rows[0].uhid : null;
+  if (mergedFrom) p = await pool.query('SELECT * FROM patients WHERE patient_id=$1', [p.rows[0].merged_into]);
   const id = p.rows[0].patient_id;
   const [cr, rx, lt, ds, ap] = await Promise.all([
     pool.query('SELECT cr.*, u.display_name AS author_name FROM clinical_records cr LEFT JOIN users u ON u.user_id=cr.authored_by WHERE cr.patient_id=$1 ORDER BY cr.created_at DESC', [id]),
@@ -430,6 +529,8 @@ app.get('/api/patients/:id', auth, requirePerm('patients.view'), async (req, res
     }));
   }
   const allergies = can('allergies.read') ? (await pool.query("SELECT id,allergen,reaction,severity FROM allergies WHERE patient_id=$1 AND COALESCE(status,'ACTIVE')='ACTIVE' ORDER BY created_at DESC", [id])).rows : [];
+  // Active red flags travel with the patient too, for the alert banner.
+  const alerts = (await pool.query("SELECT alert_id,severity,category,title,details FROM patient_alerts WHERE patient_id=$1 AND active ORDER BY (severity='CRITICAL') DESC, created_at DESC", [id])).rows;
   await audit(req, 'VIEW_PATIENT', 'patients', id, id);
   const encounters = can('clinical.read') ? (await pool.query('SELECT * FROM encounters WHERE patient_id=$1 ORDER BY started_at DESC', [id])).rows : [];
   res.json({
@@ -437,11 +538,14 @@ app.get('/api/patients/:id', auth, requirePerm('patients.view'), async (req, res
     encounters,
     id: p.rows[0].patient_id,
     allergies,
+    alerts,
     clinicalRecords: can('clinical.read') ? cr.rows : [],
     prescriptions,
     letters: can('clinical.read') ? lt.rows : [],
     discharges: can('clinical.read') ? ds.rows : [],
-    appointments: can('appointments.read') ? ap.rows : []
+    appointments: can('appointments.read') ? ap.rows : [],
+    merged_records: (await pool.query("SELECT patient_id, uhid, to_char(merged_at,'YYYY-MM-DD') AS merged_at FROM patients WHERE merged_into=$1 ORDER BY merged_at", [id])).rows,
+    opened_as: mergedFrom
   });
 });
 
@@ -480,9 +584,9 @@ app.post('/api/pharmacy/stock', auth, requirePerm('pharmacy.write'), transaction
   if (needText(res, b.medicineName, 'Medicine name')) return;
   if (![b.quantity, b.reorderLevel, b.purchasePrice, b.salePrice].every(nonNeg)) return res.status(400).json({ error: 'Quantity, reorder level and prices cannot be negative' });
   const { rows } = await c.query(
-    `INSERT INTO pharmacy_stock(medicine_id,medicine_name,form,strength,batch_no,expiry_date,quantity,unit,reorder_level,supplier,purchase_price,location,sale_price)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-    [b.medicineId || null, b.medicineName, b.form || null, b.strength || null, b.batchNo || null, b.expiryDate || null, b.quantity || 0, b.unit || null, b.reorderLevel || 0, b.supplier || null, missing(b.purchasePrice) ? null : Number(b.purchasePrice), b.location || null, missing(b.salePrice) ? null : Number(b.salePrice)]
+    `INSERT INTO pharmacy_stock(medicine_id,medicine_name,form,strength,batch_no,expiry_date,quantity,unit,reorder_level,supplier,purchase_price,location,sale_price,location_id)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+    [b.medicineId || null, b.medicineName, b.form || null, b.strength || null, b.batchNo || null, b.expiryDate || null, b.quantity || 0, b.unit || null, b.reorderLevel || 0, b.supplier || null, missing(b.purchasePrice) ? null : Number(b.purchasePrice), b.location || null, missing(b.salePrice) ? null : Number(b.salePrice), req.auth.location_id]
   );
   await audit(req, 'CREATE_STOCK', 'pharmacy_stock', rows[0].stock_id);
   res.status(201).json(rows[0]);
@@ -492,17 +596,20 @@ app.put('/api/pharmacy/stock/:id', auth, requirePerm('pharmacy.write'), transact
   const b = req.body || {};
   if (needText(res, b.medicineName, 'Medicine name')) return;
   if (![b.quantity, b.reorderLevel, b.purchasePrice, b.salePrice].every(nonNeg)) return res.status(400).json({ error: 'Quantity, reorder level and prices cannot be negative' });
+  // A changed quantity is written to the stock adjustment ledger as a batch edit.
+  const old = (await c.query('SELECT quantity FROM pharmacy_stock WHERE stock_id=$1 AND location_id=$2 FOR UPDATE', [req.params.id, req.auth.location_id])).rows[0];
   const { rows } = await c.query(
-    `UPDATE pharmacy_stock SET medicine_name=$1,form=$2,strength=$3,batch_no=$4,expiry_date=$5,quantity=$6,unit=$7,reorder_level=$8,supplier=$9,purchase_price=$10,location=$11,sale_price=$12,updated_at=now() WHERE stock_id=$13 RETURNING *`,
-    [b.medicineName, b.form || null, b.strength || null, b.batchNo || null, b.expiryDate || null, b.quantity || 0, b.unit || null, b.reorderLevel || 0, b.supplier || null, missing(b.purchasePrice) ? null : Number(b.purchasePrice), b.location || null, missing(b.salePrice) ? null : Number(b.salePrice), req.params.id]
+    `UPDATE pharmacy_stock SET medicine_name=$1,form=$2,strength=$3,batch_no=$4,expiry_date=$5,quantity=$6,unit=$7,reorder_level=$8,supplier=$9,purchase_price=$10,location=$11,sale_price=$12,updated_at=now() WHERE stock_id=$13 AND location_id=$14 RETURNING *`,
+    [b.medicineName, b.form || null, b.strength || null, b.batchNo || null, b.expiryDate || null, b.quantity || 0, b.unit || null, b.reorderLevel || 0, b.supplier || null, missing(b.purchasePrice) ? null : Number(b.purchasePrice), b.location || null, missing(b.salePrice) ? null : Number(b.salePrice), req.params.id, req.auth.location_id]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Stock item not found' });
+  await recordAdjustment(c, { stockId: rows[0].stock_id, locationId: rows[0].location_id, before: old.quantity, after: rows[0].quantity, reason: 'BATCH_EDIT', note: hasText(b.adjustmentNote) ? String(b.adjustmentNote).trim().slice(0, 500) : null, userId: req.auth.user_id });
   await audit(req, 'UPDATE_STOCK', 'pharmacy_stock', rows[0].stock_id);
   res.json(rows[0]);
 }));
 
 app.delete('/api/pharmacy/stock/:id', auth, requirePerm('pharmacy.write'), transactional(pool, async (req, res, c) => {
-  const r = await c.query('UPDATE pharmacy_stock SET active=false,updated_at=now() WHERE stock_id=$1 AND active', [req.params.id]);
+  const r = await c.query('UPDATE pharmacy_stock SET active=false,updated_at=now() WHERE stock_id=$1 AND active AND location_id=$2', [req.params.id, req.auth.location_id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Stock item not found' });
   await audit(req, 'DELETE_STOCK', 'pharmacy_stock', req.params.id);
   res.json({ ok: true });
@@ -512,6 +619,8 @@ app.delete('/api/pharmacy/stock/:id', auth, requirePerm('pharmacy.write'), trans
 app.get('/api/pharmacy/queue', auth, requirePerm('pharmacy.write'), async (_req, res) => {
   const rx = await pool.query(
     `SELECT r.prescription_id, r.prescription_no, r.prescribed_at, r.notes, p.patient_id, p.name, p.uhid,
+            r.review_status, r.review_note, r.reviewed_at, (SELECT display_name FROM users WHERE user_id=r.reviewed_by) AS reviewed_by_name,
+            (SELECT display_name FROM users WHERE user_id=r.prescriber_user) AS prescriber_name,
             COALESCE((SELECT json_agg(a.allergen) FROM allergies a WHERE a.patient_id=p.patient_id AND COALESCE(a.status,'ACTIVE')='ACTIVE'), '[]'::json) AS allergies
      FROM prescriptions r JOIN patients p ON p.patient_id=r.patient_id
      WHERE r.status='ISSUED' ORDER BY r.prescribed_at ASC LIMIT 100`);
@@ -522,14 +631,15 @@ app.get('/api/pharmacy/queue', auth, requirePerm('pharmacy.write'), async (_req,
 });
 
 app.post('/api/prescriptions/:id/dispense', auth, requirePerm('pharmacy.write'), transactional(pool, async (req, res, c) => {
-  const result = await dispensePrescription(c, req.params.id, req.body?.items ?? [], req.auth.user_id);
+  const result = await dispensePrescription(c, req.params.id, req.body?.items ?? [], req.auth.user_id, req.auth.location_id);
   await audit(req, 'DISPENSE_PRESCRIPTION', 'prescriptions', result.prescription_id, result.patient_id,
     { prescriptionNo: result.prescription_no, items: req.body?.items ?? [] });
   res.json(result);
 }));
 
-app.get('/api/pharmacy/stock', auth, requirePerm('pharmacy.read'), async (_req, res) => {
-  const { rows } = await pool.query('SELECT *, (quantity<=reorder_level) AS low_stock, (expiry_date IS NOT NULL AND expiry_date<CURRENT_DATE) AS expired FROM pharmacy_stock WHERE active ORDER BY medicine_name');
+app.get('/api/pharmacy/stock', auth, requirePerm('pharmacy.read'), async (req, res) => {
+  const { rows } = await pool.query(`SELECT ps.*, (ps.quantity<=ps.reorder_level) AS low_stock, (ps.expiry_date IS NOT NULL AND ps.expiry_date<CURRENT_DATE) AS expired, s.name AS supplier_name
+    FROM pharmacy_stock ps LEFT JOIN suppliers s ON s.supplier_id=ps.supplier_id WHERE ps.active AND ps.location_id=$1 ORDER BY ps.medicine_name`, [req.auth.location_id]);
   res.json(rows);
 });
 
@@ -537,9 +647,10 @@ app.post('/api/treatment-master', auth, requirePerm('treatments.write'), transac
   const b = req.body || {};
   if (needText(res, b.name, 'Treatment name')) return;
   if (!nonNeg(b.rate)) return res.status(400).json({ error: 'Rate cannot be negative' });
+  const departmentId = await departmentFrom(c, b.departmentId);
   const { rows } = await c.query(
-    'INSERT INTO treatment_master(name,category,default_frequency,default_duration,practitioner,instructions,precautions,rate) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
-    [b.name, b.category || null, b.frequency || null, b.duration || null, b.practitioner || null, b.instructions || null, b.precautions || null, missing(b.rate) ? null : Number(b.rate)]
+    'INSERT INTO treatment_master(name,category,default_frequency,default_duration,practitioner,instructions,precautions,rate,department_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
+    [b.name, b.category || null, b.frequency || null, b.duration || null, b.practitioner || null, b.instructions || null, b.precautions || null, missing(b.rate) ? null : Number(b.rate), departmentId]
   );
   await audit(req, 'CREATE_TREATMENT', 'treatment_master', rows[0].treatment_id);
   res.status(201).json(rows[0]);
@@ -549,9 +660,12 @@ app.put('/api/treatment-master/:id', auth, requirePerm('treatments.write'), tran
   const b = req.body || {};
   if (needText(res, b.name, 'Treatment name')) return;
   if (!nonNeg(b.rate)) return res.status(400).json({ error: 'Rate cannot be negative' });
+  // departmentId left out keeps the current department (older clients do not send it).
+  const keepDepartment = b.departmentId === undefined;
+  const departmentId = keepDepartment ? null : await departmentFrom(c, b.departmentId);
   const { rows } = await c.query(
-    'UPDATE treatment_master SET name=$1,category=$2,default_frequency=$3,default_duration=$4,practitioner=$5,instructions=$6,precautions=$7,rate=$8 WHERE treatment_id=$9 RETURNING *',
-    [b.name, b.category || null, b.frequency || null, b.duration || null, b.practitioner || null, b.instructions || null, b.precautions || null, missing(b.rate) ? null : Number(b.rate), req.params.id]
+    'UPDATE treatment_master SET name=$1,category=$2,default_frequency=$3,default_duration=$4,practitioner=$5,instructions=$6,precautions=$7,rate=$8,department_id=CASE WHEN $10 THEN department_id ELSE $11::uuid END WHERE treatment_id=$9 RETURNING *',
+    [b.name, b.category || null, b.frequency || null, b.duration || null, b.practitioner || null, b.instructions || null, b.precautions || null, missing(b.rate) ? null : Number(b.rate), req.params.id, keepDepartment, departmentId]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Treatment not found' });
   await audit(req, 'UPDATE_TREATMENT', 'treatment_master', rows[0].treatment_id);
@@ -565,10 +679,32 @@ app.delete('/api/treatment-master/:id', auth, requirePerm('treatments.delete'), 
   res.json({ ok: true });
 }));
 
-app.get('/api/treatment-master', auth, requirePerm('treatments.read'), async (_req, res) => {
-  const { rows } = await pool.query('SELECT * FROM treatment_master WHERE active ORDER BY name');
+// rate is the standard price; location_rate is this location's own price, when it has one. offered_here is false when
+// the location the user works in does not offer the service (pick lists hide it; Treatment Master shows it).
+app.get('/api/treatment-master', auth, requirePerm('treatments.read'), async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT tm.*, tlp.rate AS location_rate, d.name AS department_name,
+            NOT EXISTS (SELECT 1 FROM treatment_location_unavailable tu WHERE tu.treatment_id=tm.treatment_id AND tu.location_id=$1) AS offered_here
+       FROM treatment_master tm LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$1
+       LEFT JOIN departments d ON d.department_id=tm.department_id
+      WHERE tm.active ORDER BY tm.name`, [req.auth.location_id]);
   res.json(rows);
 });
+
+// PUT /api/treatment-master/:id/location-price { rate }: this location's own price; rate null/empty goes back to the standard rate.
+app.put('/api/treatment-master/:id/location-price', auth, requirePerm('treatments.write'), transactional(pool, async (req, res, c) => {
+  const rate = req.body?.rate;
+  if (!(await c.query('SELECT 1 FROM treatment_master WHERE treatment_id=$1', [req.params.id])).rowCount) return res.status(404).json({ error: 'Treatment not found' });
+  if (missing(rate)) {
+    await c.query('DELETE FROM treatment_location_prices WHERE treatment_id=$1 AND location_id=$2', [req.params.id, req.auth.location_id]);
+  } else {
+    if (!finiteNumber(rate) || Number(rate) < 0) return res.status(400).json({ error: 'Price cannot be negative' });
+    await c.query(`INSERT INTO treatment_location_prices(treatment_id,location_id,rate,updated_by) VALUES($1,$2,$3,$4)
+      ON CONFLICT(treatment_id,location_id) DO UPDATE SET rate=EXCLUDED.rate, updated_by=EXCLUDED.updated_by, updated_at=now()`, [req.params.id, req.auth.location_id, Number(rate), req.auth.user_id]);
+  }
+  await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'SET_LOCATION_PRICE', tableName: 'treatment_master', recordId: req.params.id, req, details: { rate: missing(rate) ? null : Number(rate) } });
+  res.json({ ok: true });
+}));
 
 app.post('/api/patients/:id/prescriptions', auth, requirePerm('prescriptions.write'), async (req, res) => {
   const c = await pool.connect();
@@ -629,41 +765,48 @@ app.post('/api/patients/:id/discharge-summaries', auth, requirePerm('discharge.w
   res.status(201).json(rows[0]);
 }));
 
-// A scheduled appointment for the same doctor that overlaps [start, start+minutes). `ignoreId` excludes the appointment being moved.
-async function findClash(c, providerId, start, minutes, ignoreId) {
-  const { rows } = await c.query(
-    `SELECT a.appointment_at, p.name, u.display_name AS provider_name FROM appointments a
-     JOIN patients p ON p.patient_id=a.patient_id LEFT JOIN users u ON u.user_id=a.provider_user
-     WHERE a.provider_user=$1 AND a.status='SCHEDULED' AND ($4::uuid IS NULL OR a.appointment_id<>$4::uuid)
-       AND a.appointment_at < $2::timestamptz + make_interval(mins => $3) AND a.appointment_at + make_interval(mins => a.duration_minutes) > $2::timestamptz
-     LIMIT 1`, [providerId, start.toISOString(), minutes, ignoreId]);
-  return rows[0] || null;
-}
-
+// POST { appointmentAt, durationMinutes?, type?, reason?, providerUser?, alsoAt?: [ISO times of the repeats], confirmClash? }
+// With alsoAt the booking repeats (e.g. every day): all are made together as one series, or none when one clashes and
+// staff have not confirmed.
 app.post('/api/patients/:id/appointments', auth, requirePerm('appointments.write'), transactional(pool, async (req, res, c) => {
   const b = req.body || {};
-  const when = new Date(b.appointmentAt);
-  if (!b.appointmentAt || Number.isNaN(when.getTime())) return res.status(400).json({ error: 'Choose a valid date and time' });
-  if (when.getTime() < Date.now() - 5 * 60e3) return res.status(400).json({ error: 'The appointment cannot be in the past' });
-  const minutes = b.durationMinutes === undefined ? 30 : Number(b.durationMinutes);
-  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 480) return res.status(400).json({ error: 'Appointment length must be between 5 and 480 minutes' });
+  const times = startTimes(b.appointmentAt, b.alsoAt);
+  // A time that has passed (e.g. recording a visit that already took place) needs allowPast: staff confirm it first.
+  const backdated = times[0].getTime() < Date.now() - 5 * 60e3;
+  if (backdated && b.allowPast !== true) return res.status(400).json({ error: 'This time has already passed. Confirm to add it to the calendar.' });
+  const minutes = minutesOf(b.durationMinutes);
   if (b.providerUser) await c.query('SELECT doctor_id FROM doctor_availability WHERE doctor_id=$1 FOR UPDATE',[b.providerUser]);
-  if (b.providerUser && !b.confirmClash) {
-    const clash = await findClash(c, b.providerUser, when, minutes, null);
-    if (clash) return res.status(409).json({ error: `${clash.provider_name || 'That doctor'} already has ${clash.name} booked at that time. Book anyway?`, clash: true });
+  if (!b.confirmClash) {
+    const found = await clashesFor(c, times, { providerId: b.providerUser || null, patientId: req.params.id, minutes, locationId: req.auth.location_id });
+    if (found) return res.status(409).json(clashError(found, times.length, 'Book anyway?'));
   }
-  const { rows } = await c.query(
-    'INSERT INTO appointments(patient_id,appointment_at,provider_user,type,reason,reception_reminder,created_by,duration_minutes) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
-    [req.params.id, b.appointmentAt, b.providerUser || null, b.type || null, b.reason || null, b.receptionReminder !== false, req.auth.user_id, minutes]
-  );
-  await audit(req, 'CREATE_APPOINTMENT', 'appointments', rows[0].appointment_id, req.params.id);
-  res.status(201).json(rows[0]);
+  const series = times.length > 1 ? crypto.randomUUID() : null;
+  const made = [];
+  for (const t of times) {
+    const { rows } = await c.query(
+      'INSERT INTO appointments(patient_id,appointment_at,provider_user,type,reason,reception_reminder,created_by,duration_minutes,location_id,series_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *',
+      [req.params.id, t.toISOString(), b.providerUser || null, b.type || null, b.reason || null, b.receptionReminder !== false, req.auth.user_id, minutes, req.auth.location_id, series]
+    );
+    made.push(rows[0]);
+    const details = { ...(series ? { series: true, count: times.length } : {}), ...(backdated ? { backdated: true } : {}) };
+    await audit(req, 'CREATE_APPOINTMENT', 'appointments', rows[0].appointment_id, req.params.id, Object.keys(details).length ? details : undefined);
+  }
+  res.status(201).json({ ...made[0], created: made.length });
 }));
 
-app.get('/api/providers', auth, requirePerm('appointments.write'), async (_req, res) => {
+// Who an appointment can be booked with: doctors, then therapists (kind tells them apart).
+// Doctors and therapists who work at the location the user is working in (staff with no location assigned count as
+// working at the main one), with the departments they belong to.
+app.get('/api/providers', auth, requirePerm('appointments.write'), async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT DISTINCT u.user_id, u.display_name FROM users u JOIN user_roles ur ON ur.user_id=u.user_id JOIN roles r ON r.role_id=ur.role_id
-     WHERE u.active AND r.name IN ('DOCTOR','AYURVEDA_PHYSICIAN','MODERN_MEDICAL_CONSULTANT') ORDER BY u.display_name`);
+    `SELECT u.user_id, u.display_name,
+            CASE WHEN bool_or(r.name IN ('DOCTOR','AYURVEDA_PHYSICIAN','MODERN_MEDICAL_CONSULTANT')) THEN 'DOCTOR' ELSE 'THERAPIST' END AS kind,
+            (SELECT COALESCE(array_agg(d.name ORDER BY d.sort_order, d.name), '{}') FROM user_departments ud JOIN departments d ON d.department_id=ud.department_id AND d.active WHERE ud.user_id=u.user_id) AS departments
+       FROM users u JOIN user_roles ur ON ur.user_id=u.user_id JOIN roles r ON r.role_id=ur.role_id
+      WHERE u.active AND r.name IN ('DOCTOR','AYURVEDA_PHYSICIAN','MODERN_MEDICAL_CONSULTANT','PANCHAKARMA_THERAPIST','YOGA_THERAPIST','PHYSIOTHERAPIST')
+        AND (EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id=u.user_id AND ul.location_id=$1)
+             OR (NOT EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id=u.user_id) AND $1=default_location_id()))
+      GROUP BY u.user_id, u.display_name ORDER BY kind, u.display_name`, [req.auth.location_id]);
   res.json(rows);
 });
 
@@ -672,24 +815,27 @@ app.put('/api/appointments/:id', auth, requirePerm('appointments.write'), transa
   const cur = await c.query('SELECT * FROM appointments WHERE appointment_id=$1', [req.params.id]);
   if (!cur.rows[0]) return res.status(404).json({ error: 'Appointment not found' });
   const a = cur.rows[0];
-  if (b.status !== undefined && !['SCHEDULED', 'CHECKED_IN', 'COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(b.status)) return res.status(400).json({ error: 'Invalid status' });
+  if (b.status !== undefined && !['SCHEDULED', 'CHECKED_IN', 'IN_CONSULTATION', 'COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(b.status)) return res.status(400).json({ error: 'Invalid status' });
   let when = new Date(a.appointment_at);
   if (b.appointmentAt !== undefined) {
     when = new Date(b.appointmentAt);
     if (Number.isNaN(when.getTime())) return res.status(400).json({ error: 'Choose a valid date and time' });
-    if (when.getTime() < Date.now() - 5 * 60e3) return res.status(400).json({ error: 'The appointment cannot be moved into the past' });
+    if (when.getTime() < Date.now() - 5 * 60e3 && b.allowPast !== true && when.getTime() !== new Date(a.appointment_at).getTime()) return res.status(400).json({ error: 'This time has already passed. Confirm to move it there.' });
   }
   const minutes = b.durationMinutes === undefined ? a.duration_minutes : Number(b.durationMinutes);
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 480) return res.status(400).json({ error: 'Appointment length must be between 5 and 480 minutes' });
   const provider = b.providerUser === undefined ? a.provider_user : (b.providerUser || null);
-  const moved = b.appointmentAt !== undefined || b.providerUser !== undefined || b.durationMinutes !== undefined;
+  // Only a real change of time, length or doctor counts as a move (saving the same values back is just an edit).
+  const moved = when.getTime() !== new Date(a.appointment_at).getTime() || minutes !== a.duration_minutes || (provider || null) !== (a.provider_user || null);
   if (provider) await c.query('SELECT doctor_id FROM doctor_availability WHERE doctor_id=$1 FOR UPDATE',[provider]);
-  if (moved && provider && !b.confirmClash && (b.status ?? a.status) === 'SCHEDULED') {
-    const clash = await findClash(c, provider, when, minutes, a.appointment_id);
-    if (clash) return res.status(409).json({ error: `${clash.provider_name || 'That doctor'} already has ${clash.name} booked at that time. Book anyway?`, clash: true });
+  if (moved && !b.confirmClash && (b.status ?? a.status) === 'SCHEDULED') {
+    const clash = await findClash(c, { providerId: provider, patientId: a.patient_id, start: when, minutes, locationId: a.location_id, ignoreAppointment: a.appointment_id });
+    if (clash) return res.status(409).json({ error: clashMessage(clash, 'Book anyway?'), clash: true });
   }
+  // Who made the change (and why) for the appointment history trigger.
+  await c.query("SELECT set_config('ayush.user_id', $1, true), set_config('ayush.change_reason', $2, true)", [req.auth.user_id, typeof b.changeReason === 'string' ? b.changeReason.slice(0, 500) : '']);
   const { rows } = await c.query(
-    'UPDATE appointments SET status=$1, appointment_at=$2, duration_minutes=$3, provider_user=$4, type=COALESCE($5,type), reason=COALESCE($6,reason) WHERE appointment_id=$7 RETURNING appointment_id,patient_id,status,appointment_at,duration_minutes',
+    'UPDATE appointments SET status=$1, appointment_at=$2, duration_minutes=$3, provider_user=$4, type=COALESCE($5,type), reason=COALESCE($6,reason) WHERE appointment_id=$7 RETURNING appointment_id,patient_id,status,appointment_at,duration_minutes,provider_user',
     [b.status ?? a.status, when.toISOString(), minutes, provider, b.type ?? null, b.reason ?? null, a.appointment_id]);
   await audit(req, moved ? 'RESCHEDULE_APPOINTMENT' : 'UPDATE_APPOINTMENT', 'appointments', a.appointment_id, a.patient_id, { status: rows[0].status });
   res.json(rows[0]);
@@ -727,10 +873,29 @@ app.get('/api/appointments', auth, requirePerm('appointments.read'), async (req,
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from || to - from > 100 * 864e5) return res.status(400).json({ error: 'Choose a valid date range (up to 100 days)' });
   const { rows } = await pool.query(
     `SELECT a.appointment_id, a.patient_id, a.appointment_at, a.duration_minutes, a.type, a.reason, a.status, a.provider_user,
-            u.display_name AS provider_name, p.name, p.uhid
+            a.series_id, a.external_source, u.display_name AS provider_name, p.name, p.uhid
      FROM appointments a JOIN patients p ON p.patient_id=a.patient_id LEFT JOIN users u ON u.user_id=a.provider_user
-     WHERE a.appointment_at >= $1 AND a.appointment_at < $2 ORDER BY a.appointment_at LIMIT 1000`, [from.toISOString(), to.toISOString()]);
+     WHERE a.appointment_at >= $1 AND a.appointment_at < $2 AND a.location_id=$3 ORDER BY a.appointment_at LIMIT 1000`, [from.toISOString(), to.toISOString(), req.auth.location_id]);
   res.json(rows);
+});
+
+// Reception waiting queue: the day's appointments at this location with arrival and consultation times.
+// ?from=&to= are the start and end of the clinic day in the browser's time zone (at most two days apart).
+app.get('/api/queue', auth, requirePerm('appointments.read'), async (req, res) => {
+  const from = new Date(String(req.query.from || '')), to = new Date(String(req.query.to || ''));
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from || to - from > 2 * 864e5) return res.status(400).json({ error: 'Choose a valid day' });
+  const { rows } = await pool.query(
+    `SELECT a.appointment_id, a.patient_id, a.appointment_at, a.duration_minutes, a.type, a.reason, a.status, a.provider_user,
+            a.checked_in_at, a.consultation_started_at, a.completed_at, u.display_name AS provider_name, p.name, p.uhid, p.dob, p.sex,
+            (SELECT count(*)::int FROM patient_alerts al WHERE al.patient_id=a.patient_id AND al.active) AS red_flags,
+            (SELECT count(*)::int FROM patient_alerts al WHERE al.patient_id=a.patient_id AND al.active AND al.severity='CRITICAL') AS critical_flags
+       FROM appointments a JOIN patients p ON p.patient_id=a.patient_id LEFT JOIN users u ON u.user_id=a.provider_user
+      WHERE a.location_id=$3 AND a.status <> 'CANCELLED'
+        AND ((a.appointment_at >= $1 AND a.appointment_at < $2)
+             -- still in the building from an earlier slot (e.g. booked for yesterday evening, checked in today)
+             OR (a.status IN ('CHECKED_IN', 'IN_CONSULTATION') AND a.checked_in_at >= $1))
+      ORDER BY a.appointment_at LIMIT 500`, [from.toISOString(), to.toISOString(), req.auth.location_id]);
+  res.json({ serverTime: new Date().toISOString(), appointments: rows });
 });
 
 app.get('/api/reception/followups', auth, requirePerm('appointments.read'), async (req, res) => {
@@ -739,9 +904,9 @@ app.get('/api/reception/followups', auth, requirePerm('appointments.read'), asyn
     `SELECT a.*,p.uhid,p.name,p.patient_id,pu.display_name AS provider_name FROM appointments a
      JOIN patients p ON p.patient_id=a.patient_id
      LEFT JOIN users pu ON pu.user_id=a.provider_user
-     WHERE a.reception_reminder AND a.status='SCHEDULED' AND a.appointment_at BETWEEN now() AND now()+($1||' days')::interval
+     WHERE a.reception_reminder AND a.status='SCHEDULED' AND a.appointment_at BETWEEN now() AND now()+($1||' days')::interval AND a.location_id=$2
      ORDER BY a.appointment_at`,
-    [days]
+    [days, req.auth.location_id]
   );
   res.json(rows);
 });
@@ -750,10 +915,30 @@ app.get('/api/reception/followups', auth, requirePerm('appointments.read'), asyn
 app.get('/api/patients/:id/timeline', auth, requirePerm('clinical.read'), async (req, res) => {
   const id = req.params.id;
   {
+    // Invoices only for users who may see billing; amended clinical records show only their latest version.
+    const invoices = req.auth.permissions.includes('billing.read')
+      ? `UNION ALL SELECT COALESCE(issued_at,created_at),'INVOICE',id::text,COALESCE(invoice_number,'Invoice'),concat_ws(' · ',to_char(total,'FM999999990.00'),status) FROM billing_accounts WHERE patient_id=$1`
+      : '';
     const r = await pool.query(
       `SELECT * FROM (
         SELECT started_at AS event_time,'ENCOUNTER' AS event_type, encounter_id::text AS event_id, status AS title, '' AS detail FROM encounters WHERE patient_id=$1
+        UNION ALL SELECT cr.created_at,CASE cr.section WHEN 'INITIAL_EXAM' THEN 'INITIAL EXAM' ELSE 'DOCTOR' END,cr.record_id::text,
+          CASE cr.section WHEN 'INITIAL_EXAM' THEN 'Initial exam' ELSE 'Doctor''s assessment' END,
+          concat_ws(' · ',NULLIF(CASE cr.section WHEN 'INITIAL_EXAM' THEN cr.payload->>'diagnosis' ELSE COALESCE(NULLIF(cr.payload->>'integratedImpression',''),cr.payload->>'modernDiagnosis') END,''),u.display_name)
+          FROM clinical_records cr LEFT JOIN users u ON u.user_id=cr.authored_by
+          WHERE cr.patient_id=$1 AND cr.section IN ('INITIAL_EXAM','INTEGRATED_CLINICAL_ASSESSMENT')
+            AND NOT EXISTS (SELECT 1 FROM clinical_records n WHERE n.amended_from=cr.record_id)
+            -- the initial exam is one document: each save is a newer version, so only the latest is shown
+            AND (cr.section<>'INITIAL_EXAM' OR cr.record_id=(SELECT l.record_id FROM clinical_records l WHERE l.patient_id=$1 AND l.section='INITIAL_EXAM' ORDER BY l.created_at DESC LIMIT 1))
+        UNION ALL SELECT (ts.session_date + COALESCE(ts.start_time,'12:00'::time))::timestamp AT TIME ZONE current_setting('TimeZone'),'THERAPY SESSION',ts.id::text,
+          COALESCE(ts.treatment_name,pt.treatment_name,'Therapy session'),concat_ws(' · ',ts.status,NULLIF(ts.procedure_notes,''))
+          FROM treatment_sessions ts LEFT JOIN prescription_treatments pt ON pt.row_id=ts.prescription_treatment_id WHERE ts.patient_id=$1
+        ${invoices}
         UNION ALL SELECT created_at,'NOTE',record_id::text,COALESCE(payload->>'type','Note'),COALESCE(payload->>'text','') FROM clinical_records WHERE patient_id=$1 AND section='NOTE'
+        -- what the patient filled in on the tablet (the answers are on the Doctor page; the signed PDF in Documents)
+        UNION ALL SELECT created_at,'INTAKE FORM',record_id::text,'Patient intake form (tablet)',
+          left(concat_ws(' · ',NULLIF(payload->>'diagnosis',''),NULLIF(payload->>'symptoms',''),NULLIF(payload->>'history','')),300)
+          FROM clinical_records WHERE patient_id=$1 AND section='INTAKE_FORM'
         UNION ALL SELECT created_at,'NOTE',id::text,note_type,note_text FROM clinical_notes WHERE patient_id=$1
         UNION ALL SELECT prescribed_at,'PRESCRIPTION',prescription_id::text,prescription_no,status FROM prescriptions WHERE patient_id=$1
         UNION ALL SELECT appointment_at,'APPOINTMENT',appointment_id::text,type,COALESCE(reason,'') FROM appointments WHERE patient_id=$1
@@ -818,18 +1003,38 @@ app.post('/api/patients/:id/medication-reconciliation', auth, requirePerm('chart
 }));
 
 app.get('/api/patients/:id/outcomes', auth, requirePerm('clinical.read'), async (req, res) => {
-  const { rows } = await pool.query('SELECT * FROM outcomes WHERE patient_id=$1 ORDER BY assessment_date DESC', [req.params.id]);
+  const { rows } = await pool.query(
+    `SELECT o.*, s.higher_is_better, s.min_score, s.max_score, r.label AS review_label, u.display_name AS assessor_name
+       FROM outcomes o LEFT JOIN assessment_scales s ON s.scale_id=o.scale_id LEFT JOIN review_points r ON r.review_id=o.review_id LEFT JOIN users u ON u.user_id=o.assessor_id
+      WHERE o.patient_id=$1 ORDER BY o.assessment_date DESC, o.created_at DESC`, [req.params.id]);
   await audit(req, 'VIEW_PATIENT_MODULE', 'patients', req.params.id, req.params.id, { module: 'outcomes' });
   res.json(rows);
 });
 
-app.post('/api/patients/:id/outcomes', auth, requirePerm('outcomes.write'), requiredText('domain'), patientLinks(pool, 'encounterId'), transactional(pool, async (req, res, c) => {
+// A score on a standard scale (scaleId: domain, name and unit come from the scale and the score must be in its range),
+// or a free-text outcome (domain required). Optional: timepoint, patient-reported, the session or review it belongs to.
+app.post('/api/patients/:id/outcomes', auth, requirePerm('outcomes.write'), patientLinks(pool, 'encounterId'), transactional(pool, async (req, res, c) => {
   const b = req.body || {};
-  b.encounterId = await visitForWrite(c, req.params.id, b.encounterId);
+  let scale = null;
+  if (b.scaleId) {
+    scale = isUuid(b.scaleId) ? (await c.query('SELECT * FROM assessment_scales WHERE scale_id=$1', [b.scaleId])).rows[0] : null;
+    if (!scale) return res.status(400).json({ error: 'Scale not found' });
+    const err = scoreError(scale, missing(b.score) ? null : finiteNumber(b.score) ? Number(b.score) : NaN);
+    if (err) return res.status(400).json({ error: err });
+  } else if (!hasText(b.domain)) return res.status(400).json({ error: 'domain is required' });
   if (!missing(b.score) && !finiteNumber(b.score)) return res.status(400).json({ error: 'Score must be a finite number' });
+  if (b.timepoint && !TIMEPOINTS.includes(b.timepoint)) return res.status(400).json({ error: 'Invalid timepoint' });
+  if (b.date && !/^\d{4}-\d{2}-\d{2}$/.test(String(b.date))) return res.status(400).json({ error: 'Invalid date' });
+  const linked = async (sql, id) => !id || (isUuid(id) && (await c.query(sql, [id, req.params.id])).rowCount > 0);
+  if (!(await linked('SELECT 1 FROM treatment_sessions WHERE id=$1 AND patient_id=$2', b.sessionId))) return res.status(400).json({ error: 'Session not found for this patient' });
+  if (!(await linked('SELECT 1 FROM review_points WHERE review_id=$1 AND patient_id=$2', b.reviewId))) return res.status(400).json({ error: 'Review not found for this patient' });
+  b.encounterId = await visitForWrite(c, req.params.id, b.encounterId);
   const r = await c.query(
-    `INSERT INTO outcomes(patient_id,encounter_id,assessment_date,domain,scale_name,score,unit,narrative,assessor_id) VALUES($1,$2,COALESCE($3::date,CURRENT_DATE),$4,$5,$6,$7,$8,$9) RETURNING *`,
-    [req.params.id, b.encounterId || null, b.date || null, b.domain, b.scaleName || null, missing(b.score) ? null : Number(b.score), b.unit || null, b.narrative || null, req.auth.user_id]
+    `INSERT INTO outcomes(patient_id,encounter_id,assessment_date,domain,scale_name,score,unit,narrative,assessor_id,scale_id,timepoint,patient_reported,session_id,review_id)
+     VALUES($1,$2,COALESCE($3::date,CURRENT_DATE),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+    [req.params.id, b.encounterId || null, b.date || null, scale ? scale.domain : b.domain.trim(), scale ? scale.name : b.scaleName || null, missing(b.score) ? null : Number(b.score),
+      scale ? scale.unit : b.unit || null, b.narrative || null, req.auth.user_id, scale?.scale_id ?? null, b.timepoint || (b.reviewId ? 'REVIEW' : null),
+      b.patientReported === undefined ? !!scale?.patient_reported : b.patientReported === true, b.sessionId || null, b.reviewId || null]
   );
   await audit(req, 'CREATE_OUTCOME', 'outcomes', r.rows[0].id, req.params.id);
   res.status(201).json(r.rows[0]);
@@ -923,8 +1128,10 @@ app.post('/api/patients/:id/care-plans', auth, requirePerm('chart.write'), patie
 
 app.get('/api/patients/:id/treatment-sessions', auth, requirePerm('clinical.read'), async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT ts.*, u.display_name AS practitioner_name, pt.treatment_name FROM treatment_sessions ts
+    `SELECT ts.*, u.display_name AS practitioner_name, COALESCE(ts.treatment_name, pt.treatment_name) AS treatment_name, r.name AS room_name, t.display_name AS therapist_name, pp.name AS programme_name FROM treatment_sessions ts
      LEFT JOIN users u ON u.user_id=ts.practitioner_id LEFT JOIN prescription_treatments pt ON pt.row_id=ts.prescription_treatment_id
+     LEFT JOIN treatment_rooms r ON r.room_id=ts.room_id LEFT JOIN users t ON t.user_id=ts.therapist_id
+     LEFT JOIN patient_programmes pp ON pp.enrolment_id=ts.enrolment_id
      WHERE ts.patient_id=$1 ORDER BY ts.session_date DESC, ts.start_time DESC NULLS LAST, ts.created_at DESC`, [req.params.id]);
   await audit(req, 'VIEW_PATIENT_MODULE', 'patients', req.params.id, req.params.id, { module: 'treatment-sessions' });
   res.json(rows);
@@ -934,9 +1141,13 @@ app.post('/api/patients/:id/treatment-sessions', auth, requirePerm('sessions.wri
   const b = req.body || {};
   await checkPrescriptionLine(c, req.params.id, b.prescriptionTreatmentId, 'treatment');
   if (!['COMPLETED', 'PLANNED', 'CANCELLED'].includes(b.status || 'COMPLETED')) return res.status(400).json({ error: 'Invalid session status' });
+  const sessionDate = b.sessionDate || new Date().toISOString().slice(0, 10);
+  // Room and therapist (optional): both must be free for the whole session.
+  const problem = await checkBooking(c, { sessionDate, startTime: b.startTime || null, endTime: b.endTime || null, roomId: b.roomId || null, therapistId: b.therapistId || null, status: b.status || 'COMPLETED', locationId: req.auth.location_id });
+  if (problem) return res.status(409).json({ error: problem });
   const r = await c.query(
-    `INSERT INTO treatment_sessions(patient_id,prescription_treatment_id,session_date,start_time,end_time,practitioner_id,pre_assessment,procedure_notes,materials,tolerance,adverse_event,post_assessment,response,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
-    [req.params.id, b.prescriptionTreatmentId || null, b.sessionDate || new Date().toISOString().slice(0, 10), b.startTime || null, b.endTime || null, req.auth.user_id, b.preAssessment || null, b.procedureNotes || null, b.materials || null, b.tolerance || null, b.adverseEvent || null, b.postAssessment || null, b.response || null, b.status || 'COMPLETED']
+    `INSERT INTO treatment_sessions(patient_id,prescription_treatment_id,session_date,start_time,end_time,practitioner_id,pre_assessment,procedure_notes,materials,tolerance,adverse_event,post_assessment,response,status,room_id,therapist_id,location_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
+    [req.params.id, b.prescriptionTreatmentId || null, sessionDate, b.startTime || null, b.endTime || null, req.auth.user_id, b.preAssessment || null, b.procedureNotes || null, b.materials || null, b.tolerance || null, b.adverseEvent || null, b.postAssessment || null, b.response || null, b.status || 'COMPLETED', b.roomId || null, b.therapistId || null, req.auth.location_id]
   );
   await audit(req, 'CREATE_TREATMENT_SESSION', 'treatment_sessions', r.rows[0].id, req.params.id);
   res.status(201).json(r.rows[0]);
@@ -964,7 +1175,7 @@ app.post('/api/patients/:id/administrations', auth, requirePerm('chart.write'), 
 }));
 
 app.get('/api/patients/:id/discharge', auth, requirePerm('clinical.read'), async (req, res) => {
-  const { rows } = await pool.query('SELECT * FROM discharge_summaries WHERE patient_id=$1 ORDER BY created_at DESC', [req.params.id]);
+  const { rows } = await pool.query('SELECT d.*, u.display_name AS author_name FROM discharge_summaries d LEFT JOIN users u ON u.user_id=d.author_id WHERE d.patient_id=$1 ORDER BY d.created_at DESC', [req.params.id]);
   await audit(req, 'VIEW_PATIENT_MODULE', 'patients', req.params.id, req.params.id, { module: 'discharge' });
   res.json(rows);
 });
@@ -982,11 +1193,14 @@ app.post('/api/patients/:id/discharge', auth, requirePerm('discharge.write'), pa
 
 // Price list for the invoice pick-lists: treatments (consultations included) at their fixed rate, and medicines at their
 // selling price (one entry per medicine; the newest priced batch wins). Read-only, for whoever writes invoices.
-app.get('/api/billing/catalog', auth, requirePerm('billing.write'), async (_req, res) => {
-  const t = await pool.query('SELECT name, category, rate FROM treatment_master WHERE active ORDER BY name');
+app.get('/api/billing/catalog', auth, requirePerm('billing.write'), async (req, res) => {
+  const t = await pool.query(
+    `SELECT tm.name, tm.category, COALESCE(tlp.rate, tm.rate) AS rate FROM treatment_master tm
+       LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$1
+      WHERE tm.active AND NOT EXISTS (SELECT 1 FROM treatment_location_unavailable tu WHERE tu.treatment_id=tm.treatment_id AND tu.location_id=$1) ORDER BY tm.name`, [req.auth.location_id]);
   const m = await pool.query(
     `SELECT DISTINCT ON (lower(medicine_name)) medicine_name AS name, sale_price AS rate FROM pharmacy_stock
-     WHERE active ORDER BY lower(medicine_name), (sale_price IS NULL), updated_at DESC`);
+     WHERE active AND location_id=$1 ORDER BY lower(medicine_name), (sale_price IS NULL), updated_at DESC`, [req.auth.location_id]);
   res.json({ treatments: t.rows, medicines: m.rows });
 });
 
@@ -997,21 +1211,30 @@ app.get('/api/patients/:id/billable', auth, requirePerm('billing.write'), async 
   const since = last.rows[0].at ?? new Date(0);
   const meds = await pool.query(
     `SELECT pm.medicine_name AS name, sum(di.quantity) AS quantity,
-            (SELECT s2.sale_price FROM pharmacy_stock s2 WHERE lower(s2.medicine_name)=lower(pm.medicine_name) AND s2.sale_price IS NOT NULL ORDER BY s2.updated_at DESC LIMIT 1) AS rate
+            (SELECT s2.sale_price FROM pharmacy_stock s2 WHERE lower(s2.medicine_name)=lower(pm.medicine_name) AND s2.sale_price IS NOT NULL ORDER BY (s2.location_id=$3) DESC, s2.updated_at DESC LIMIT 1) AS rate
      FROM dispensing_items di JOIN prescriptions r ON r.prescription_id=di.prescription_id
      JOIN prescription_medicines pm ON pm.row_id=di.prescription_medicine_id
-     WHERE r.patient_id=$1 AND di.created_at>$2 GROUP BY pm.medicine_name ORDER BY pm.medicine_name`, [req.params.id, since]);
+     WHERE r.patient_id=$1 AND di.created_at>$2 GROUP BY pm.medicine_name ORDER BY pm.medicine_name`, [req.params.id, since, req.auth.location_id]);
   const sessions = await pool.query(
-    `SELECT COALESCE(pt.treatment_name, 'Therapy session') AS name, count(*) AS quantity, tm.category, tm.rate
+    `SELECT COALESCE(pt.treatment_name, 'Therapy session') AS name, count(*) AS quantity, tm.category, COALESCE(tlp.rate, tm.rate) AS rate
      FROM treatment_sessions ts LEFT JOIN prescription_treatments pt ON pt.row_id=ts.prescription_treatment_id
      LEFT JOIN treatment_master tm ON lower(tm.name)=lower(pt.treatment_name) AND tm.active
-     WHERE ts.patient_id=$1 AND ts.created_at>$2 AND upper(COALESCE(ts.status,'COMPLETED'))='COMPLETED'
-     GROUP BY 1, tm.category, tm.rate ORDER BY 1`, [req.params.id, since]);
+     LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$3
+     WHERE ts.patient_id=$1 AND ts.created_at>$2 AND upper(COALESCE(ts.status,'COMPLETED'))='COMPLETED' AND ts.enrolment_id IS NULL
+     GROUP BY 1, tm.category, COALESCE(tlp.rate, tm.rate)
+     UNION ALL
+     -- A retreat or programme is billed once at its price (its sessions are not billed one by one).
+     SELECT e.name, 1, 'Retreat / programme', e.price FROM patient_programmes e WHERE e.patient_id=$1 AND e.created_at>$2 AND e.status<>'CANCELLED'
+     ORDER BY 1`, [req.params.id, since, req.auth.location_id]);
   res.json({ since: last.rows[0].at, medicines: meds.rows, sessions: sessions.rows });
 });
 
 app.get('/api/patients/:id/billing', auth, requirePerm('billing.read'), async (req, res) => {
-  const a = await pool.query('SELECT * FROM billing_accounts WHERE patient_id=$1 ORDER BY account_date DESC', [req.params.id]);
+  const a = await pool.query(
+    `SELECT ba.*, l.name AS location_name,
+            COALESCE((SELECT sum(amount) FROM receipts r WHERE r.account_id=ba.id AND r.kind='PAYMENT'),0) AS paid,
+            COALESCE((SELECT sum(amount) FROM receipts r WHERE r.account_id=ba.id AND r.kind='REFUND'),0) AS refunded
+       FROM billing_accounts ba JOIN locations l ON l.location_id=ba.location_id WHERE ba.patient_id=$1 ORDER BY ba.account_date DESC`, [req.params.id]);
   const items = await pool.query(`SELECT bi.* FROM billing_items bi JOIN billing_accounts ba ON ba.id=bi.account_id WHERE ba.patient_id=$1 ORDER BY bi.created_at DESC`, [req.params.id]);
   await audit(req, 'VIEW_PATIENT_MODULE', 'patients', req.params.id, req.params.id, { module: 'billing' });
   res.json({ accounts: a.rows, items: items.rows });
@@ -1025,25 +1248,32 @@ app.get('/api/billing/invoices', auth, requirePerm('billing.read'), async (req, 
   const q = String(req.query.q || '').trim().slice(0, 100);
   const [list, sum] = await Promise.all([
     pool.query(
-      `SELECT ba.id, ba.invoice_number, ba.account_date, ba.status, ba.total, ba.payer_type, ba.fiscal_number, ba.buyer->>'name' AS buyer_name, p.patient_id, p.name, p.uhid
+      `SELECT ba.id, ba.invoice_number, ba.account_date, ba.status, ba.total, ba.payer_type, ba.fiscal_number, ba.buyer->>'name' AS buyer_name, p.patient_id, p.name, p.uhid,
+              COALESCE((SELECT sum(CASE WHEN r.kind='PAYMENT' THEN r.amount ELSE -r.amount END) FROM receipts r WHERE r.account_id=ba.id),0) AS paid_net
        FROM billing_accounts ba JOIN patients p ON p.patient_id=ba.patient_id
-       WHERE ($1='' OR ba.status=$1) AND ($2='' OR ba.invoice_number ILIKE $3 OR ba.fiscal_number ILIKE $3 OR ba.buyer->>'name' ILIKE $3 OR p.name ILIKE $3 OR p.uhid ILIKE $3)
-       ORDER BY ba.created_at DESC LIMIT 200`, [status, q, `%${q.replace(/[\\%_]/g, '\\$&')}%`]),
+       WHERE ba.location_id=$4 AND ($1='' OR ba.status=$1) AND ($2='' OR ba.invoice_number ILIKE $3 OR ba.fiscal_number ILIKE $3 OR ba.buyer->>'name' ILIKE $3 OR p.name ILIKE $3 OR p.uhid ILIKE $3)
+       ORDER BY ba.created_at DESC LIMIT 200`, [status, q, `%${q.replace(/[\\%_]/g, '\\$&')}%`, req.auth.location_id]),
     pool.query(
       `SELECT count(*) FILTER (WHERE status='OPEN')::int AS open_count,
               COALESCE(sum(total) FILTER (WHERE status='OPEN'),0) AS open_total,
               COALESCE(sum(total) FILTER (WHERE status<>'VOID' AND date_trunc('month',account_date)=date_trunc('month',CURRENT_DATE)),0) AS invoiced_month,
               COALESCE(sum(total) FILTER (WHERE status='PAID' AND date_trunc('month',account_date)=date_trunc('month',CURRENT_DATE)),0) AS paid_month
-       FROM billing_accounts`),
+       FROM billing_accounts WHERE location_id=$1`, [req.auth.location_id]),
   ]);
   res.json({ summary: sum.rows[0], invoices: list.rows });
 });
 
 app.put('/api/billing/:id', auth, requirePerm('billing.write'), transactional(pool, async (req, res, c) => {
-  const { status } = req.body || {};
+  const { status, method } = req.body || {};
   if (!['OPEN', 'PAID', 'VOID'].includes(status)) return res.status(400).json({ error: 'Invalid status' });
+  const money = await accountMoney(c, req.params.id);
+  if (!money) return res.status(404).json({ error: 'Invoice not found' });
+  // "Mark paid" records what is still owed as one payment, so it shows in the day's receipts.
+  if (status === 'PAID' && money.balance > 0) {
+    if (money.account.status === 'VOID') return res.status(409).json({ error: 'This invoice was voided' });
+    await recordReceipt(c, req, money.account, { kind: 'PAYMENT', amount: money.balance, method: METHODS.includes(method) ? method : 'OTHER' });
+  }
   const { rows } = await c.query('UPDATE billing_accounts SET status=$1 WHERE id=$2 RETURNING id,patient_id,invoice_number,status', [status, req.params.id]);
-  if (!rows[0]) return res.status(404).json({ error: 'Invoice not found' });
   await audit(req, 'UPDATE_INVOICE_STATUS', 'billing_accounts', rows[0].id, rows[0].patient_id, { status, invoice: rows[0].invoice_number });
   res.json(rows[0]);
 }));
@@ -1117,12 +1347,16 @@ app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, req, res, _next) => {
   const PG = { '23503': [404, 'Referenced record not found'], '23505': [409, 'That record already exists'], '23502': [400, 'A required field is missing'],
     '22P02': [400, 'A value has the wrong format'], '22007': [400, 'A date or time has the wrong format'], '22008': [400, 'A date or time has the wrong format'],
-    '22003': [400, 'A number is out of range'], '23514': [400, 'A value is not allowed'], '22001': [400, 'A value is too long'] };
+    '22003': [400, 'A number is out of range'], '23514': [400, 'A value is not allowed'], '22001': [400, 'A value is too long'],
+    AY409: [409, 'This patient record was merged into another record: open the kept record instead'] };
   if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: `File is larger than ${MAX_UPLOAD_MB} MB` });
   if (err.name === 'MulterError') return res.status(400).json({ error: 'Upload failed' });
   if (PG[err.code]) return res.status(PG[err.code][0]).json({ error: PG[err.code][1] });
   const status = err.status >= 400 && err.status < 500 ? err.status : 500;
-  if (status === 500) console.error(`${req.method} ${req.originalUrl}:`, err);
+  if (status === 500) {
+    console.error(`${req.method} ${req.originalUrl.split('?')[0]} [${req.requestId ?? '-'}]:`, err);
+    logError(pool, { req, message: err.message, detail: err.stack });
+  }
   res.status(status).json({ error: status === 500 ? 'Internal server error' : err.type === 'entity.parse.failed' ? 'Malformed JSON' : err.message });
 });
 
@@ -1140,4 +1374,7 @@ async function shutdown(signal) {
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('unhandledRejection', err => console.error('Unhandled rejection:', err));
+process.on('unhandledRejection', err => {
+  console.error('Unhandled rejection:', err);
+  logError(pool, { message: `Unhandled rejection: ${err?.message ?? err}`, detail: err?.stack });
+});

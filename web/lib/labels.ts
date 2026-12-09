@@ -4,6 +4,7 @@
 // twice as two rows of the same weight; that is the default here too.
 import type { RxMedicine } from "./types";
 import { formOf } from "./prescription-text";
+import { logPrint } from "./print";
 
 export interface LabelRow { code: string; amount: string }
 export interface Label { key: string; source: string; include: boolean; title: string; total: string; unit: string; rows: LabelRow[]; edited: boolean }
@@ -64,6 +65,7 @@ const esc = (v: string) => v.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt
 export function printLabels(labels: Label[], size: LabelSize) {
   const w = window.open("", "_blank", "width=600,height=700");
   if (!w) return false;
+  logPrint("LABELS", { title: `${labels.length} label${labels.length === 1 ? "" : "s"}: ${labels.map(l => l.title).join(", ").slice(0, 150)}` });
   const pad = 2.5;
   const pages = labels.map(l => {
     // Lines share the label height; the font follows (at most 11pt), so a long formula still fits.

@@ -1,0 +1,195 @@
+# Ayush EPR — User manual
+
+For reception, doctors, therapists, nurses, pharmacy and finance staff. What you see depends on your role: if a menu
+item is missing, you do not have that permission (ask the administrator). Everything you open or change is recorded
+in the audit log under your name, so never share your login.
+
+## 1. Signing in
+
+1. Open the EPR address in the browser and sign in with your own username and password.
+2. If you work at more than one clinic (e.g. Montenegro and London), choose the location. Appointments, stock, prices
+   and invoices you see are those of that location. Change it later from the location button at the top.
+3. Sign out when you leave the computer. A session ends by itself after a period of inactivity.
+
+## 2. Finding and opening a patient
+
+- **Search** at the top (Ctrl+K): name, phone or patient number (e.g. `4080/2026`).
+- **Patients** (Front desk) lists today's and recent patients; **New patient** registers one.
+- An opened patient appears as a tab at the top; you can keep several open and switch between them. The patient card on
+  the right shows age, contacts, **red flags** (red box) and **allergies**. Always check them.
+- Patient pages: Record, Initial exam, Doctor, Prescription, Therapy sessions, Billing, Documents and, under **More**,
+  Progress & reviews, Red flags & privacy, Clinical modules, Timeline, Discharge, Visits & corrections.
+- If you leave a form unsaved and switch patient, the EPR asks first. Unsaved text is not kept.
+- **Duplicate patients** (Front desk): if the same person was registered twice, open Duplicate patients. Possible
+  duplicates (same phone, same email, or same name and date of birth) are listed; or pick the two records yourself.
+  **Compare**, choose the record to keep, give the reason and **Request merge**. A second, senior person (medical director
+  or manager) checks and **Approves** it. Everything on the duplicate — appointments, notes, prescriptions, invoices,
+  documents — then moves to the kept record, and empty details are copied over. The duplicate is archived, never deleted:
+  its old number still opens the kept record (shown as "Also 1234/2026" on the patient card). A merge cannot be undone in
+  the EPR, so check carefully. Portal links sent for the duplicate stop working.
+
+## 3. Front desk
+
+**Registering**: New patient → fill in identity and contacts → Save. The patient number is given automatically.
+Before saving, the EPR looks for a patient already registered with the same phone (in any format) or email, the same
+name (with the same or no date of birth) or the same surname and date of birth, and asks first. Open the existing record
+if it is the same person.
+The **Intake form (tablet)** opens full screen so the patient can fill in their own details and history. When several
+patients arrive together, use **Add to list** for each (new or existing patients), then **Hand over the tablet**: after
+one patient submits, the thank-you screen offers **Next patient's form** without the staff password. After the last form
+in the list (or a single form) it still offers **Next patient's form**, a blank form for a new patient, so the tablet can
+go straight to the next person. Going back to the EPR, or choosing an existing patient (**Staff: choose a patient**),
+needs the staff password. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
+Timeline; the Initial exam page offers **Fill from intake form**. The form checks the answers before going on: first and
+last name (letters only), the full date of birth (not in the future) and the mobile number are required; the email, city,
+weight (2 to 400 kg) and hours of sleep (0 to 24) must look right when given; answering Yes to allergies, smoking,
+alcohol or drugs needs the details. A problem is shown in red under the question, in English and Montenegrin.
+
+**Appointments**: Calendar view (click a day in Month view, or a free slot in Week or Day view, to book with a doctor or a therapist; click an appointment for details; each card shows its time, patient, type, doctor and reason, and where several share a time, **Show N more** lists them all). Past days and times can be booked too, e.g. to record a visit that already took place: you are asked to confirm first, and the audit log marks it as backdated or List view (book for
+the open patient). **Book an appointment** (top of the calendar) opens the booking window on the next free time. In the booking window, **New patient** registers
+a patient who is not yet in the EPR with only **Name**, **Mobile number**, **Age** and **Location** (town or city) and books
+the slot in one step; you are warned first if the name or number may already be registered. The mobile number is checked
+as you type (a Montenegrin mobile has 8 digits and starts with 6, e.g. 69 123 456; other countries 6 to 13 digits).
+If the time is already taken (the doctor already has a patient then, the same patient is already booked then, or, with
+**Any available**, another patient is already booked at that time) a warning names who is booked and asks **Book anyway?** The date of birth is then
+marked *estimated* (from the age) until the patient gives the real date on the tablet form or staff correct it.
+Types: New exam, Follow-up, Treatment, Consultation, and **Meeting** / **Lunch** for staff time (for one
+person, or the whole clinic when no one is chosen; patients cannot then be booked into it without a warning, and online
+booking does not offer it). Choose the **Length**; a 60-minute visit fills the whole hour. **Repeat** books every day or
+every weekday, a number of times. In Week and Day view, **drag** an appointment to another time or day (in Day view, to
+another doctor's column) and drag its **bottom edge** to make it longer or shorter; or open it and use **Edit / move**
+(date, time, length, doctor, type, reason). **No-show** marks a patient who did not come (struck through in red).
+**Delete** removes a booking made by mistake (with a repeated booking: only this one, or this and the following); a visit
+that took place, has an invoice, or was booked online cannot be deleted — cancel it instead. In the list, **Complete**,
+**No-show** and **Cancel** change status; **History** shows every change to the appointment — moves, change of doctor,
+cancellations — with who made it and when ("Online booking sync" = changed by Waflo). A follow-up booked from a clinical
+note now has a length and a doctor too.
+
+**Waiting room** (Front desk): today's patients at your location in four columns — Expected, Waiting, In consultation
+and Finished. When a patient arrives press **Check in** (they join the waiting list in arrival order, with the minutes
+they have waited: amber after 20, red after 40). When the doctor is ready, **Call in**; after the visit, **Complete**.
+**No-show** records a patient who did not come; **Undo** and **Back to waiting** correct a mistake. Red flags show on the
+card. Doctors can filter to **Only my patients**. The list refreshes itself every 20 seconds. **Waiting-room screen**
+opens a full-screen view for a TV in the waiting room: it shows only initials and patient numbers, never full names.
+The Dashboard shows how many are waiting now. The same steps are available from an appointment in the calendar.
+
+**Room schedule**: therapy rooms and therapists by day; book and move sessions.
+
+**Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it.
+- **Take payment** records a payment (cash, card, bank transfer…) and prints a receipt number (`R n/year`).
+- **Request refund** (anyone who bills) asks for money to be paid back. Nothing is paid yet: the request waits in
+  **Refunds waiting for approval** until a second person (Finance or a Manager, never the one who asked) approves it.
+  Approval records the refund (`RF n/year`); **Reject** needs a reason; the person who asked can **Withdraw** it.
+- **Deposit** card: **Take deposit** records an advance payment (`DEP n/year`). **Pay from deposit** pays an open
+  invoice from the money held. **Return deposit** asks to pay unused money back; it needs a second person's approval
+  like a refund, and is numbered `DR n/year` when approved.
+- Invoice numbers follow the location's series (`PR 12/2026` main clinic, e.g. `PR-LDN 3/2026` London).
+- **Details** shows lines, payments and receipts; **Print** prints the invoice. Printing is recorded in the audit log.
+
+**Finance**: Daily receipts (what was taken today, by method — for the till close) and the Financial summary (invoiced,
+received, refunded, still owed) for a period. Both print. Deposits taken and returned count as cash in and out;
+invoices paid from a deposit are shown as "From deposit" and do not count twice. Refunds and deposit returns waiting
+for approval are listed at the top of Daily receipts. The Financial summary also shows **Income by service** (what each
+treatment, medicine or programme brought in during the period, with its share). **Money owed** lists every open invoice
+that is still not fully paid, oldest first, grouped by age (0–30, 31–60, 61–90 and over 90 days since the invoice
+date); click a group to see only those invoices, click a patient to open their billing, and **Print** the list.
+
+## 4. Clinical work
+
+- **Initial exam** and **Doctor**: assessments, diagnosis and plan. Saved records are signed and cannot be silently
+  changed; corrections are made as amendments with a reason (Visits & corrections).
+  - The Doctor page has an optional **Differential diagnosis** box under the modern diagnosis.
+  - **Ayurveda Assessment**: Prakriti, Vikriti, Agni, Ama, **Koshta**, **Ojas**, **Nidra**, **Dhatu** and **Srotas**,
+    and the **Ashtavidha Pariksha** as eight boxes (Nadi, Mutra, Mala, Jihwa, Shabda, Sparsha, Drik, Akriti).
+    **Ashtavidha notes** keeps anything else (older assessments written as one text show there). All of them show in
+    the Patient record. At the clinic's request this card is hidden on the Doctor page; answers saved earlier are kept.
+- **Clinical documents** (on the Doctor page and on Documents): make a **Consultation report**, an **Ayurveda
+  assessment** or a **Treatment plan** as a PDF on the clinic letterhead, in English or Montenegrin. The content comes
+  from the patient's latest saved assessment, initial exam, vitals, allergies, prescription, programmes and next
+  appointment, so save the assessment first. Add optional extra notes, press **Preview** to check it, then **Create and
+  save to Documents**: it is filed under the patient's Documents as a REPORT with today's date and opens on screen.
+  Empty sections are left out. Doctors can change the title, opening and closing text of each document under **Edit
+  templates**; the letterhead is the one under Prescription settings. Therapists can preview but not save.
+- **Prescription**: medicines and therapies. The pharmacy sees it for dispensing; it can be printed.
+- **Therapy sessions**: record each session given.
+- **Retreats & programmes** (on Therapy sessions): enrol the patient in a programme, which books all its sessions.
+  While it runs, the doctor presses **Doctor review**: the therapies still to come are listed; record the tolerance
+  (good, fair, poor), the progress, and a decision — **Continue as planned**, **Modify the programme** (stop a therapy,
+  replace it with another in the same slots, or add a therapy for chosen days; the programme can be extended by up to
+  30 days) or **Stop the programme** (every session still to come is cancelled and the programme shows "Stopped by
+  doctor"). Changes apply only to sessions from today on. Each review is kept with the day of the programme and what it
+  changed, and cannot be edited; the last one shows on the programme.
+- **Clinical modules**: problems, outcomes, investigations, referrals, care plans.
+- **Progress & reviews**:
+  - *Record scores* on the scales (pain 0–10, sleep, stress, WHO-5, weight, blood pressure…), choose the timepoint
+    (baseline, during, end, follow-up) and whether the patient reported it.
+  - *Review points*: plan reviews at the clinic's standard weeks (e.g. 2, 4 and 12 weeks after the start) or a single
+    date. Mark them done or missed. Due reviews appear on the Dashboard.
+  - The charts show each scale over time.
+- **Discharge**: discharge summary for the patient and their doctor. **Print / PDF** prints a saved summary on the
+  clinic letterhead (choose "Save as PDF" in the print dialog for a file); the print is recorded in the audit log.
+- **Timeline**: everything about the patient in date order.
+
+## 5. Red flags and privacy
+
+Open the patient → More → **Red flags & privacy**.
+- **Add red flag** for anything everyone must see before treating (e.g. "chest pain on exertion — refer before
+  Panchakarma"). Critical flags are red. The flag shows on every screen of the patient and on the Dashboard until it is
+  **Resolved** with a note saying how it was dealt with.
+- **Privacy and contact preferences**: record how the patient may be contacted (phone, SMS/WhatsApp, email, reminders),
+  whether letters may go to their GP, newsletters, anonymised research and photos. Respect these before contacting them.
+- **Patient portal link**: choose how long it works (7–90 days) → **Create link** → **Copy link** and send it to the
+  patient only (e.g. by SMS or email they confirmed). The link is shown once. With it the patient sees, on their phone and
+  without an account, their upcoming appointments, prescriptions, allergies, invoices and planned reviews, and can change
+  their contact preferences (shown here as "by the patient (portal)"). Notes and red flags are never shown. **Revoke** a
+  link at once if it was sent to the wrong person; the list shows when each link was opened.
+- **Data export (GDPR)** — administrators only: downloads everything held on the patient as one file for a subject access
+  request. The export is logged.
+
+## 6. Pharmacy
+
+- **Dispensing**: each prescription first needs the pharmacist's review. Tick the checks (patient and allergies, doses,
+  interactions, prescription complete) and press **Validate**, or write a note and press **Query prescriber** if
+  something must be checked — a queried prescription stays in the list, marked Queried, until it is validated.
+  Then **Dispense**: pick the batches actually handed over for each prescription line. Stock is deducted at once.
+- **Pharmacy → Stock**: batches per location with expiry and quantity. "Storage place" is the shelf.
+  **Adjust** writes stock off or corrects it with a reason: expired, damaged, lost, returned to supplier (remove);
+  found in count, returned by patient (add); count correction or other (either way, with a note). Every adjustment,
+  and every change of quantity made with **Edit**, is listed under **Adjustments** with who did it and the quantity
+  before and after. Adjustments cannot be changed or deleted; correct a mistake with another adjustment.
+- **Orders**: a purchase order to a supplier (number `PO n/year`): choose the supplier, the expected delivery date and the
+  medicines with quantity and cost. **Add low-stock medicines** fills in every medicine at or below its reorder level,
+  enough to reach twice that level. **Print** gives the order to send to the supplier. An order is *Ordered*, then
+  *Partly received* or *Received* as deliveries come. **Close** a partly received order when the rest will not come, or
+  **Cancel** one that nothing was received for (both need a reason). **Receive** opens Purchases with the order filled in.
+- **Purchases**: record a delivery from a supplier (number `NAB n/year`); quantities are added to the batch, or a new
+  batch is created. Choose **Against purchase order** to fill in what is still outstanding on an order; change the
+  quantities to what actually arrived (never more than is outstanding — add any extra as a separate line).
+- **Suppliers**: the supplier list. **Report**: stock value, expiring soon, low stock, purchases and dispensing.
+
+## 7. Dashboard and reports
+
+The **Dashboard** shows today's appointments, red flags, reviews due, open invoices and stock alerts for your role.
+Administrators also see when the **last backup** was written (green when within a day; details in System health).
+**Reports** (managers, finance, medical director): appointments and attendance, sessions, new patients, revenue,
+programme sales, therapist and room use, outcomes — for any period up to a year, printable.
+
+## 8. Locations and departments (administrators)
+
+- **Locations & departments** (menu): add a location, its short code and invoice series; close one that is no longer
+  used. Patient records are shared by every location.
+- **Departments** (same page): add the clinic's departments, e.g. Consultation, Panchakarma, Yoga, Physiotherapy. They
+  are the same at every location. The list shows how many staff, rooms at your location and services each has. A
+  closed department can no longer be chosen; reopen it if needed.
+- **Users**: tick where each person **works at** and the **departments** they belong to. The calendar, the "With" list
+  and the therapist list only show staff who work at the location you are signed in to.
+- **Treatment Master**: give each service and each treatment room a department. With more than one location, each
+  service shows whether it is **Offered** at your location; press **Not offered here** to hide it there (it disappears
+  from the invoice, prescription and programme pick lists at that location only) and **Offer here** to bring it back.
+
+## 9. If something goes wrong
+
+- A message at the bottom explains most problems (e.g. a missing field). Fix it and save again.
+- "Something went wrong" page: press **Try again**. The error is recorded automatically for the administrator; tell them
+  the time and what you were doing.
+- If the EPR is unavailable, follow the clinic's paper downtime procedure and enter the records afterwards.

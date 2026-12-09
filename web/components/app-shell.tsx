@@ -4,8 +4,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  CalendarDays, ClipboardList, FileCheck2, FileText, FlaskConical, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
-  LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, type LucideIcon,
+  BookOpenText, MapPin, CalendarDays, CalendarRange, ClipboardList, DoorOpen, FileCheck2, FileSpreadsheet, FileText, FlaskConical, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
+  LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, Wallet, TrendingUp, ChartColumn, ShieldAlert, Activity, type LucideIcon,
+  GitMerge, Armchair,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { PatientProvider, usePatient } from "@/lib/patient";
@@ -13,6 +14,7 @@ import type { Perm } from "@/lib/types";
 import { patientPanelPref, sidebarPref } from "@/lib/ui-prefs";
 import { roleLabel } from "@/lib/roles";
 import { DEMO } from "@/lib/api";
+import { useErrorReporter } from "@/lib/error-reporter";
 import { GlobalSearch } from "./global-search";
 import { isPatientRoute, PatientCard, PatientHead, PatientsPanel, PatientTabs } from "./patient-workspace";
 import { Avatar, Card, Empty } from "./ui";
@@ -28,14 +30,20 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       // Opens full screen, without this sidebar, so the tablet can be handed to the patient.
       { href: "/intake", label: "Intake form (tablet)", icon: Tablet, perm: "intake.write" },
       { href: "/record-management", label: "Record management", icon: FileCheck2, perm: "patients.view" },
+      { href: "/patient-merge", label: "Duplicate patients", icon: GitMerge, perm: "patients.merge" },
+      { href: "/queue", label: "Waiting room", icon: Armchair, perm: "appointments.read" },
       { href: "/appointments", label: "Appointments", icon: CalendarDays, perm: "appointments.read" },
+      { href: "/therapy-schedule", label: "Room schedule", icon: DoorOpen, perm: "appointments.read" },
       { href: "/billing", label: "Billing", icon: Receipt, perm: "billing.read" },
+      { href: "/finance", label: "Finance", icon: Wallet, perm: "billing.read" },
+      { href: "/reports", label: "Reports", icon: ChartColumn, perm: "reports.read" },
       { href: "/documents", label: "Documents", icon: FolderOpen, perm: "documents.read" },
     ],
   },
   {
     section: "Clinical",
     items: [
+      { href: "/record", label: "Patient record", icon: BookOpenText, perm: "clinical.read" },
       { href: "/exam", label: "Initial exam", icon: NotebookPen, perm: "clinical.read" },
       { href: "/notes", label: "Clinical notes", icon: MessageSquareText, perm: "clinical.read" },
       { href: "/doctor", label: "Doctor", icon: Stethoscope, perm: "clinical.read" },
@@ -43,6 +51,8 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { href: "/timeline", label: "Timeline", icon: History, perm: "clinical.read" },
       { href: "/clinical", label: "Clinical Modules", icon: ClipboardList, perm: "clinical.read" },
       { href: "/sessions", label: "Therapy Sessions", icon: Leaf, perm: "clinical.read" },
+      { href: "/progress", label: "Progress & reviews", icon: TrendingUp, perm: "clinical.read" },
+      { href: "/safety", label: "Red flags & privacy", icon: ShieldAlert, perm: "patients.view" },
       { href: "/discharge", label: "Discharge", icon: FileCheck2, perm: "clinical.read" },
     ],
   },
@@ -52,6 +62,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { href: "/dispensing", label: "Dispensing", icon: Pill, perm: "pharmacy.write" },
       { href: "/pharmacy", label: "Pharmacy", icon: Package, perm: "pharmacy.read" },
       { href: "/treatment-master", label: "Treatment Master", icon: ListChecks, perm: "treatments.read" },
+      { href: "/programmes", label: "Retreats & programmes", icon: CalendarRange, perm: "treatments.read" },
       { href: "/products", label: "Herbal products", icon: FlaskConical, perm: "products.read" },
     ],
   },
@@ -60,7 +71,10 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     items: [
       { href: "/integration", label: "Waflo integration", icon: ShieldCheck, perm: "integration.manage" },
       { href: "/users", label: "Users", icon: UsersRound, perm: "users.manage" },
+      { href: "/locations", label: "Locations & departments", icon: MapPin, perm: "users.manage" },
+      { href: "/patient-import", label: "Import / export patients", icon: FileSpreadsheet, perm: "users.manage" },
       { href: "/audit", label: "Audit", icon: ShieldCheck, perm: "audit.read" },
+      { href: "/system", label: "System health", icon: Activity, perm: "users.manage" },
     ],
   },
 ];
@@ -169,20 +183,21 @@ function Sidebar() {
 }
 
 /** Top row: the open patient tabs on the left (filling the width), then the patient search and the signed-in user on the right. */
-function TopBar({ panelHidden, onShowPanel, tabs }: { panelHidden: boolean; onShowPanel: () => void; tabs: ReactNode }) {
+function TopBar({ panelHidden, onShowPanel, tabs, bare = false }: { panelHidden: boolean; onShowPanel: () => void; tabs: ReactNode; bare?: boolean }) {
   const { user, can } = useAuth();
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 md:px-6">
+    <div className="flex flex-wrap items-center gap-2 px-3 py-2 md:px-4">
       {panelHidden && can("patients.view") && (
         <button type="button" onClick={onShowPanel} title="Show the patient list" aria-label="Show the patient list" className="hidden rounded-xl bg-white p-2.5 text-ink-2 shadow-card hover:text-ink lg:block">
           <PanelLeftOpen size={18} />
         </button>
       )}
       <div className="min-w-0 flex-1">{tabs}</div>
-      <div className="order-last w-full sm:order-none sm:w-[300px] sm:shrink-0"><GlobalSearch /></div>
+      {!bare && <div className="order-last w-full sm:order-none sm:w-[300px] sm:shrink-0"><GlobalSearch /></div>}
       <div className="flex items-center gap-3">
         {DEMO && <span className="hidden whitespace-nowrap rounded-lg bg-warn-soft px-2.5 py-1.5 text-xs font-semibold text-warn sm:inline-block">Demo · sample data, view only</span>}
-        {user && (
+        <LocationSwitch />
+        {user && !bare && (
           <div className="flex items-center gap-2.5">
             <Avatar name={user.name} size={38} />
             <div className="hidden min-w-0 lg:block">
@@ -196,6 +211,34 @@ function TopBar({ panelHidden, onShowPanel, tabs }: { panelHidden: boolean; onSh
   );
 }
 
+/** The location the user is working in; a menu to switch when they work at more than one. */
+function LocationSwitch() {
+  const { user, setLocation } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const locations = user?.locations ?? [];
+  if (!user?.location || locations.length < 2) return null;
+  async function change(id: string) {
+    if (id === user!.location!.id) return;
+    setBusy(true);
+    try {
+      await setLocation(id);
+      // Rooms, schedules, appointments and invoices are per location: load the page again for the new one.
+      window.location.reload();
+    } catch {
+      setBusy(false);
+    }
+  }
+  return (
+    <label className="flex items-center gap-1.5 rounded-xl border border-line bg-white px-2.5 py-1.5 text-sm text-ink-2" title="Location you are working in">
+      <MapPin size={16} className="shrink-0 text-brand" />
+      <span className="sr-only">Location</span>
+      <select value={user.location.id} disabled={busy} onChange={e => change(e.target.value)} className="max-w-44 cursor-pointer bg-transparent font-medium text-ink outline-none">
+        {locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function PatientPageBoundary({ children }: { children: ReactNode }) {
   const { patient, switching } = usePatient();
   if (switching) return <div role="status" className="rounded-xl bg-white p-6 text-sm text-muted">Opening patient chart…</div>;
@@ -204,10 +247,13 @@ function PatientPageBoundary({ children }: { children: ReactNode }) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { user, ready, can } = useAuth();
+  useErrorReporter();
   const router = useRouter();
   const pathname = usePathname();
   const panelHidden = useSyncExternalStore(patientPanelPref.subscribe, patientPanelPref.get, patientPanelPref.getServer);
   const panelSearch = useRef<HTMLInputElement>(null);
+  const onPatientPage = isPatientRoute(pathname);
+  const showPanel = !panelHidden && onPatientPage && !!user && can("patients.view");
   // "+" on the patient tabs: the list panel (shown if hidden) with its search box ready, or the top search on small screens.
   const findPatient = () => {
     patientPanelPref.set(false);
@@ -219,35 +265,39 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    if (ready && !user) router.replace("/login");
+    // Signed out, or signed in but the location is still to be chosen (the sign-in page asks).
+    if (ready && (!user || user.chooseLocation)) router.replace("/login");
   }, [ready, user, router]);
 
   // Until sessionStorage has been read (server render + hydration) render the full shell so page
   // segments are part of the prerendered tree; once we know the user is signed out, render nothing
   // while the redirect to /login happens.
-  if (ready && !user) return null;
+  if (ready && (!user || user.chooseLocation)) return null;
 
   return (
     <PatientProvider>
       {/* Full-bleed app frame: fills the whole window, no outer margin. */}
       <div className="relative flex h-screen w-full overflow-hidden bg-white">
         <Sidebar />
-        {/* The patient list runs the full height, beside the sidebar; the top bar and the page sit to its right. */}
-        {!panelHidden && user && can("patients.view") && <PatientsPanel searchRef={panelSearch} />}
+        {/* The patient list runs the full height, beside the sidebar; the top bar and the page sit to its right.
+            Only on patient pages (exam, doctor, prescription, appointments, billing, ...), not on the dashboard,
+            pharmacy or admin pages. */}
+        {showPanel && <PatientsPanel searchRef={panelSearch} />}
         <div className="flex min-w-0 flex-1 flex-col bg-panel">
-          <TopBar panelHidden={panelHidden} onShowPanel={() => patientPanelPref.set(false)} tabs={<PatientTabs onAdd={findPatient} />} />
+          <TopBar bare={pathname === "/appointments"} panelHidden={panelHidden && onPatientPage} onShowPanel={() => patientPanelPref.set(false)} tabs={<PatientTabs onAdd={findPatient} />} />
           <div className="flex min-h-0 flex-1">
-            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pb-10 md:px-8">
+            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-2 pb-3 md:px-3">
               {/* Patient pages: module tabs and the page, with the patient's details in a column on the right (wide screens). */}
-              <div className={`mx-auto flex gap-6 ${isPatientRoute(pathname) ? "max-w-[1700px]" : "max-w-[1400px]"}`}>
+              <div className="flex w-full gap-3">
                 <div className="min-w-0 flex-1">
-                  {isPatientRoute(pathname) ? <PatientHead /> : <div className="h-3" />}
+                  {isPatientRoute(pathname) ? <PatientHead /> : null}
                   {/* Once the user is known, a page they lack permission for is not rendered at all (so it makes no API calls). */}
                   {ready && user && ROUTE_PERMS.get(pathname) && !can(ROUTE_PERMS.get(pathname)!) ? <NoAccess /> : <PatientPageBoundary>{children}</PatientPageBoundary>}
                 </div>
-                {isPatientRoute(pathname) && <PatientCard />}
               </div>
             </main>
+            {/* The patient's details sit flush against the right edge, full height. */}
+            {isPatientRoute(pathname) && <PatientCard />}
           </div>
         </div>
       </div>

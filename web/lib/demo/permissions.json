@@ -2,6 +2,8 @@
   "SUPER_ADMIN": [
     "patients.view",
     "patients.register",
+    "patients.merge",
+    "patients.merge_approve",
     "clinical.read",
     "clinical.write",
     "chart.write",
@@ -31,11 +33,15 @@
     "products.read",
     "products.write",
     "integration.manage",
+    "billing.refund",
+    "reports.read",
     "users.manage",
     "audit.read"
   ],
   "MEDICAL_DIRECTOR": [
     "patients.view",
+    "patients.merge",
+    "patients.merge_approve",
     "clinical.read",
     "allergies.read",
     "medrec.read",
@@ -45,11 +51,13 @@
     "pharmacy.read",
     "treatments.read",
     "products.read",
+    "reports.read",
     "audit.read"
   ],
   "DOCTOR": [
     "patients.view",
     "patients.register",
+    "patients.merge",
     "clinical.read",
     "clinical.write",
     "chart.write",
@@ -78,6 +86,7 @@
   "AYURVEDA_PHYSICIAN": [
     "patients.view",
     "patients.register",
+    "patients.merge",
     "clinical.read",
     "clinical.write",
     "chart.write",
@@ -106,6 +115,7 @@
   "MODERN_MEDICAL_CONSULTANT": [
     "patients.view",
     "patients.register",
+    "patients.merge",
     "clinical.read",
     "clinical.write",
     "chart.write",
@@ -219,6 +229,7 @@
   "RECEPTION": [
     "patients.view",
     "patients.register",
+    "patients.merge",
     "allergies.read",
     "allergies.write",
     "documents.read",
@@ -235,10 +246,14 @@
   "FINANCE": [
     "patients.view",
     "billing.read",
-    "billing.write"
+    "billing.write",
+    "billing.refund",
+    "reports.read"
   ],
   "MANAGER": [
     "patients.view",
+    "patients.merge",
+    "patients.merge_approve",
     "appointments.read",
     "billing.read",
     "billing.write",
@@ -246,6 +261,8 @@
     "treatments.read",
     "products.read",
     "integration.manage",
+    "billing.refund",
+    "reports.read",
     "audit.read"
   ],
   "AUDITOR": [

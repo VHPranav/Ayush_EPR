@@ -11,6 +11,7 @@ import { usePatientData } from "@/lib/use-patient-data";
 import { useToast } from "@/lib/toast";
 import type { PatientDocument } from "@/lib/types";
 import { Button, Card, Empty, Field, Input, Modal, PageHead, Pill, RequirePatient, Select } from "@/components/ui";
+import { ClinicalDocumentsCard } from "@/components/clinical-documents";
 
 const TYPES = ["LAB", "MRI", "CT", "X-RAY", "ULTRASOUND", "ECG", "DISCHARGE", "REFERRAL", "PRESCRIPTION", "CONSENT", "SHIPPING", "PHOTO", "OTHER"];
 const ACCEPT = ".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,image/*,application/pdf";
@@ -61,6 +62,7 @@ function Documents() {
   return (
     <>
       {can("documents.write") && <UploadCard onUploaded={reload} />}
+      <ClinicalDocumentsCard onSaved={reload} />
       <Card title="Reports" aside={data?.length ? <Pill tone="gray">{data.length}</Pill> : undefined}>
         {types.length > 1 && (
           <div className="mb-4 flex flex-wrap gap-2">

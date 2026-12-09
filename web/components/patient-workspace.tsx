@@ -6,8 +6,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CalendarDays, ChevronDown, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
-  NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, type LucideIcon,
+  BookOpenText, CalendarDays, ChevronDown, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
+  NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, TrendingUp, ShieldAlert, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDateEU } from "@/lib/format";
@@ -15,7 +15,7 @@ import { usePatient } from "@/lib/patient";
 import { afterRegister, patientHome } from "@/lib/permissions";
 import { useToast } from "@/lib/toast";
 import type { Patient, PatientSummary, Perm } from "@/lib/types";
-import { useFetch } from "@/lib/use-fetch";
+import { PATIENTS_CHANGED, useFetch } from "@/lib/use-fetch";
 import { patientPanelPref } from "@/lib/ui-prefs";
 import { RegistrationForm } from "./registration-form";
 import { ageOf, Avatar, Button, Modal } from "./ui";
@@ -27,10 +27,13 @@ import { ageOf, Avatar, Button, Modal } from "./ui";
 // `more`: pages outside the clinic's usual visit (exam, doctor, prescription, therapy, billing, documents) sit
 // in the "More" menu instead of a tab. They stay in the sidebar too.
 const MODULES: { href: string; label: string; icon: LucideIcon; perm: Perm; more?: boolean }[] = [
+  { href: "/record", label: "Record", icon: BookOpenText, perm: "clinical.read" },
   { href: "/exam", label: "Initial exam", icon: NotebookPen, perm: "clinical.read" },
   { href: "/doctor", label: "Doctor", icon: Stethoscope, perm: "clinical.read" },
   { href: "/prescription", label: "Prescription", icon: FileText, perm: "prescriptions.read" },
   { href: "/sessions", label: "Therapy sessions", icon: Leaf, perm: "clinical.read" },
+  { href: "/progress", label: "Progress & reviews", icon: TrendingUp, perm: "clinical.read", more: true },
+  { href: "/safety", label: "Red flags & privacy", icon: ShieldAlert, perm: "patients.view", more: true },
   { href: "/billing", label: "Billing", icon: Receipt, perm: "billing.read" },
   { href: "/documents", label: "Documents", icon: FolderOpen, perm: "documents.read" },
   { href: "/clinical", label: "Clinical modules", icon: ClipboardList, perm: "clinical.read", more: true },
@@ -118,7 +121,18 @@ function usePatientInfo() {
   const age = ageOf(p.dob);
   const openVisits = p.encounters?.filter(e => e.status === "OPEN") ?? [];
   const allergies = p.allergies?.filter((a, i, all) => all.findIndex(b => b.allergen.toLowerCase() === a.allergen.toLowerCase() && b.severity === a.severity) === i) ?? [];
-  return { p, age, openVisits, allergies };
+  return { p, age, openVisits, allergies, alerts: p.alerts ?? [] };
+}
+
+/** Active red flags: shown on every patient screen until resolved (Progress & safety page). */
+function RedFlagAlert({ alerts, className = "" }: { alerts: NonNullable<Patient["alerts"]>; className?: string }) {
+  if (!alerts.length) return null;
+  return (
+    <Link href="/safety" role="alert" className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-danger/40 bg-danger-soft px-3.5 py-2 text-sm text-danger hover:border-danger ${className}`}>
+      <b>Red flag{alerts.length === 1 ? "" : "s"}:</b>
+      {alerts.map(a => <span key={a.alert_id} className="font-medium">{a.severity === "WARNING" ? "⚠ " : ""}{a.title}</span>)}
+    </Link>
+  );
 }
 
 function AllergyAlert({ allergies, className = "" }: { allergies: NonNullable<Patient["allergies"]>; className?: string }) {
@@ -160,15 +174,16 @@ export function PatientHead() {
   const { close } = usePatient();
   const { can } = useAuth();
   const pathname = usePathname();
-  if (!info) return null;
-  const { p, age, openVisits, allergies } = info;
+  // No patient open: keep the same space under the top bar so the page heading does not touch it.
+  if (!info) return <div className="h-4" />;
+  const { p, age, openVisits, allergies, alerts } = info;
   const modules = MODULES.filter(m => can(m.perm));
   const main = modules.filter(m => !m.more);
   const more = modules.filter(m => m.more);
   const moreActive = more.find(m => m.href === pathname);
 
   return (
-    <div className="sticky top-0 z-20 -mx-1 mb-5 bg-panel px-1 pt-3">
+    <div className="sticky top-0 z-20 -mx-1 mb-3 bg-panel px-1 pt-2">
       <div className="rounded-2xl bg-white shadow-card">
         <div className="min-[1440px]:hidden">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
@@ -177,10 +192,11 @@ export function PatientHead() {
               <div className="flex flex-wrap items-center gap-2">
                 <b className="truncate text-base font-semibold text-ink">{p.name}</b>
                 <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand">{p.uhid}</span>
+                <MergedNumbers p={p} />
                 {openVisits.length > 0 && <span className="rounded-md bg-good-soft px-2 py-0.5 text-xs font-medium text-good">Open visit: {openVisits.map(e => e.encounter_type).join(", ")}</span>}
               </div>
               <div className="mt-0.5 text-sm text-muted">
-                {[p.sex || null, age !== null ? `${age} yrs` : null, p.dob ? `DOB ${fmtDateEU(p.dob)}` : null, p.phone || null].filter(Boolean).join(" · ") || "—"}
+                {[p.sex || null, age !== null ? `${age} yrs` : null, p.dob ? (p.dob_estimated ? "DOB estimated" : `DOB ${fmtDateEU(p.dob)}`) : null, p.phone || null].filter(Boolean).join(" · ") || "—"}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -188,9 +204,10 @@ export function PatientHead() {
               <button type="button" onClick={close} aria-label="Close patient" title="Close patient" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink"><X size={17} /></button>
             </div>
           </div>
+          <RedFlagAlert alerts={alerts} className="mx-4 mb-2" />
           <AllergyAlert allergies={allergies} className="mx-4 mb-3" />
         </div>
-        <nav aria-label="Patient pages" className="flex flex-wrap gap-x-1 border-t border-line px-2 min-[1440px]:border-t-0">
+        <nav aria-label="Patient pages" className="flex flex-wrap border-t border-line px-2 min-[1440px]:border-t-0">
           {main.map(m => {
             const active = pathname === m.href;
             const Icon = m.icon;
@@ -199,7 +216,7 @@ export function PatientHead() {
                 key={m.href}
                 href={m.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}
+                className={`flex shrink-0 items-center gap-1 border-b-2 px-2 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}
               >
                 <Icon size={16} aria-hidden className={active ? "text-brand" : "text-muted"} />
                 {m.label}
@@ -232,7 +249,7 @@ function MoreMenu({ items, active }: { items: typeof MODULES; active?: (typeof M
   return (
     <div ref={box} className="relative">
       <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}
-        className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}>
+        className={`flex shrink-0 items-center gap-1 border-b-2 px-2 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}>
         <Icon size={16} aria-hidden className={active ? "text-brand" : "text-muted"} />
         {active ? active.label : "More"}
         <ChevronDown size={14} aria-hidden className={`transition-transform ${open ? "rotate-180" : ""}`} />
@@ -260,34 +277,36 @@ export function PatientCard() {
   const info = usePatientInfo();
   const { close } = usePatient();
   if (!info) return null;
-  const { p, age, openVisits, allergies } = info;
+  const { p, age, openVisits, allergies, alerts } = info;
   const rows: [string, string | null | undefined][] = [
-    ["Sex", p.sex], ["Age", age !== null ? `${age} years` : null], ["Date of birth", p.dob ? fmtDateEU(p.dob) : null],
+    ["Sex", p.sex], ["Age", age !== null ? `${age} years${p.dob_estimated ? " (about)" : ""}` : null], ["Date of birth", p.dob ? (p.dob_estimated ? "Not known (estimated from age)" : fmtDateEU(p.dob)) : null],
     ["Phone", p.phone], ["Email", p.email], ["Address", p.address],
   ];
   return (
-    <aside aria-label="Patient details" className="sticky top-3 mt-3 hidden w-[280px] shrink-0 self-start min-[1440px]:block">
+    <aside aria-label="Patient details" className="hidden w-[236px] shrink-0 border-l border-line bg-white min-[1440px]:block">
       {/* Scrolls on its own when the details and history are taller than the window. */}
-      <div className="max-h-[calc(100vh-110px)] overflow-y-auto rounded-2xl bg-white p-5 shadow-card [scrollbar-width:thin]">
+      <div className="h-full overflow-y-auto p-3.5 [scrollbar-width:thin]">
         <div className="flex items-start justify-between gap-2">
-          <Avatar name={p.name} size={52} />
+          <Avatar name={p.name} size={42} />
           <button type="button" onClick={close} aria-label="Close patient" title="Close patient" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink"><X size={17} /></button>
         </div>
-        <div className="mt-3 break-words text-lg font-semibold leading-tight text-ink">{p.name}</div>
+        <div className="mt-2.5 break-words text-base font-semibold leading-tight text-ink">{p.name}</div>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           <span className="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand">{p.uhid}</span>
+                <MergedNumbers p={p} />
           {openVisits.length > 0 && <span className="rounded-md bg-good-soft px-2 py-0.5 text-xs font-medium text-good">Open visit: {openVisits.map(e => e.encounter_type).join(", ")}</span>}
         </div>
-        <AllergyAlert allergies={allergies} className="mt-4" />
-        <dl className="m-0 mt-4 space-y-2.5 border-t border-line pt-4 text-sm">
+        <RedFlagAlert alerts={alerts} className="mt-4" />
+        <AllergyAlert allergies={allergies} className="mt-2" />
+        <dl className="m-0 mt-3 space-y-2 border-t border-line pt-3 text-[13px]">
           {rows.map(([k, v]) => (
-            <div key={k} className="grid grid-cols-[96px_1fr] gap-2">
+            <div key={k} className="grid grid-cols-[76px_1fr] gap-1.5">
               <dt className="text-muted">{k}</dt>
               <dd className="m-0 break-words text-ink">{v || "—"}</dd>
             </div>
           ))}
         </dl>
-        <div className="mt-5 space-y-2 border-t border-line pt-4">
+        <div className="mt-3 space-y-1.5 border-t border-line pt-3">
           <QuickActions wide />
         </div>
         <RecentHistory patient={p} />
@@ -319,7 +338,9 @@ function patientHistory(p: Patient): HistoryItem[] {
   for (const a of (p.appointments ?? []) as AppointmentRow[]) {
     const status: Status = a.status === "COMPLETED" ? { label: "Completed", tone: "done" }
       : a.status === "CANCELLED" ? { label: "Cancelled", tone: "cancelled" }
-      : a.status === "CHECKED_IN" ? { label: "Checked in", tone: "open" }
+      : a.status === "CHECKED_IN" ? { label: "Waiting", tone: "open" }
+      : a.status === "IN_CONSULTATION" ? { label: "In consultation", tone: "open" }
+      : a.status === "NO_SHOW" ? { label: "No-show", tone: "cancelled" }
       : +new Date(a.appointment_at) > now ? { label: "Upcoming", tone: "upcoming" }
       : { label: "Not completed", tone: "open" };
     items.push({ key: `a${a.appointment_id}`, at: a.appointment_at, title: `Appointment${a.type ? ` · ${titleCase(a.type)}` : ""}`, detail: a.reason, status, href: "/appointments" });
@@ -335,10 +356,15 @@ function patientHistory(p: Patient): HistoryItem[] {
   }
   const records = p.clinicalRecords ?? [];
   const replaced = new Set(records.map(r => r.amended_from).filter(Boolean));
+  // The initial exam is one document: each save is a newer version of it, so only the latest is listed (records are newest first).
+  let examListed = false;
   for (const r of records) {
     if (replaced.has(r.record_id)) continue;
+    if (r.section === "INITIAL_EXAM") { if (examListed) continue; examListed = true; }
     if (r.section === "NOTE") items.push({ key: `r${r.record_id}`, at: r.created_at, title: `Clinical note · ${r.payload?.type ?? "Note"}`, detail: r.author_name, href: "/notes" });
     else if (r.section === "INITIAL_EXAM") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Initial exam", detail: r.author_name, status: { label: "Completed", tone: "done" }, href: "/exam" });
+    // What the patient filled in on the tablet: the answers are at the top of the Doctor page.
+    else if (r.section === "INTAKE_FORM") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Intake form (tablet)", detail: String((r.payload as Record<string, unknown> | null)?.diagnosis || "") || "Filled in by the patient", status: { label: "Received", tone: "done" }, href: "/doctor" });
     else if (r.section === "INTEGRATED_CLINICAL_ASSESSMENT") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Doctor's assessment", detail: r.author_name, status: r.signed_at ? { label: "Signed", tone: "done" } : undefined, href: "/doctor" });
   }
   return items.sort((x, y) => +new Date(y.at) - +new Date(x.at));
@@ -378,6 +404,17 @@ function RecentHistory({ patient }: { patient: Patient }) {
   );
 }
 
+/** Numbers of duplicate records merged into this one (they still open it). */
+function MergedNumbers({ p }: { p: Patient }) {
+  if (!p.merged_records?.length) return null;
+  return <>{p.merged_records.map(m => (
+    <span key={m.patient_id} title={`Duplicate record merged on ${fmtDateEU(m.merged_at)}; this number opens this record`}
+      className={`rounded-md px-2 py-0.5 text-xs font-medium ${p.opened_as === m.uhid ? "bg-warn-soft text-warn" : "bg-hover text-ink-2"}`}>
+      {p.opened_as === m.uhid ? `Opened by merged number ${m.uhid}` : `Also ${m.uhid}`}
+    </span>
+  ))}</>;
+}
+
 interface TodayAppointment { appointment_id: string; patient_id: string; appointment_at: string; type: string | null; status: string; provider_name: string | null; name: string; uhid: string }
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -410,6 +447,13 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
   const searching = term.length >= 2;
   const today = useFetch<TodayAppointment[]>(canToday && view === "today" && !searching ? `/api/appointments?${range}` : null);
   const people = useFetch<PatientSummary[]>(can("patients.view") && (searching || view === "recent") ? `/api/patients?q=${encodeURIComponent(searching ? term : "")}` : null);
+  // A patient registered or booked from the calendar shows here at once.
+  const { reload: reloadPeople } = people, { reload: reloadToday } = today;
+  useEffect(() => {
+    const refresh = () => { reloadPeople(); reloadToday(); };
+    window.addEventListener(PATIENTS_CHANGED, refresh);
+    return () => window.removeEventListener(PATIENTS_CHANGED, refresh);
+  }, [reloadPeople, reloadToday]);
 
   const openIds = new Set(tabs.map(t => t.patient_id));
   async function pick(id: string) {
@@ -465,20 +509,20 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
   }
 
   return (
-    <aside className="hidden w-[280px] shrink-0 flex-col border-r border-line bg-white lg:flex" aria-label="Patient list">
-      <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
+    <aside className="hidden w-[216px] shrink-0 flex-col border-r border-line bg-white lg:flex" aria-label="Patient list">
+      <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-4">
         <h2 className="m-0 text-base font-semibold text-ink">Patients</h2>
-        <div className="flex items-center gap-1">
-          {can("patients.register") && (
-            <Button variant="primary" className="px-2.5 py-1.5 text-xs" onClick={() => setAdding(true)}><UserPlus size={14} /> New patient</Button>
-          )}
-          <button type="button" onClick={() => patientPanelPref.set(true)} title="Hide the patient list" aria-label="Hide the patient list" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink">
-            <PanelLeftClose size={17} />
-          </button>
-        </div>
+        <button type="button" onClick={() => patientPanelPref.set(true)} title="Hide the patient list" aria-label="Hide the patient list" className="rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink">
+          <PanelLeftClose size={16} />
+        </button>
       </div>
-      <div className="px-4 pb-2">
-        <label className="flex items-center gap-2 rounded-xl border border-line-strong bg-white px-3 py-2 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand-ring">
+      {can("patients.register") && (
+        <div className="px-3 pb-3">
+          <Button variant="primary" className="w-full justify-center whitespace-nowrap py-2 text-sm" onClick={() => setAdding(true)}><UserPlus size={15} /> New patient</Button>
+        </div>
+      )}
+      <div className="px-3 pb-3">
+        <label className="flex items-center gap-2 rounded-lg border border-line-strong bg-white px-2.5 py-1.5 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand-ring">
           <Search size={15} className="shrink-0 text-muted" aria-hidden />
           <input
             ref={searchRef}
@@ -489,18 +533,18 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
             onChange={e => setQ(e.target.value)}
             placeholder="Name, phone or UHID"
             aria-label="Search patients"
-            className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-muted focus:outline-none"
           />
         </label>
       </div>
       {!searching && (
-        <div role="tablist" aria-label="Patient list" className="mx-4 mb-2 flex gap-1 rounded-xl bg-hover p-1">
+        <div role="tablist" aria-label="Patient list" className="mx-3 mb-2 flex gap-1 rounded-lg bg-hover p-0.5">
           {([...(canToday ? [["today", "Today"]] : []), ["recent", "Recent"]] as [typeof view, string][]).map(([k, label]) => (
-            <button key={k} role="tab" type="button" aria-selected={view === k} onClick={() => setView(k)} className={`flex-1 rounded-lg px-3 py-1 text-sm font-medium ${view === k ? "bg-white text-ink shadow-xs" : "text-ink-2 hover:text-ink"}`}>{label}</button>
+            <button key={k} role="tab" type="button" aria-selected={view === k} onClick={() => setView(k)} className={`flex-1 rounded-md px-2 py-0.5 text-[13px] font-medium ${view === k ? "bg-white text-ink shadow-xs" : "text-ink-2 hover:text-ink"}`}>{label}</button>
           ))}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">{body}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4">{body}</div>
 
       <Modal open={adding} onClose={() => setAdding(false)} title="New patient" description="Register the patient; they open in a new tab when saved." width="max-w-4xl">
         <RegistrationForm onSaved={registered} />

@@ -45,8 +45,25 @@ stay stopped for investigation. Database and filesystem restoration are not a si
 restore after resolving failure. Verify charts, document contents, logins, audit history and migration status before traffic.
 Old `restore.sh` supports legacy plaintext archives only; never run it while staff are writing records.
 
+**Verify every backup** (schedule it right after `backup.sh`; alert on a nonzero exit code):
+
+```sh
+node deploy/scripts/verify-backup.mjs /backups/ayush_<time>.ayushbak /secure/offline-backup.key --status-file /backups/verify-status.json
+```
+
+It authenticates and decrypts the bundle, checks every manifest checksum, the dump format, the documents archive, the
+migrations and the password salt. Weekly, add `--restore-test` (Docker): the database is restored into a throwaway
+`postgres:16` container with no network, and patients, records, migrations and document files are checked. The live
+installation is never touched. This does not replace the full restore rehearsal on a separate host.
+
 ## 6. Health and logs
 `curl http://localhost:3000/api/health` · `docker compose logs -f server`
+
+**System health** (Administration menu, administrators): errors of the last 24 hours / 7 days (server failures and
+errors in staff browsers, kept 90 days in `system_errors`), database and document storage, Waflo delivery queue and the
+age of the newest backup. To show the backup age, mount the backup folder read-only into the server container and set
+`BACKUP_DIR` to it. The API writes one JSON log line per failed (5xx) or slow request (`SLOW_REQUEST_MS`, default 3000)
+with a request id that is also returned in the `X-Request-Id` header; no request bodies or query strings are logged.
 The container `/healthz` check now requires database connectivity and readable/writable document storage.
 
 Run from the project root after DNS/HTTPS are configured:
@@ -76,7 +93,8 @@ are not automatically deleted or merged because they have no reliable source-rec
 After restoring an older backup, restart the API (`docker compose restart server`) so pending migrations run before staff resume work.
 
 ## Roles
-Defined in `server/permissions.js`; run `npm --prefix server test` after changing them.
+Defined in `server/permissions.js`; run `npm --prefix server test` after changing them, and `npm --prefix server run docs:generate`
+to refresh `docs/PERMISSIONS.md`, `docs/API.md` and `docs/DATA_DICTIONARY.md`. Staff and administrator guides are in `docs/`.
 
 ## Verification status of this update
 The current source changes are checked with isolated PostgreSQL/API regressions, role checks, frontend static checks,

@@ -39,7 +39,7 @@
 - Record amendments currently cover `clinical_records` (assessments, notes, vitals). Other module rows, including saved discharges/results/outcomes, do not yet have dedicated amendment/retraction forms. Use synthetic data until the clinic approves and the required workflows are implemented. Existing records are never silently rewritten.
 - Visit association currently covers the modules listed above. Unlinked historical records remain unchanged; therapy logs and administration records remain linked through prescription lines where selected. Mandatory visit enforcement, admissions/bed management, reopening/backdating and visit-specific views require agreed clinical workflow.
 - A dispensed prescription cannot be cancelled through this new control. Medication discontinuation, returns and stock reversals need a separate clinician/pharmacist workflow.
-- Billing is invoice tracking, not a complete payment/refund ledger. Define the system of record before using it for financial settlement.
+- Billing records invoices, payments and refunds with numbered receipts and a daily close. It is not an accounting system: agree with the accountant how it is reconciled with the books (e.g. Vyapar) before relying on it for financial settlement.
 - This is one clinic. Multi-organisation isolation and tenancy are not implemented.
 - Historical mirrored notes are retained. Reconcile duplicates and physical stock before migration; do not infer historical doses or stock movements.
 - Access audit coverage is improved but needs review for list pages, exports and every role under the clinic's audit requirements. MFA, idle-lock policy and privileged-access controls require the security owner's acceptance.

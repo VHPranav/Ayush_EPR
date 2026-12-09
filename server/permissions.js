@@ -16,6 +16,9 @@ export const PERMISSIONS = {
   // registry
   'patients.view': ALL_ROLES.filter(r => r !== 'AUDITOR'),
   'patients.register': ['RECEPTION', ...DOCTORS],
+  // duplicate records: anyone who registers patients may ask for a merge; a second, senior person approves it
+  'patients.merge': ['RECEPTION', ...DOCTORS, 'MANAGER', 'MEDICAL_DIRECTOR'],
+  'patients.merge_approve': ['MEDICAL_DIRECTOR', 'MANAGER'],
   // chart
   'clinical.read': CLINICAL_READERS,
   'clinical.write': CLINICAL_STAFF,           // assessments and notes
@@ -50,6 +53,11 @@ export const PERMISSIONS = {
   'products.write': [...DOCTORS, 'PHARMACIST'],
   // administration (Super Admin only: it is granted every permission)
   'integration.manage': ['MANAGER'],
+  // money back to a patient (Finance; Super Admin has every permission)
+  // Approves money paid back (refunds, deposit returns); the request comes from someone else with billing.write.
+  'billing.refund': ['FINANCE', 'MANAGER'],
+  // management dashboard and reports: revenue, receipts, utilisation, programmes, outcomes, KPIs
+  'reports.read': ['MANAGER', 'FINANCE', 'MEDICAL_DIRECTOR'],
   'users.manage': [],
   // governance
   'audit.read': ['AUDITOR', 'MANAGER', 'MEDICAL_DIRECTOR'],

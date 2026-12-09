@@ -4,8 +4,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const normalized = value => String(value ?? '').trim().toLowerCase();
 
-export async function dispensePrescription(client, prescriptionId, items, userId) {
-  const rx = (await client.query(`SELECT prescription_id,patient_id,prescription_no,status FROM prescriptions
+export async function dispensePrescription(client, prescriptionId, items, userId, locationId = null) {
+  const rx = (await client.query(`SELECT prescription_id,patient_id,prescription_no,status,review_status FROM prescriptions
     WHERE prescription_id=$1 FOR UPDATE`, [prescriptionId])).rows[0];
   if (!rx || rx.status !== 'ISSUED') fail(409, 'This prescription was already dispensed or does not exist');
   const medicines = (await client.query('SELECT * FROM prescription_medicines WHERE prescription_id=$1', [prescriptionId])).rows;
@@ -26,6 +26,10 @@ export async function dispensePrescription(client, prescriptionId, items, userId
     covered.add(item.prescriptionMedicineId);
   }
   if (covered.size !== medicines.length) fail(400, 'Choose a stock batch and quantity for every prescribed medicine');
+  // The pharmacist validates the prescription (allergies, doses, interactions) before anything leaves the shelf.
+  if (rx.review_status !== 'VALIDATED') fail(409, rx.review_status === 'QUERIED'
+    ? 'This prescription is queried with the prescriber; validate it before dispensing'
+    : 'Review and validate this prescription before dispensing');
   const stockIds = [...new Set(items.map(i => i.stockId))].sort();
   // Lock shared batches in a stable order, preventing concurrent dispensing from overselling stock.
   const stock = new Map((await client.query(`SELECT *, (expiry_date IS NOT NULL AND expiry_date < CURRENT_DATE) AS expired
@@ -34,6 +38,7 @@ export async function dispensePrescription(client, prescriptionId, items, userId
   for (const item of items) {
     const batch = stock.get(item.stockId), medicine = byId.get(item.prescriptionMedicineId);
     if (!batch || !batch.active) fail(409, 'A selected stock batch is no longer available');
+    if (locationId && batch.location_id !== locationId) fail(409, 'A selected stock batch is held at another location');
     if (batch.expired) fail(409, 'Expired stock cannot be dispensed');
     if (normalized(batch.medicine_name) !== normalized(medicine.medicine_name) ||
         (medicine.form && normalized(batch.form) !== normalized(medicine.form)))

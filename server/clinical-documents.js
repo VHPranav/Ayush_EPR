@@ -1,0 +1,403 @@
+// Clinical documents generated from the electronic record: a consultation report, an Ayurveda assessment and a
+// treatment plan, in English or Montenegrin. The content is taken from the patient's latest signed records
+// (integrated assessment, initial exam, vitals, active allergies, latest prescription, active programmes and the
+// next appointment); the title, opening and closing text come from editable templates (app_settings key
+// 'document_templates'). "Create" renders the PDF and files it under the patient's documents (type REPORT);
+// "Preview" only returns the PDF. The letterhead is the one set under Prescription settings.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PDFDocument, rgb } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import { requirePerm } from './permissions.js';
+import { transactional } from './transaction.js';
+import { prescriptionSettings } from './prescription-settings.js';
+
+export const DOC_KINDS = ['CONSULTATION_REPORT', 'AYURVEDA_ASSESSMENT', 'TREATMENT_PLAN'];
+const LANGS = ['en', 'me'];
+const TEMPLATE_KEYS = ['title', 'intro', 'closing'];
+const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+
+export const DEFAULT_TEMPLATES = {
+  CONSULTATION_REPORT: {
+    en: { title: 'CONSULTATION REPORT', intro: 'The patient was seen at our centre. The findings of the consultation are summarised below.', closing: 'Please contact us if you have any questions about this report.' },
+    me: { title: 'IZVJEŠTAJ SA KONSULTACIJE', intro: 'Pacijent je pregledan u našem centru. Nalazi konsultacije su sažeti u nastavku.', closing: 'Za sva pitanja u vezi sa ovim izvještajem obratite nam se.' },
+  },
+  AYURVEDA_ASSESSMENT: {
+    en: { title: 'AYURVEDA ASSESSMENT', intro: 'Ayurvedic assessment of the patient\'s constitution and present state, based on the examination at our centre.', closing: '' },
+    me: { title: 'AJURVEDSKA PROCJENA', intro: 'Ajurvedska procjena konstitucije i trenutnog stanja pacijenta, na osnovu pregleda u našem centru.', closing: '' },
+  },
+  TREATMENT_PLAN: {
+    en: { title: 'TREATMENT PLAN', intro: 'The treatment plan agreed with the patient is set out below.', closing: 'The plan will be reviewed at each follow-up and adjusted to the patient\'s progress.' },
+    me: { title: 'PLAN LIJEČENJA', intro: 'Plan liječenja dogovoren sa pacijentom naveden je u nastavku.', closing: 'Plan će se preispitati na svakoj kontroli i prilagoditi napretku pacijenta.' },
+  },
+};
+
+// Labels printed in the document, per language.
+const L = {
+  en: {
+    patient: 'Patient', uhid: 'Patient no.', dob: 'Date of birth', sex: 'Sex', date: 'Date', notes: 'Additional notes',
+    complaints: 'Chief complaints', hpi: 'History of present illness', past: 'Past history', family: 'Family history',
+    allergies: 'Allergies', vitals: 'Vital signs', observations: 'Examination findings', modernFindings: 'Modern medicine findings',
+    ayurvedaFindings: 'Ayurveda findings', diagnosis: 'Diagnosis', modernDiagnosis: 'Modern diagnosis', ayurvedaDiagnosis: 'Ayurveda diagnosis',
+    impression: 'Clinical impression', differential: 'Differential diagnosis', correlation: 'Correlation', goals: 'Goals and safety',
+    medicines: 'Medicines', therapies: 'Therapies', diet: 'Diet', lifestyle: 'Lifestyle and exercise', programmes: 'Treatment programmes',
+    followUp: 'Next appointment', constitution: 'Constitution and present state', ashtavidha: 'Ashtavidha pariksha (eightfold examination)',
+    medicine: 'Medicine', dose: 'Dose', when: 'When', duration: 'Duration', signed: 'Doctor', generated: 'Generated from the electronic patient record',
+    page: 'Page', none: 'None recorded',
+    vitalNames: { bp: 'Blood pressure', pulse: 'Pulse', temp: 'Temperature', spo2: 'SpO2', rr: 'Respiratory rate', height: 'Height', weight: 'Weight', bmi: 'BMI' },
+    ayur: { prakriti: 'Prakriti', vikriti: 'Vikriti', agni: 'Agni', ama: 'Ama', koshta: 'Koshta', dhatu: 'Dhatu', srotas: 'Srotas', ojas: 'Ojas', nidra: 'Nidra (sleep)' },
+    parts: { nadi: 'Nadi (pulse)', mutra: 'Mutra (urine)', mala: 'Mala (stool)', jihwa: 'Jihwa (tongue)', shabda: 'Shabda (voice)', sparsha: 'Sparsha (touch)', drik: 'Drik (eyes)', akriti: 'Akriti (build)' },
+    sexes: { M: 'Male', F: 'Female', MALE: 'Male', FEMALE: 'Female' },
+    until: 'until', liquids: 'Liquids',
+  },
+  me: {
+    patient: 'Pacijent', uhid: 'Broj pacijenta', dob: 'Datum rođenja', sex: 'Pol', date: 'Datum', notes: 'Dodatne napomene',
+    complaints: 'Glavne tegobe', hpi: 'Anamneza sadašnje bolesti', past: 'Lična anamneza', family: 'Porodična anamneza',
+    allergies: 'Alergije', vitals: 'Vitalni znaci', observations: 'Nalaz pregleda', modernFindings: 'Nalazi moderne medicine',
+    ayurvedaFindings: 'Ajurvedski nalazi', diagnosis: 'Dijagnoza', modernDiagnosis: 'Dijagnoza (moderna medicina)', ayurvedaDiagnosis: 'Ajurvedska dijagnoza',
+    impression: 'Klinički utisak', differential: 'Diferencijalna dijagnoza', correlation: 'Korelacija', goals: 'Ciljevi i bezbjednost',
+    medicines: 'Lijekovi', therapies: 'Terapije', diet: 'Ishrana', lifestyle: 'Način života i vježbe', programmes: 'Programi liječenja',
+    followUp: 'Sljedeći termin', constitution: 'Konstitucija i trenutno stanje', ashtavidha: 'Ashtavidha pariksha (osmostruki pregled)',
+    medicine: 'Lijek', dose: 'Doza', when: 'Kada', duration: 'Trajanje', signed: 'Doktor', generated: 'Izrađeno iz elektronskog zdravstvenog kartona',
+    page: 'Strana', none: 'Nije evidentirano',
+    vitalNames: { bp: 'Krvni pritisak', pulse: 'Puls', temp: 'Temperatura', spo2: 'SpO2', rr: 'Frekvencija disanja', height: 'Visina', weight: 'Težina', bmi: 'BMI' },
+    ayur: { prakriti: 'Prakriti', vikriti: 'Vikriti', agni: 'Agni', ama: 'Ama', koshta: 'Koshta', dhatu: 'Dhatu', srotas: 'Srotas', ojas: 'Ojas', nidra: 'Nidra (san)' },
+    parts: { nadi: 'Nadi (puls)', mutra: 'Mutra (urin)', mala: 'Mala (stolica)', jihwa: 'Jihwa (jezik)', shabda: 'Shabda (glas)', sparsha: 'Sparsha (dodir)', drik: 'Drik (oči)', akriti: 'Akriti (građa)' },
+    sexes: { M: 'Muški', F: 'Ženski', MALE: 'Muški', FEMALE: 'Ženski' },
+    until: 'do', liquids: 'Tečnosti',
+  },
+};
+
+export async function documentTemplates(db) {
+  const saved = (await db.query("SELECT value FROM app_settings WHERE key='document_templates'")).rows[0]?.value ?? {};
+  const out = {};
+  for (const kind of DOC_KINDS) {
+    out[kind] = {};
+    for (const lang of LANGS) out[kind][lang] = { ...DEFAULT_TEMPLATES[kind][lang], ...(saved[kind]?.[lang] ?? {}) };
+  }
+  return out;
+}
+
+const txt = v => (v == null ? '' : String(v).replace(/\r\n/g, '\n').trim());
+const fmtDay = d => {
+  if (!d) return '';
+  const iso = d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10);
+  const [y, m, day] = iso.split('-');
+  return `${day}.${m}.${y}.`;
+};
+
+/** The patient's latest signed records that the documents are built from. */
+export async function collectSources(db, patientId) {
+  const patient = (await db.query('SELECT patient_id,uhid,name,dob,sex FROM patients WHERE patient_id=$1 AND archived_at IS NULL', [patientId])).rows[0];
+  if (!patient) fail(404, 'Patient not found');
+  const latest = async section => (await db.query(
+    `SELECT cr.record_id,cr.payload,cr.created_at,u.display_name AS author FROM clinical_records cr LEFT JOIN users u ON u.user_id=cr.authored_by
+      WHERE cr.patient_id=$1 AND cr.section=$2 AND NOT EXISTS (SELECT 1 FROM clinical_records n WHERE n.amended_from=cr.record_id)
+      ORDER BY cr.created_at DESC LIMIT 1`, [patientId, section])).rows[0] ?? null;
+  const assessment = await latest('INTEGRATED_CLINICAL_ASSESSMENT');
+  const exam = await latest('INITIAL_EXAM');
+  const vitals = await latest('VITALS');
+  const allergies = (await db.query(
+    "SELECT allergen,reaction,severity FROM allergies WHERE patient_id=$1 AND COALESCE(status,'ACTIVE')='ACTIVE' ORDER BY created_at", [patientId])).rows;
+  const rx = (await db.query(
+    `SELECT prescription_id,prescription_no,prescribed_at,diagnosis,diet,medication_changes,notes FROM prescriptions
+      WHERE patient_id=$1 AND status<>'CANCELLED' AND cancelled_at IS NULL ORDER BY prescribed_at DESC LIMIT 1`, [patientId])).rows[0] ?? null;
+  let medicines = [], treatments = [];
+  if (rx) {
+    medicines = (await db.query('SELECT * FROM prescription_medicines WHERE prescription_id=$1 ORDER BY sort_order', [rx.prescription_id])).rows;
+    treatments = (await db.query('SELECT * FROM prescription_treatments WHERE prescription_id=$1 ORDER BY sort_order', [rx.prescription_id])).rows;
+  }
+  const programmes = (await db.query(
+    "SELECT enrolment_id,name,start_date,end_date FROM patient_programmes WHERE patient_id=$1 AND status='ACTIVE' ORDER BY start_date", [patientId])).rows;
+  const next = (await db.query(
+    `SELECT a.appointment_id,to_char(a.appointment_at,'YYYY-MM-DD HH24:MI') AS at,a.type,u.display_name AS provider FROM appointments a
+      LEFT JOIN users u ON u.user_id=a.provider_user WHERE a.patient_id=$1 AND a.status='SCHEDULED' AND a.appointment_at>now()
+      ORDER BY a.appointment_at LIMIT 1`, [patientId])).rows[0] ?? null;
+  return { patient, assessment, exam, vitals, allergies, rx, medicines, treatments, programmes, next };
+}
+
+/** Builds the document as a title plus a list of sections: { heading, rows?: [label,value][], text?, table? }. */
+export function buildContent(kind, lang, src, notes) {
+  const l = L[lang];
+  const a = src.assessment?.payload ?? {};
+  const e = src.exam?.payload ?? {};
+  const v = { ...(src.vitals?.payload ?? {}), ...(a.vitals ?? {}) };
+  const sections = [];
+  const para = (heading, value) => { const t = txt(value); if (t) sections.push({ heading, text: t }); };
+  const rows = (heading, list) => { const r = list.map(([k, val]) => [k, txt(val)]).filter(([, val]) => val); if (r.length) sections.push({ heading, rows: r }); };
+
+  const vitalRows = Object.entries(l.vitalNames).map(([k, name]) => [name, v[k]]);
+  const allergyText = src.allergies.map(x => [x.allergen, x.reaction, x.severity].filter(Boolean).join(' — ')).join('\n');
+  const medicineTable = () => {
+    const meds = src.medicines.length
+      ? src.medicines.map(m => [[m.medicine_name, m.form].filter(Boolean).join(' · '), [m.dose, m.route].filter(Boolean).join(' '), [m.frequency, m.timing, m.anupana].filter(Boolean).join(', '), txt(m.duration)])
+      : (Array.isArray(e.medicines) ? e.medicines : []).filter(m => m?.name).map(m => [[m.name, m.generic].filter(Boolean).join(' · '), '', txt(m.reason), '']);
+    if (meds.length) sections.push({ heading: l.medicines, table: { head: [l.medicine, l.dose, l.when, l.duration], rows: meds } });
+  };
+  const therapyText = () => src.treatments.map(t => {
+    const head = [t.treatment_name, [t.frequency, t.duration].filter(Boolean).join(', ')].filter(Boolean).join(' — ');
+    return [head, txt(t.instructions), txt(t.precautions)].filter(Boolean).join('\n   ');
+  }).join('\n');
+  const followUp = src.next ? `${fmtDay(src.next.at.slice(0, 10))} ${src.next.at.slice(11)}${src.next.type ? ` · ${src.next.type}` : ''}${src.next.provider ? ` · ${src.next.provider}` : ''}` : '';
+  const diagnosis = [a.modernDiagnosis, a.ayurvedaDiagnosis].some(txt)
+    ? null : txt(e.diagnosis) || txt(src.rx?.diagnosis);
+
+  if (kind === 'CONSULTATION_REPORT') {
+    para(l.complaints, a.chiefComplaints);
+    para(l.hpi, a.hpi);
+    para(l.past, a.pastHistory);
+    para(l.family, a.familyHistory);
+    para(l.allergies, allergyText);
+    rows(l.vitals, vitalRows);
+    para(l.observations, e.observations);
+    para(l.modernFindings, a.modernFindings);
+    para(l.ayurvedaFindings, a.ayurvedaFindings);
+    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.ayurvedaDiagnosis, a.ayurvedaDiagnosis], [l.diagnosis, diagnosis], [l.differential, a.differentialDiagnosis]]);
+    para(l.impression, a.integratedImpression);
+    medicineTable();
+    para(l.therapies, therapyText());
+    para(l.diet, src.rx?.diet || e.diet);
+    para(l.followUp, followUp);
+  } else if (kind === 'AYURVEDA_ASSESSMENT') {
+    rows(l.constitution, Object.entries(l.ayur).map(([k, name]) => [name, a[k]]));
+    const parts = a.ashtavidhaParts ?? {};
+    rows(l.ashtavidha, Object.entries(l.parts).map(([k, name]) => [name, parts[k]]));
+    para(l.ashtavidha, Object.values(parts).some(txt) ? '' : a.ashtavidha);
+    para(l.ayurvedaFindings, a.ayurvedaFindings);
+    rows(l.diagnosis, [[l.ayurvedaDiagnosis, a.ayurvedaDiagnosis], [l.modernDiagnosis, a.modernDiagnosis], [l.diagnosis, diagnosis]]);
+    para(l.correlation, a.correlation);
+    para(l.differential, a.differentialDiagnosis);
+    para(l.impression, a.integratedImpression);
+  } else {
+    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.ayurvedaDiagnosis, a.ayurvedaDiagnosis], [l.diagnosis, diagnosis]]);
+    para(l.goals, a.goalsSafety);
+    para(l.programmes, src.programmes.map(p => `${p.name} — ${fmtDay(p.start_date)} ${l.until} ${fmtDay(p.end_date)}`).join('\n'));
+    para(l.therapies, therapyText());
+    medicineTable();
+    para(l.diet, src.rx?.diet || e.diet);
+    rows(l.lifestyle, [[l.liquids, e.liquids], [l.lifestyle, e.exercise]]);
+    para(l.allergies, allergyText);
+    para(l.followUp, followUp);
+  }
+  para(l.notes, notes);
+  return sections;
+}
+
+/** Which records a kind needs before it can be generated; returns an error message or null. */
+export function missingSource(kind, src) {
+  if (kind === 'AYURVEDA_ASSESSMENT' && !src.assessment) return 'An Ayurveda assessment needs a saved integrated clinical assessment for this patient';
+  if (kind === 'TREATMENT_PLAN' && !src.assessment && !src.exam && !src.rx && !src.programmes.length) return 'A treatment plan needs an assessment, exam, prescription or programme for this patient';
+  if (kind === 'CONSULTATION_REPORT' && !src.assessment && !src.exam) return 'A consultation report needs a saved exam or clinical assessment for this patient';
+  return null;
+}
+
+const FONT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fonts');
+let fontBytes;
+const fonts = () => (fontBytes ??= {
+  regular: fs.readFileSync(path.join(FONT_DIR, 'NotoSans-Regular.ttf')),
+  bold: fs.readFileSync(path.join(FONT_DIR, 'NotoSans-Bold.ttf')),
+});
+
+/** Renders the document as an A4 PDF. */
+export async function renderClinicalPdf({ lang, template, letterhead, patient, sections, doctor, createdAt }) {
+  const l = L[lang];
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const regular = await doc.embedFont(fonts().regular, { subset: false });
+  const bold = await doc.embedFont(fonts().bold, { subset: false });
+  doc.setTitle(`${template.title} — ${patient.name}`);
+  doc.setSubject(template.title);
+  doc.setCreationDate(createdAt);
+
+  const W = 595.28, H = 841.89, M = 50, ink = rgb(0.1, 0.1, 0.13), muted = rgb(0.42, 0.42, 0.47), line = rgb(0.85, 0.85, 0.88);
+  const green = rgb(0.09, 0.32, 0.24), band = rgb(0.91, 0.95, 0.93);
+  let page, y;
+
+  const wrap = (text, font, size, width) => {
+    const out = [];
+    for (const para of String(text).split(/\n/)) {
+      const indent = para.match(/^\s*/)[0];
+      let cur = '';
+      for (const word of para.split(/\s+/).filter(Boolean)) {
+        const next = cur ? `${cur} ${word}` : indent + word;
+        if (font.widthOfTextAtSize(next, size) <= width) { cur = next; continue; }
+        if (cur) out.push(cur);
+        let w = word;
+        while (font.widthOfTextAtSize(w, size) > width) {
+          let n = w.length;
+          while (n > 1 && font.widthOfTextAtSize(w.slice(0, n), size) > width) n--;
+          out.push(w.slice(0, n));
+          w = w.slice(n);
+        }
+        cur = indent + w;
+      }
+      out.push(cur);
+    }
+    return out;
+  };
+  const centre = (text, font, size, color = ink) => page.drawText(text, { x: (W - font.widthOfTextAtSize(text, size)) / 2, y, size, font, color });
+  const head = letterhead.split('\n').map(s => s.trim()).filter(Boolean);
+  const newPage = () => {
+    page = doc.addPage([W, H]);
+    y = H - 46;
+    head.forEach((t, i) => {
+      const font = i < 2 ? bold : regular, size = i === 0 ? 13 : i === 1 ? 10 : 8;
+      for (const part of wrap(t, font, size, W - 2 * M)) { centre(part, font, size, i < 2 ? ink : muted); y -= size + 4; }
+    });
+    y += 2;
+    page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.8, color: line });
+    y -= 22;
+  };
+  const ensure = h => { if (y - h < 70) newPage(); };
+  const lines = (list, font, size, x, width, color = ink) => {
+    for (const t of wrap(list, font, size, width)) {
+      ensure(size + 4);
+      page.drawText(t, { x, y, size, font, color });
+      y -= size + 4;
+    }
+  };
+
+  newPage();
+  for (const t of wrap(template.title, bold, 14, W - 2 * M)) { centre(t, bold, 14); y -= 19; }
+  y -= 4;
+  // Patient block
+  const sex = patient.sex ? (l.sexes[String(patient.sex).toUpperCase()] ?? patient.sex) : '';
+  const facts = [[l.patient, patient.name], [l.uhid, patient.uhid], [l.dob, patient.dob_estimated ? `~${String(patient.dob).slice(0, 4)}` : fmtDay(patient.dob)], [l.sex, sex], [l.date, fmtDay(createdAt)]].filter(([, val]) => val);
+  const colW = (W - 2 * M) / 2;
+  facts.forEach(([k, val], i) => {
+    const x = M + (i % 2) * colW;
+    page.drawText(`${k}:`, { x, y, size: 9, font: bold, color: muted });
+    page.drawText(String(val).slice(0, 60), { x: x + 85, y, size: 10, font: regular, color: ink });
+    if (i % 2 === 1 || i === facts.length - 1) y -= 15;
+  });
+  y -= 4;
+  page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.4, color: line });
+  y -= 18;
+  if (txt(template.intro)) { lines(txt(template.intro), regular, 10, M, W - 2 * M); y -= 8; }
+
+  const labelW = 150, valueX = M + labelW + 10, valueW = W - M - valueX;
+  for (const s of sections) {
+    ensure(48);
+    page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 20, color: band });
+    page.drawText(s.heading, { x: M + 8, y, size: 10.5, font: bold, color: green });
+    y -= 24;
+    if (s.text) lines(s.text, regular, 10, M + 4, W - 2 * M - 8);
+    if (s.rows) for (const [k, val] of s.rows) {
+      const ks = wrap(k, bold, 9, labelW), vs = wrap(val, regular, 10, valueW);
+      const rowH = Math.max(ks.length * 12, vs.length * 14);
+      if (rowH < H - 200) ensure(rowH);
+      let ky = y;
+      for (const t of ks) { page.drawText(t, { x: M + 4, y: ky, size: 9, font: bold, color: muted }); ky -= 12; }
+      for (const t of vs) { if (y < 60) { newPage(); ky = y; } page.drawText(t, { x: valueX, y, size: 10, font: regular, color: ink }); y -= 14; }
+      y = Math.min(y, ky) - 2;
+    }
+    if (s.table) {
+      const widths = [0.38, 0.18, 0.27, 0.17].map(f => f * (W - 2 * M - 8));
+      const drawRow = (cells, font, size, color) => {
+        const wrapped = cells.map((c, i) => wrap(c || '—', font, size, widths[i] - 6));
+        const h = Math.max(...wrapped.map(w => w.length)) * (size + 4);
+        ensure(h + 4);
+        let x = M + 4;
+        wrapped.forEach((w, i) => { w.forEach((t, j) => page.drawText(t, { x, y: y - j * (size + 4), size, font, color })); x += widths[i]; });
+        y -= h + 2;
+        page.drawLine({ start: { x: M + 4, y: y + 8 }, end: { x: W - M - 4, y: y + 8 }, thickness: 0.4, color: line });
+      };
+      drawRow(s.table.head, bold, 9, muted);
+      for (const r of s.table.rows) drawRow(r, regular, 9.5, ink);
+    }
+    y -= 10;
+  }
+  if (txt(template.closing)) { y -= 4; lines(txt(template.closing), regular, 10, M, W - 2 * M); }
+
+  // Signature block, kept together.
+  // It needs about 52pt above the footer; only then a new page.
+  if (y - 52 < 45) newPage();
+  y -= 24;
+  page.drawLine({ start: { x: W - M - 200, y }, end: { x: W - M, y }, thickness: 0.8, color: ink });
+  y -= 13;
+  page.drawText(`${l.signed}: ${doctor}`.slice(0, 70), { x: W - M - 200, y, size: 9.5, font: bold, color: ink });
+  y -= 13;
+  page.drawText(`${l.date}: ${fmtDay(createdAt)}`, { x: W - M - 200, y, size: 9, font: regular, color: muted });
+
+  const pages = doc.getPages();
+  pages.forEach((p, i) => {
+    p.drawText(`${l.generated} · ${createdAt.toISOString().replace('T', ' ').slice(0, 16)} UTC`, { x: M, y: 30, size: 7.5, font: regular, color: muted });
+    const t = `${patient.uhid} · ${l.page} ${i + 1} / ${pages.length}`;
+    p.drawText(t, { x: W - M - regular.widthOfTextAtSize(t, 8), y: 30, size: 8, font: regular, color: muted });
+  });
+  return Buffer.from(await doc.save());
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function registerClinicalDocuments({ app, pool, auth, audit, storageDir }) {
+  // POST /api/patients/:id/clinical-documents { kind, language, notes?, preview? }
+  // preview: returns the PDF only. Otherwise the PDF is saved to the patient's documents (also needs documents.write).
+  app.post('/api/patients/:id/clinical-documents', auth, requirePerm('clinical.write'), transactional(pool, async (req, res, c) => {
+    const b = req.body || {};
+    if (!UUID_RE.test(req.params.id)) fail(400, 'Patient id must be a valid identifier');
+    if (!DOC_KINDS.includes(b.kind)) fail(400, `kind must be one of ${DOC_KINDS.join(', ')}`);
+    const lang = b.language ?? 'en';
+    if (!LANGS.includes(lang)) fail(400, 'language must be en or me');
+    if (b.notes != null && (typeof b.notes !== 'string' || b.notes.length > 4000)) fail(400, 'Notes: up to 4000 characters');
+    const preview = b.preview === true;
+    if (!preview && !req.auth.permissions.includes('documents.write')) fail(403, 'Insufficient permission');
+
+    const src = await collectSources(c, req.params.id);
+    const missing = missingSource(b.kind, src);
+    if (missing) fail(400, missing);
+    const template = (await documentTemplates(c))[b.kind][lang];
+    const letterhead = (await prescriptionSettings(c))[lang].letterhead;
+    const createdAt = new Date();
+    const sections = buildContent(b.kind, lang, src, b.notes);
+    const pdf = await renderClinicalPdf({ lang, template, letterhead, patient: src.patient, sections, doctor: req.auth.display_name || req.auth.username, createdAt });
+    const fileName = `${b.kind.toLowerCase().replace(/_/g, '-')}_${src.patient.uhid.replace(/[^\w.-]+/g, '-')}_${createdAt.toISOString().slice(0, 10)}${lang === 'me' ? '_me' : ''}.pdf`;
+    const sourceIds = {
+      assessment: src.assessment?.record_id ?? null, exam: src.exam?.record_id ?? null, vitals: src.vitals?.record_id ?? null,
+      prescription: src.rx?.prescription_id ?? null, programmes: src.programmes.map(p => p.enrolment_id), appointment: src.next?.appointment_id ?? null,
+    };
+
+    if (preview) {
+      await audit(req, 'PREVIEW_CLINICAL_DOCUMENT', 'patients', src.patient.patient_id, src.patient.patient_id, { kind: b.kind, language: lang });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+      return res.send(pdf);
+    }
+    const storageKey = crypto.randomUUID() + '.pdf';
+    const file = path.join(storageDir, storageKey);
+    await fs.promises.writeFile(file, pdf);
+    req.onRollback = () => fs.promises.unlink(file).catch(() => {});
+    const row = (await c.query(
+      `INSERT INTO documents(patient_id,document_type,file_name,storage_key,mime_type,uploaded_by,title,report_date)
+       VALUES($1,'REPORT',$2,$3,'application/pdf',$4,$5,$6::date) RETURNING id,patient_id,document_type,file_name,mime_type,uploaded_at,title,report_date`,
+      [src.patient.patient_id, fileName, storageKey, req.auth.user_id, template.title.slice(0, 200), createdAt.toISOString().slice(0, 10)])).rows[0];
+    await audit(req, 'CREATE_CLINICAL_DOCUMENT', 'documents', row.id, src.patient.patient_id, { kind: b.kind, language: lang, sources: sourceIds });
+    res.status(201).json(row);
+  }));
+
+  app.get('/api/document-templates', auth, requirePerm('clinical.read'), async (_req, res) => res.json(await documentTemplates(pool)));
+
+  app.put('/api/document-templates', auth, requirePerm('templates.write'), transactional(pool, async (req, res, c) => {
+    const value = {};
+    for (const kind of DOC_KINDS) {
+      value[kind] = {};
+      for (const lang of LANGS) {
+        const src = req.body?.[kind]?.[lang];
+        if (!src || typeof src !== 'object') fail(400, `Template ${kind} (${lang}) is required`);
+        value[kind][lang] = {};
+        for (const k of TEMPLATE_KEYS) {
+          const v = src[k] ?? '';
+          if (typeof v !== 'string' || v.length > 3000) fail(400, `${kind}.${lang}.${k}: enter text (up to 3000 characters)`);
+          value[kind][lang][k] = v.replace(/\r\n/g, '\n').trim();
+        }
+        if (!value[kind][lang].title) fail(400, `Template ${kind} (${lang}) needs a title`);
+      }
+    }
+    await c.query(`INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES('document_templates',$1,$2,now())
+      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [JSON.stringify(value), req.auth.user_id]);
+    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'UPDATE_DOCUMENT_TEMPLATES', tableName: 'app_settings', recordId: 'document_templates', req });
+    res.json(value);
+  }));
+}

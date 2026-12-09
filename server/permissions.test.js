@@ -59,3 +59,14 @@ test('multiple roles combine; unknown/empty roles grant nothing', () => {
 test('only managers and super admins manage integration schedules', () => {
   for (const role of ALL_ROLES) assert.equal(has(role,'integration.manage'), ['MANAGER','SUPER_ADMIN'].includes(role));
 });
+
+test('a patient merge is asked for by front desk or doctors and approved by a senior role', () => {
+  for (const r of ['RECEPTION', 'DOCTOR', 'MANAGER', 'MEDICAL_DIRECTOR']) assert.equal(has(r, 'patients.merge'), true, r);
+  for (const r of ['NURSE', 'PHARMACIST', 'FINANCE', 'AUDITOR']) assert.equal(has(r, 'patients.merge'), false, r);
+  for (const r of ALL_ROLES) assert.equal(has(r, 'patients.merge_approve'), ['MEDICAL_DIRECTOR', 'MANAGER', 'SUPER_ADMIN'].includes(r), r);
+});
+
+test('money paid back is asked for by billing staff and approved by Finance or a Manager', () => {
+  for (const r of ['RECEPTION', 'FINANCE', 'MANAGER']) assert.equal(has(r, 'billing.write'), true, r);
+  for (const r of ALL_ROLES) assert.equal(has(r, 'billing.refund'), ['FINANCE', 'MANAGER', 'SUPER_ADMIN'].includes(r), r);
+});

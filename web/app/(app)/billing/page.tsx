@@ -5,10 +5,11 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { errMsg, fmtDate, money } from "@/lib/format";
+import { errMsg, fmtDate, fmtDateTime, money } from "@/lib/format";
 import { useToast } from "@/lib/toast";
 import { usePatientData } from "@/lib/use-patient-data";
-import type { Billable, BillingAccount, BillingCatalog, BillingItem, CatalogItem, InvoiceParty, InvoiceRow, InvoiceSettings, InvoiceSummary } from "@/lib/types";
+import type { Billable, BillingAccount, BillingCatalog, BillingItem, CatalogItem, InvoiceParty, InvoiceRow, InvoiceSettings, InvoiceSummary, PatientDeposits, PayMethod, Receipt } from "@/lib/types";
+import { RefundRequests } from "@/components/refund-requests";
 import { useFetch } from "@/lib/use-fetch";
 import { usePatient } from "@/lib/patient";
 import { printInvoice } from "@/lib/print";
@@ -21,6 +22,10 @@ interface Row { description: string; category: string; unit: string; quantity: n
 const BASE_CATEGORIES = ["Consultation", "Treatment", "Therapy", "Pharmacy", "Other"];
 const UNITS = ["kom", "Sat", "usluga", "pak", "ml", "gr"];
 const TONE = { OPEN: "amber", PAID: "green", VOID: "gray" } as const;
+const METHODS: [PayMethod, string][] = [["CASH", "Cash"], ["CARD", "Card"], ["BANK", "Bank transfer"], ["OTHER", "Other"]];
+const METHOD_LABEL = { ...Object.fromEntries(METHODS), DEPOSIT: "From deposit" } as Record<PayMethod | "DEPOSIT", string>;
+/** What a payment, refund or pay-from-deposit dialog needs to know about the invoice. */
+interface MoneyTarget { id: string; invoice_number: string; kind: "PAYMENT" | "REFUND" | "FROM_DEPOSIT"; max: number }
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const vatOf = (v: number | null | undefined): Vat => (v === null || v === undefined ? "EXEMPT" : (String(v) as Vat));
 
@@ -46,7 +51,7 @@ export default function BillingPage() {
 
 function PatientSection() {
   const { patient } = usePatient();
-  if (!patient) return <p className="m-0 mb-6 text-sm text-muted">To create or review one patient&apos;s invoices, find them with the search bar above.</p>;
+  if (!patient) return <p className="m-0 mb-3 text-sm text-muted">To create or review one patient&apos;s invoices, find them with the search bar above.</p>;
   return <Billing />;
 }
 
@@ -61,6 +66,8 @@ function Overview() {
   useEffect(() => { const t = setTimeout(() => setTerm(q.trim()), 250); return () => clearTimeout(t); }, [q]);
   const { data, error, loading, reload } = useFetch<{ summary: InvoiceSummary; invoices: InvoiceRow[] }>(`/api/billing/invoices?status=${status}&q=${encodeURIComponent(term)}`);
 
+  const [payFor, setPayFor] = useState<MoneyTarget | null>(null);
+  const owedOn = (i: InvoiceRow) => round2(Number(i.total) - Number(i.paid_net ?? 0));
   async function setInvoice(i: InvoiceRow, next: "PAID" | "VOID") {
     if (next === "VOID" && !window.confirm(`Void invoice ${i.invoice_number}?`)) return;
     try {
@@ -74,7 +81,7 @@ function Overview() {
   const sum = data?.summary;
   return (
     <>
-      <div className="mb-5 grid grid-cols-1 gap-5 sm:grid-cols-3">
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
         {[["Outstanding", sum ? money(sum.open_total) : "…", sum ? `${sum.open_count} open invoice${sum.open_count === 1 ? "" : "s"}` : ""], ["Invoiced this month", sum ? money(sum.invoiced_month) : "…", "excluding voided"], ["Paid this month", sum ? money(sum.paid_month) : "…", "invoices dated this month"]].map(([label, value, hint]) => (
           <section key={label} className="rounded-2xl bg-white p-5 shadow-card">
             <div className="text-sm font-medium text-muted">{label}</div>
@@ -94,7 +101,7 @@ function Overview() {
           ))}
         </div>
         {error ? <Empty>Could not load: {error}</Empty> : loading ? <Empty>Loading…</Empty> : !data?.invoices.length ? <Empty>No invoices match.</Empty> : (
-          <Table head={["Invoice", "Fiscal no.", "Date", "Billed to", "Total", "Status", ""]}>
+          <Table head={["Invoice", "Fiscal no.", "Date", "Billed to", "Total", "Still owed", "Status", ""]}>
             {data.invoices.map(i => (
               <tr key={i.id}>
                 <Td>{i.invoice_number}</Td>
@@ -102,10 +109,13 @@ function Overview() {
                 <Td>{fmtDate(i.account_date)}</Td>
                 <Td>{i.buyer_name && i.buyer_name !== i.name ? <>{i.buyer_name} <span className="text-xs text-muted">for {i.name}</span></> : <>{i.name} <span className="text-xs text-muted">{i.uhid}</span></>}</Td>
                 <Td>{money(i.total)}</Td>
+                <Td>{i.status !== "OPEN" ? <span className="text-muted">—</span> : owedOn(i) > 0 ? money(owedOn(i)) : <span className="text-muted">{money(0)}</span>}</Td>
                 <Td><Pill tone={TONE[i.status as keyof typeof TONE] ?? "gray"}>{i.status}</Pill></Td>
                 <Td>
                   <span className="flex flex-wrap gap-1.5">
-                    {can("billing.write") && i.status === "OPEN" && <Button variant="primary" onClick={() => setInvoice(i, "PAID")}>Mark paid</Button>}
+                    {can("billing.write") && i.status === "OPEN" && (owedOn(i) > 0
+                      ? <Button variant="primary" onClick={() => setPayFor({ id: i.id, invoice_number: i.invoice_number, kind: "PAYMENT", max: owedOn(i) })}>Take payment</Button>
+                      : <Button variant="primary" onClick={() => setInvoice(i, "PAID")}>Mark paid</Button>)}
                     {can("billing.write") && i.status === "OPEN" && <Button variant="danger" onClick={() => setInvoice(i, "VOID")}>Void</Button>}
                     <Button onClick={() => open(i.patient_id).catch(e => toast(errMsg(e)))}>Open patient</Button>
                   </span>
@@ -115,6 +125,7 @@ function Overview() {
           </Table>
         )}
       </Card>
+      <MoneyModal target={payFor} onClose={() => setPayFor(null)} onSaved={() => { setPayFor(null); reload(); }} />
     </>
   );
 }
@@ -141,6 +152,14 @@ function Billing() {
   const [notes, setNotes] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [fiscalFor, setFiscalFor] = useState<BillingAccount | null>(null);
+  const [payFor, setPayFor] = useState<MoneyTarget | null>(null);
+  const [receiptsNonce, setReceiptsNonce] = useState(0);
+  const paidOf = (a: BillingAccount) => round2(Number(a.paid ?? 0) - Number(a.refunded ?? 0));
+  const owedOf = (a: BillingAccount) => round2(Number(a.total) - paidOf(a));
+  // The patient's deposit at this location; what is not held back for a requested return can pay invoices.
+  const [moneyNonce, setMoneyNonce] = useState(0);
+  const { data: deposits } = useFetch<PatientDeposits>(patient && can("billing.read") ? `/api/patients/${patient.patient_id}/deposits?n=${moneyNonce}` : null);
+  const depositFree = round2((deposits?.balance ?? 0) - (deposits?.pendingReturns ?? 0));
 
   // The form always ends with one empty line ready for typing; filling it in makes it a real line and a new empty one appears.
   const lines = [...rows, newRow()];
@@ -304,6 +323,9 @@ function Billing() {
         </Card>
       )}
 
+      {patient && can("billing.read") && <DepositsCard patientId={patient.patient_id} data={deposits} onChanged={() => setMoneyNonce(n => n + 1)} />}
+      {patient && <RefundRequests patientId={patient.patient_id} nonce={moneyNonce} hideWhenEmpty onChanged={() => { setMoneyNonce(n => n + 1); setReceiptsNonce(n => n + 1); reload(); }} />}
+
       <Card title="Invoices">
         {error ? <Empty>Could not load: {error}</Empty> : loading ? <Empty>Loading…</Empty> : !data?.accounts.length ? <Empty>No invoices.</Empty> : data.accounts.map(a => {
           const items = data.items.filter(i => i.account_id === a.id);
@@ -316,11 +338,17 @@ function Billing() {
                 <span className="text-sm text-muted">{fmtDate(a.account_date)}{a.buyer?.name && a.buyer.name !== patient?.name ? ` · billed to ${a.buyer.name}` : ""}</span>
                 <span className="font-semibold">{money(a.total)}</span>
                 <Pill tone={TONE[a.status as keyof typeof TONE] ?? "gray"}>{a.status}</Pill>
+                {a.status === "OPEN" && paidOf(a) !== 0 && owedOf(a) > 0 && <span className="text-sm text-muted">paid {money(paidOf(a))} · owes {money(owedOf(a))}</span>}
+                {Number(a.refunded ?? 0) > 0 && <Pill tone="gray">Refunded {money(a.refunded)}</Pill>}
                 <span className="ml-auto flex flex-wrap gap-1.5">
                   <Button onClick={() => setOpenId(isOpen ? null : a.id)}>{isOpen ? "Hide details" : "Details"}</Button>
                   {patient && <Button onClick={() => { if (!printInvoice(patient, a, items, settings?.seller)) toast("Allow pop-ups for this site to print"); }}>Print</Button>}
                   {can("billing.write") && a.status !== "VOID" && <Button onClick={() => setFiscalFor(a)}>Fiscal codes</Button>}
-                  {can("billing.write") && a.status === "OPEN" && <Button variant="primary" onClick={() => setStatus(a, "PAID")}>Mark paid</Button>}
+                  {can("billing.write") && a.status === "OPEN" && (owedOf(a) > 0
+                    ? <Button variant="primary" onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "PAYMENT", max: owedOf(a) })}>Take payment</Button>
+                    : <Button variant="primary" onClick={() => setStatus(a, "PAID")}>Mark paid</Button>)}
+                  {can("billing.write") && a.status === "OPEN" && owedOf(a) > 0 && depositFree > 0 && <Button onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "FROM_DEPOSIT", max: Math.min(owedOf(a), depositFree) })}>Pay from deposit</Button>}
+                  {can("billing.write") && paidOf(a) > 0 && <Button onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "REFUND", max: paidOf(a) })}>Request refund</Button>}
                   {can("billing.write") && a.status === "OPEN" && <Button variant="danger" onClick={() => setStatus(a, "VOID")}>Void</Button>}
                   {can("billing.write") && a.status !== "OPEN" && <Button onClick={() => setStatus(a, "OPEN")}>Reopen</Button>}
                 </span>
@@ -339,6 +367,7 @@ function Billing() {
                   <div className="flex justify-between font-semibold"><span>Ukupno</span><span>{money(a.total)}</span></div>
                   {a.due_date && <div className="mt-1 text-muted">Pay by {fmtDate(a.due_date)}{a.period_from ? ` · service ${fmtDate(a.period_from)} – ${fmtDate(a.period_to)}` : ""}</div>}
                   {(a.fiscal_ikof || a.fiscal_jikr) && <div className="mt-1 break-all text-xs text-muted">IKOF {a.fiscal_ikof || "—"} · JIKR {a.fiscal_jikr || "—"}</div>}
+                  <Receipts accountId={a.id} nonce={receiptsNonce} />
                 </div>
               )}
             </div>
@@ -346,6 +375,171 @@ function Billing() {
         })}
       </Card>
       <FiscalModal invoice={fiscalFor} onClose={() => setFiscalFor(null)} onSaved={() => { setFiscalFor(null); reload(); }} />
+      <MoneyModal target={payFor} onClose={() => setPayFor(null)} onSaved={() => { setPayFor(null); setReceiptsNonce(n => n + 1); setMoneyNonce(n => n + 1); reload(); }} />
+    </>
+  );
+}
+
+const ENTRY_LABEL = { DEPOSIT: "Deposit received", APPLIED: "Used on invoice", RETURNED: "Returned to patient" } as const;
+
+/** The patient's deposit (money paid in advance) at this location: balance, taking one, asking to return it, history. */
+function DepositsCard({ patientId, data, onChanged }: { patientId: string; data: PatientDeposits | null; onChanged: () => void }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const [mode, setMode] = useState<"take" | "return" | null>(null);
+  const [f, setF] = useState({ amount: "", method: "CASH" as PayMethod, reference: "", note: "" });
+  const [busy, setBusy] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const free = round2((data?.balance ?? 0) - (data?.pendingReturns ?? 0));
+  if (!data) return null;
+  if (!data.entries.length && !can("billing.write")) return null;
+
+  async function save() {
+    const n = Number(f.amount);
+    if (!(n > 0)) return toast("Enter the amount");
+    if (mode === "return" && !f.note.trim()) return toast("Give the reason for returning the deposit");
+    if (mode === "return" && n > free + 0.004) return toast(`At most ${money(free)} can be returned`);
+    setBusy(true);
+    try {
+      if (mode === "take") {
+        const r = await api<{ entry: { entry_number: string } }>(`/api/patients/${patientId}/deposits`, { body: { amount: n, method: f.method, reference: f.reference || undefined, note: f.note || undefined } });
+        toast(`Deposit received · ${r.entry.entry_number}`);
+      } else {
+        await api(`/api/patients/${patientId}/deposits/return`, { body: { amount: n, method: f.method, reference: f.reference || undefined, reason: f.note } });
+        toast("Return requested · another person must approve it");
+      }
+      setMode(null);
+      setF({ amount: "", method: "CASH", reference: "", note: "" });
+      onChanged();
+    } catch (e) {
+      toast(errMsg(e));
+    } finally { setBusy(false); }
+  }
+
+  const entries = showAll ? data.entries : data.entries.slice(0, 5);
+  return (
+    <Card title="Deposit" aside={
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-ink-2">Balance <b className="text-base text-ink">{money(data.balance)}</b></span>
+        {data.pendingReturns > 0 && <Pill tone="amber">{money(data.pendingReturns)} return waiting</Pill>}
+        {can("billing.write") && <Button variant="primary" onClick={() => setMode(m => (m === "take" ? null : "take"))}>Take deposit</Button>}
+        {can("billing.write") && free > 0 && <Button onClick={() => { setMode(m => (m === "return" ? null : "return")); setF(s => ({ ...s, amount: String(free) })); }}>Return deposit</Button>}
+      </span>}>
+      <p className="m-0 mb-2 text-sm text-muted">Money paid in advance at this location. Use it on an invoice with <b>Pay from deposit</b>.</p>
+      {mode && (
+        <div className="mb-3 rounded-xl border border-line bg-subtle p-3">
+          <Grid cols={4}>
+            <TextField label={mode === "take" ? "Amount received *" : "Amount to return *"} type="number" min={0} step="0.01" value={f.amount} onChange={v => setF(s => ({ ...s, amount: v }))} />
+            <Field label={mode === "take" ? "Paid by" : "Paid back by"}>
+              <Select value={f.method} onChange={e => setF(s => ({ ...s, method: e.target.value as PayMethod }))}>
+                {METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </Select>
+            </Field>
+            <TextField label="Reference" value={f.reference} onChange={v => setF(s => ({ ...s, reference: v }))} placeholder="Optional" maxLength={200} />
+            <TextField label={mode === "take" ? "Note" : "Reason *"} value={f.note} onChange={v => setF(s => ({ ...s, note: v }))} placeholder={mode === "take" ? "e.g. Advance for 7-day retreat" : "e.g. Treatment ended early"} maxLength={500} />
+          </Grid>
+          {mode === "return" && <p className="m-0 mb-2 text-sm text-muted">The return is paid only after another person approves it.</p>}
+          <div className="flex gap-2">
+            <Button variant="primary" disabled={busy} onClick={save}>{busy ? "Saving…" : mode === "take" ? "Record deposit" : "Request return"}</Button>
+            <Button onClick={() => setMode(null)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      {data.entries.length ? (
+        <div className="text-sm">
+          {entries.map(e => (
+            <div key={e.entry_id} className="flex justify-between gap-3 border-b border-line py-1.5 last:border-0">
+              <span>
+                <span className="font-medium">{ENTRY_LABEL[e.kind]}</span>{" "}
+                <span className="text-muted">· {e.entry_number ?? e.receipt_number ?? ""}{e.invoice_number ? ` · ${e.invoice_number}` : ""} · {fmtDateTime(e.created_at)}{e.method ? ` · ${METHOD_LABEL[e.method]}` : ""}{e.created_by_name ? ` · ${e.created_by_name}` : ""}{e.note ? ` · ${e.note}` : ""}</span>
+              </span>
+              <span className={e.kind === "DEPOSIT" ? "" : "text-red-600"}>{e.kind === "DEPOSIT" ? "+" : "−"}{money(e.amount)}</span>
+            </div>
+          ))}
+          {data.entries.length > 5 && <button type="button" className="mt-1 text-sm font-medium text-brand hover:underline" onClick={() => setShowAll(v => !v)}>{showAll ? "Show fewer" : `Show all ${data.entries.length}`}</button>}
+        </div>
+      ) : <p className="m-0 text-sm text-muted">No deposit.</p>}
+    </Card>
+  );
+}
+
+/** Payments and refunds recorded against one invoice, shown in its details. */
+function Receipts({ accountId, nonce }: { accountId: string; nonce: number }) {
+  const { data } = useFetch<Receipt[]>(`/api/billing/${accountId}/receipts?n=${nonce}`);
+  if (!data?.length) return null;
+  return (
+    <div className="mt-2 border-t border-line pt-2">
+      <div className="mb-1 text-xs font-medium text-ink-2">Payments and refunds</div>
+      {data.map(r => (
+        <div key={r.receipt_id} className="flex justify-between gap-3 py-0.5">
+          <span>
+            <span className="font-medium">{r.receipt_number}</span> <span className="text-muted">· {fmtDateTime(r.received_at)} · {METHOD_LABEL[r.method]}{r.reference ? ` · ${r.reference}` : ""}{r.created_by_name ? ` · ${r.created_by_name}` : ""}{r.reason ? ` · ${r.reason}` : ""}</span>
+          </span>
+          <span className={r.kind === "REFUND" ? "text-red-600" : ""}>{r.kind === "REFUND" ? "−" : ""}{money(r.amount)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Takes a payment (part or all of what is owed) or pays money back (Finance), each with a receipt number. */
+function MoneyModal({ target, onClose, onSaved }: { target: MoneyTarget | null; onClose: () => void; onSaved: () => void }) {
+  const refund = target?.kind === "REFUND", fromDeposit = target?.kind === "FROM_DEPOSIT";
+  return (
+    <Modal open={target !== null} onClose={onClose} title={`${refund ? "Request a refund on" : fromDeposit ? "Pay from deposit:" : "Payment for"} ${target?.invoice_number ?? ""}`}
+      description={refund ? `At most ${money(target?.max)} can be paid back. Another person (Finance or a Manager) must approve it before the money is paid.`
+        : fromDeposit ? `Up to ${money(target?.max)} can be taken from the patient's deposit. It gets a receipt number.`
+        : `Still owed: ${money(target?.max)}. A part payment leaves the invoice open.`}>
+      {target && <MoneyForm key={target.id + target.kind} target={target} onCancel={onClose} onSaved={onSaved} />}
+    </Modal>
+  );
+}
+
+function MoneyForm({ target, onCancel, onSaved }: { target: MoneyTarget; onCancel: () => void; onSaved: () => void }) {
+  const toast = useToast();
+  const refund = target.kind === "REFUND", fromDeposit = target.kind === "FROM_DEPOSIT";
+  const [amount, setAmount] = useState(String(target.max));
+  const [method, setMethod] = useState<PayMethod>("CASH");
+  const [reference, setReference] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    const n = Number(amount);
+    if (!(n > 0)) return toast("Enter the amount");
+    if (n > target.max + 0.004) return toast(`The most is ${money(target.max)}`);
+    if (refund && !reason.trim()) return toast("Give the reason for the refund");
+    setBusy(true);
+    try {
+      if (refund) {
+        await api(`/api/billing/${target.id}/refunds`, { method: "POST", body: { amount: n, method, reference: reference || undefined, reason } });
+        toast("Refund requested · another person must approve it");
+      } else {
+        const r = await api<{ receipt: Receipt }>(`/api/billing/${target.id}/${fromDeposit ? "apply-deposit" : "payments"}`, { method: "POST", body: { amount: n, method, reference: reference || undefined } });
+        toast(`${fromDeposit ? "Paid from deposit" : "Payment recorded"} · receipt ${r.receipt.receipt_number}`);
+      }
+      onSaved();
+    } catch (e) {
+      toast(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Grid cols={2}>
+        <TextField label={refund ? "Amount to pay back" : fromDeposit ? "Amount from deposit" : "Amount received"} type="number" min={0} step="0.01" value={amount} onChange={setAmount} />
+        {!fromDeposit && <Field label={refund ? "Paid back by" : "Paid by"}>
+          <Select value={method} onChange={e => setMethod(e.target.value as PayMethod)}>
+            {METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </Select>
+        </Field>}
+      </Grid>
+      {!fromDeposit && <TextField label="Reference (card slip, transfer no.)" value={reference} onChange={setReference} placeholder="Optional" maxLength={200} />}
+      {refund && <AreaField label="Reason for the refund *" value={reason} onChange={setReason} maxLength={500} />}
+      <div className="mt-3 flex justify-end gap-2">
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button variant={refund ? "danger" : "primary"} onClick={save} disabled={busy}>{busy ? "Saving…" : refund ? "Request refund" : fromDeposit ? "Pay from deposit" : "Record payment"}</Button>
+      </div>
     </>
   );
 }
@@ -391,26 +585,40 @@ function FiscalForm({ invoice, onCancel, onSaved }: { invoice: BillingAccount; o
 
 /** Seller details printed on every invoice (company, PIB, bank account …); Super Admin only. */
 function InvoiceSettingsCard() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
+  const toast = useToast();
+  const multi = (user?.locations?.length ?? 0) > 1;
   const { data, reload } = useFetch<InvoiceSettings>(can("users.manage") ? "/api/settings/invoice" : null);
   const [open, setOpen] = useState(false);
   if (!can("users.manage") || !data) return null;
   return (
     <Card title="Invoice settings" aside={<Button onClick={() => setOpen(o => !o)}>{open ? "Close" : "Edit seller details"}</Button>}>
       {!open ? (
-        <p className="m-0 text-sm text-muted">{data.seller.name} · PIB {data.seller.pib || "—"} · {data.seller.bankName || "no bank"} {data.seller.bankAccount} · pay within {data.dueDays} days</p>
-      ) : <SettingsForm initial={data} onSaved={() => { setOpen(false); reload(); }} />}
+        <>
+          <p className="m-0 text-sm text-muted">{data.seller.name} · PIB {data.seller.pib || "—"} · {data.seller.bankName || "no bank"} {data.seller.bankAccount} · pay within {data.dueDays} days</p>
+          {multi && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink-2">
+              <Pill tone="gray">Invoices here: {data.invoicePrefix ?? "PR"} n/year</Pill>
+              {data.ownForLocation ? <>
+                <Pill tone="sky">Own seller details for {user?.location?.name}</Pill>
+                <Button onClick={async () => { try { await api("/api/settings/invoice/location", { method: "DELETE" }); toast("This location now uses the shared seller details"); reload(); } catch (e) { toast(errMsg(e)); } }}>Use the shared details here</Button>
+              </> : <span className="text-xs text-muted">Shared by all locations</span>}
+            </div>
+          )}
+        </>
+      ) : <SettingsForm initial={data} locationName={multi ? user?.location?.name : undefined} onSaved={() => { setOpen(false); reload(); }} />}
     </Card>
   );
 }
 
-function SettingsForm({ initial, onSaved }: { initial: InvoiceSettings; onSaved: () => void }) {
+function SettingsForm({ initial, locationName, onSaved }: { initial: InvoiceSettings; locationName?: string; onSaved: () => void }) {
   const toast = useToast();
   const [f, setF] = useState(initial);
+  const [scope, setScope] = useState<"all" | "location">(initial.ownForLocation ? "location" : "all");
   const seller = (k: keyof InvoiceSettings["seller"]) => (v: string) => setF(s => ({ ...s, seller: { ...s.seller, [k]: v } }));
   async function save() {
     try {
-      await api("/api/settings/invoice", { method: "PUT", body: f });
+      await api("/api/settings/invoice", { method: "PUT", body: { ...f, scope: locationName ? scope : "all" } });
       toast("Invoice settings saved. New invoices use them; earlier invoices keep the details they were issued with.");
       onSaved();
     } catch (e) {
@@ -419,6 +627,14 @@ function SettingsForm({ initial, onSaved }: { initial: InvoiceSettings; onSaved:
   }
   return (
     <>
+      {locationName && (
+        <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Applies to">
+          {([["all", "All locations"], ["location", `Only ${locationName}`]] as const).map(([k, label]) => (
+            <button key={k} type="button" aria-pressed={scope === k} onClick={() => setScope(k)}
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium ${scope === k ? "bg-brand text-white" : "bg-hover text-ink-2 hover:text-ink"}`}>{label}</button>
+          ))}
+        </div>
+      )}
       <AreaField label="Company name (as registered)" value={f.seller.name} onChange={seller("name")} />
       <Grid cols={3}>
         <TextField label="Address" value={f.seller.address ?? ""} onChange={seller("address")} />

@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { requirePerm } from './permissions.js';
+import { phoneError } from './phone.js';
 import { transactional } from './transaction.js';
 import { visitForWrite } from './chart-safety.js';
 
@@ -91,6 +92,10 @@ export function cleanAnswers(raw) {
   }
   for (const [amount, toggle] of Object.entries(AMOUNT_OF)) if (out[toggle] !== 'YES') out[amount] = '';
   if (!out.name) fail(400, 'Name is required');
+  if (!out.phone) fail(400, 'Phone no. is required');
+  if (!out.email) fail(400, 'Email is required');
+  const phoneProblem = phoneError(out.phone, 'Phone no.');
+  if (phoneProblem) fail(400, phoneProblem);
   if (out.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email)) fail(400, 'Email: check the address');
   if (out.weight && !(Number(out.weight.replace(',', '.')) > 0 && Number(out.weight.replace(',', '.')) < 500)) fail(400, 'Weight: enter a number in kg');
   return out;
@@ -246,17 +251,19 @@ export function registerIntake({ app, pool, auth, audit, storageDir }) {
       if (!patient) fail(404, 'Patient not found');
       // Only empty demographics are filled in; anything already on the record is left for staff to correct deliberately.
       const fill = { dob: answers.dob, phone: answers.phone, email: answers.email, address, referral: answers.referredBy };
-      const set = Object.entries(fill).filter(([k, v]) => v && !patient[k]);
+      // An estimated date of birth (booked with only an age) is replaced by the date the patient gives.
+      const set = Object.entries(fill).filter(([k, v]) => v && (!patient[k] || (k === 'dob' && patient.dob_estimated)));
       if (set.length) {
-        patient = (await c.query(`UPDATE patients SET ${set.map(([k], i) => `${k}=$${i + 2}`).join(',')} WHERE patient_id=$1 RETURNING *`,
+        const clearEstimate = set.some(([k]) => k === 'dob') ? ',dob_estimated=false' : '';
+        patient = (await c.query(`UPDATE patients SET ${set.map(([k], i) => `${k}=${i + 2}`).join(',')}${clearEstimate} WHERE patient_id=$1 RETURNING *`,
           [patient.patient_id, ...set.map(([, v]) => v)])).rows[0];
         await audit(req, 'UPDATE_PATIENT_FROM_INTAKE', 'patients', patient.patient_id, patient.patient_id, { fields: set.map(([k]) => k) });
       }
     } else {
       if (!req.auth.permissions.includes('patients.register')) fail(403, 'Insufficient permission');
       patient = (await c.query(
-        `INSERT INTO patients(name,dob,phone,email,address,referral,registration_user) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-        [answers.name, answers.dob || null, answers.phone || null, answers.email || null, address || null, answers.referredBy || null, req.auth.user_id])).rows[0];
+        `INSERT INTO patients(name,dob,phone,email,address,referral,registration_user,location_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [answers.name, answers.dob || null, answers.phone || null, answers.email || null, address || null, answers.referredBy || null, req.auth.user_id, req.auth.location_id])).rows[0];
       await audit(req, 'CREATE_PATIENT', 'patients', patient.patient_id, patient.patient_id, { uhid: patient.uhid, source: 'intake form' });
     }
     const id = patient.patient_id;

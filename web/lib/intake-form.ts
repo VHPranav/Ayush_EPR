@@ -2,6 +2,7 @@
 // Keys must match SECTIONS in server/intake.js, which validates the answers and prints the PDF with the paper
 // form's wording. The questions here are phrased for a patient filling them in on a tablet.
 
+import { phoneCountryMismatch } from "./phone";
 export type FieldKind = "text" | "long" | "yesno" | "date" | "email" | "tel" | "number" | "amount";
 export interface IntakeField {
   key: string;
@@ -100,45 +101,45 @@ export const amountValue = (a: Amount) =>
   a.n.trim() ? `${a.n.trim()} ${a.unit} per ${a.period}${a.note.trim() ? ` (${a.note.trim()})` : ""}` : a.note.trim();
 
 /** Country calling codes for the phone number; Montenegro first (the default), then the region, then the rest. */
-export const COUNTRY_CODES: { code: string; en: string; me: string }[] = [
-  { code: "+382", en: "Montenegro", me: "Crna Gora" },
-  { code: "+381", en: "Serbia", me: "Srbija" },
-  { code: "+387", en: "Bosnia and Herzegovina", me: "Bosna i Hercegovina" },
-  { code: "+385", en: "Croatia", me: "Hrvatska" },
-  { code: "+383", en: "Kosovo", me: "Kosovo" },
-  { code: "+355", en: "Albania", me: "Albanija" },
-  { code: "+389", en: "North Macedonia", me: "Sjeverna Makedonija" },
-  { code: "+386", en: "Slovenia", me: "Slovenija" },
-  { code: "+359", en: "Bulgaria", me: "Bugarska" },
-  { code: "+40", en: "Romania", me: "Rumunija" },
-  { code: "+30", en: "Greece", me: "Grčka" },
-  { code: "+90", en: "Turkey", me: "Turska" },
-  { code: "+39", en: "Italy", me: "Italija" },
-  { code: "+49", en: "Germany", me: "Njemačka" },
-  { code: "+43", en: "Austria", me: "Austrija" },
-  { code: "+41", en: "Switzerland", me: "Švajcarska" },
-  { code: "+33", en: "France", me: "Francuska" },
-  { code: "+44", en: "United Kingdom", me: "Velika Britanija" },
-  { code: "+31", en: "Netherlands", me: "Holandija" },
-  { code: "+32", en: "Belgium", me: "Belgija" },
-  { code: "+46", en: "Sweden", me: "Švedska" },
-  { code: "+47", en: "Norway", me: "Norveška" },
-  { code: "+45", en: "Denmark", me: "Danska" },
-  { code: "+358", en: "Finland", me: "Finska" },
-  { code: "+48", en: "Poland", me: "Poljska" },
-  { code: "+420", en: "Czechia", me: "Češka" },
-  { code: "+36", en: "Hungary", me: "Mađarska" },
-  { code: "+380", en: "Ukraine", me: "Ukrajina" },
-  { code: "+7", en: "Russia", me: "Rusija" },
-  { code: "+34", en: "Spain", me: "Španija" },
-  { code: "+351", en: "Portugal", me: "Portugal" },
-  { code: "+353", en: "Ireland", me: "Irska" },
-  { code: "+1", en: "USA / Canada", me: "SAD / Kanada" },
-  { code: "+61", en: "Australia", me: "Australija" },
-  { code: "+971", en: "United Arab Emirates", me: "Ujedinjeni Arapski Emirati" },
-  { code: "+972", en: "Israel", me: "Izrael" },
-  { code: "+91", en: "India", me: "Indija" },
-  { code: "+86", en: "China", me: "Kina" },
+export const COUNTRY_CODES: { code: string; iso: string; en: string; me: string }[] = [
+  { code: "+382", iso: "ME", en: "Montenegro", me: "Crna Gora" },
+  { code: "+381", iso: "RS", en: "Serbia", me: "Srbija" },
+  { code: "+387", iso: "BA", en: "Bosnia and Herzegovina", me: "Bosna i Hercegovina" },
+  { code: "+385", iso: "HR", en: "Croatia", me: "Hrvatska" },
+  { code: "+383", iso: "XK", en: "Kosovo", me: "Kosovo" },
+  { code: "+355", iso: "AL", en: "Albania", me: "Albanija" },
+  { code: "+389", iso: "MK", en: "North Macedonia", me: "Sjeverna Makedonija" },
+  { code: "+386", iso: "SI", en: "Slovenia", me: "Slovenija" },
+  { code: "+359", iso: "BG", en: "Bulgaria", me: "Bugarska" },
+  { code: "+40", iso: "RO", en: "Romania", me: "Rumunija" },
+  { code: "+30", iso: "GR", en: "Greece", me: "Grčka" },
+  { code: "+90", iso: "TR", en: "Turkey", me: "Turska" },
+  { code: "+39", iso: "IT", en: "Italy", me: "Italija" },
+  { code: "+49", iso: "DE", en: "Germany", me: "Njemačka" },
+  { code: "+43", iso: "AT", en: "Austria", me: "Austrija" },
+  { code: "+41", iso: "CH", en: "Switzerland", me: "Švajcarska" },
+  { code: "+33", iso: "FR", en: "France", me: "Francuska" },
+  { code: "+44", iso: "GB", en: "United Kingdom", me: "Velika Britanija" },
+  { code: "+31", iso: "NL", en: "Netherlands", me: "Holandija" },
+  { code: "+32", iso: "BE", en: "Belgium", me: "Belgija" },
+  { code: "+46", iso: "SE", en: "Sweden", me: "Švedska" },
+  { code: "+47", iso: "NO", en: "Norway", me: "Norveška" },
+  { code: "+45", iso: "DK", en: "Denmark", me: "Danska" },
+  { code: "+358", iso: "FI", en: "Finland", me: "Finska" },
+  { code: "+48", iso: "PL", en: "Poland", me: "Poljska" },
+  { code: "+420", iso: "CZ", en: "Czechia", me: "Češka" },
+  { code: "+36", iso: "HU", en: "Hungary", me: "Mađarska" },
+  { code: "+380", iso: "UA", en: "Ukraine", me: "Ukrajina" },
+  { code: "+7", iso: "RU", en: "Russia", me: "Rusija" },
+  { code: "+34", iso: "ES", en: "Spain", me: "Španija" },
+  { code: "+351", iso: "PT", en: "Portugal", me: "Portugal" },
+  { code: "+353", iso: "IE", en: "Ireland", me: "Irska" },
+  { code: "+1", iso: "US", en: "USA / Canada", me: "SAD / Kanada" },
+  { code: "+61", iso: "AU", en: "Australia", me: "Australija" },
+  { code: "+971", iso: "AE", en: "United Arab Emirates", me: "Ujedinjeni Arapski Emirati" },
+  { code: "+972", iso: "IL", en: "Israel", me: "Izrael" },
+  { code: "+91", iso: "IN", en: "India", me: "Indija" },
+  { code: "+86", iso: "CN", en: "China", me: "Kina" },
 ];
 export const DEFAULT_COUNTRY_CODE = "+382";
 
@@ -148,6 +149,38 @@ export function splitPhone(v: string): { code: string; number: string } {
   if (!t.startsWith("+")) return { code: DEFAULT_COUNTRY_CODE, number: t };
   const c = [...COUNTRY_CODES].sort((a, b) => b.code.length - a.code.length).find(x => t.startsWith(x.code));
   return c ? { code: c.code, number: t.slice(c.code.length).trim() } : { code: DEFAULT_COUNTRY_CODE, number: t };
+}
+/**
+ * What is wrong with a mobile number, or null when it looks right. Montenegrin mobiles have 8 digits after +382 and
+ * start with 6 (e.g. 69 123 456; a leading 0 is allowed); other countries need 6 to 13 digits (15 in all with the code).
+ */
+export function phoneProblem(code: string, number: string): string | null {
+  return phoneProblemBi(code, number)?.[0] ?? null;
+}
+/** The same check with the message in English and Montenegrin (for the patient's tablet form). */
+export function phoneProblemBi(code: string, number: string): readonly [string, string] | null {
+  const n = number.trim();
+  if (!n) return ["Enter the mobile number", "Unesite broj mobilnog telefona"];
+  if (!/^\+?[\d\s()/.-]+$/.test(n)) return ["Use digits only in the mobile number", "Broj telefona može sadržati samo cifre"];
+  if (n.startsWith("+")) {
+    const all = n.replace(/\D/g, "");
+    return all.length < 8 || all.length > 15 ? ["Check the mobile number: it should have 8 to 15 digits with the country code", "Provjerite broj: treba da ima 8 do 15 cifara sa pozivnim brojem"] : null;
+  }
+  const d = n.replace(/\D/g, "").replace(/^0+/, "");
+  if (code === "+382") {
+    if (d.length !== 8) return ["A Montenegrin mobile number has 8 digits, e.g. 69 123 456", "Crnogorski broj mobilnog ima 8 cifara, npr. 69 123 456"];
+    if (!d.startsWith("6")) return ["A Montenegrin mobile number starts with 6, e.g. 69 123 456", "Crnogorski broj mobilnog počinje sa 6, npr. 69 123 456"];
+    return null;
+  }
+  if (d.length < 6 || d.length > 13 || d.length + code.replace(/\D/g, "").length > 15) return ["Check the mobile number: it has too few or too many digits", "Provjerite broj: ima premalo ili previše cifara"];
+  // Also check the number against its country (length and first digit): an Indian number under +382 is rejected.
+  const mm = phoneCountryMismatch(`${code} ${d}`);
+  const cc = mm && COUNTRY_CODES.find(x => x.code === mm.code);
+  if (mm && cc) {
+    const len = mm.min === mm.max ? `${mm.min}` : `${mm.min}–${mm.max}`;
+    return [`This doesn't look like a ${cc.en} (${cc.code}) number: it needs ${len} digits. Check the country code and the number.`, `Ovo nije ispravan broj za ${cc.me} (${cc.code}): potrebno je ${len} cifara. Provjerite pozivni broj i broj telefona.`];
+  }
+  return null;
 }
 /** The full number as saved: "+382 69123456" (a leading 0 of the local number is dropped after the code). */
 export function joinPhone(code: string, number: string) {
@@ -186,6 +219,9 @@ export const T = {
   needName: ["Please enter your name.", "Molimo unesite ime i prezime."],
   needSign: ["Please sign the form.", "Molimo potpišite upitnik."],
   needConsent: ["Please tick the confirmation.", "Molimo označite potvrdu."],
+  needPhone: ["Please enter your phone number.", "Molimo unesite broj telefona."],
+  needEmail: ["Please enter your email address.", "Molimo unesite email adresu."],
+  badPhone: ["Please check the phone number (7 to 15 digits).", "Molimo provjerite broj telefona (7 do 15 cifara)."],
   badEmail: ["Please check the email address.", "Molimo provjerite email adresu."],
   badDate: ["Please choose the full date of birth.", "Molimo izaberite cijeli datum rođenja."],
   amount: ["Amount", "Količina"],
@@ -194,7 +230,77 @@ export const T = {
   phoneNumber: ["Phone number", "Broj telefona"],
   thanks: ["Thank you!", "Hvala vam!"],
   thanksHint: ["Your form has been saved. Please return the tablet to our staff.", "Vaš upitnik je sačuvan. Molimo vratite tablet osoblju."],
+  thanksNext: ["Your form has been saved. Please pass the tablet to the next patient.", "Vaš upitnik je sačuvan. Molimo predajte tablet sljedećem pacijentu."],
+  thanksNextOrStaff: ["Your form has been saved. Please pass the tablet to the next patient, or return it to our staff.", "Vaš upitnik je sačuvan. Molimo predajte tablet sljedećem pacijentu ili ga vratite osoblju."],
+  nextForm: ["Next patient's form", "Upitnik za sljedećeg pacijenta"],
   date: ["Date", "Datum"],
   signature: ["Signature", "Potpis"],
   empty: ["—", "—"],
+  needFullName: ["Please enter your first and last name.", "Molimo unesite ime i prezime."],
+  badName: ["The name can contain letters only.", "Ime može sadržati samo slova."],
+  needDate: ["Please choose your date of birth.", "Molimo izaberite datum rođenja."],
+  futureDate: ["The date of birth cannot be in the future.", "Datum rođenja ne može biti u budućnosti."],
+  badCity: ["Please check the city name.", "Molimo provjerite naziv grada."],
+  badWeight: ["Please enter your weight in kg as a number, e.g. 72.", "Molimo unesite kilažu u kg kao broj, npr. 72."],
+  needAllergies: ["Please write which allergies you have.", "Molimo navedite koje alergije imate."],
+  needAmount: ["Please tell us how much.", "Molimo navedite koliko."],
+  badAmount: ["Please enter a number greater than 0.", "Molimo unesite broj veći od 0."],
+  badSleep: ["Hours of sleep must be a number from 0 to 24.", "Sati sna moraju biti broj od 0 do 24."],
+  tooLong: ["This answer is too long.", "Ovaj odgovor je predug."],
 } as const;
+
+const num = (v: string) => Number(v.trim().replace(",", "."));
+const isNum = (v: string) => /^\d+([.,]\d+)?$/.test(v.trim());
+
+/**
+ * The first problem with the answers on one step of the form, with the field it belongs to (so the form can mark it
+ * and scroll to it), or null when the step is fine. Hidden follow-up questions are not checked.
+ */
+export function intakeProblem(step: number, a: IntakeAnswers): { key: string; t: readonly [string, string] } | null {
+  const fields = (INTAKE_STEPS[step]?.fields ?? []).filter(f => !f.showIf || a[f.showIf] === "YES");
+  for (const f of fields) {
+    const v = (a[f.key] ?? "").trim();
+    const bad = (t: readonly [string, string]) => ({ key: f.key, t });
+    if (v.length > (f.kind === "long" ? 4000 : 200)) return bad(T.tooLong);
+    switch (f.key) {
+      case "name":
+        if (!v) return bad(T.needName);
+        if (!/^[\p{L}\p{M}' .-]+$/u.test(v)) return bad(T.badName);
+        if (v.split(/\s+/).filter(w => /\p{L}/u.test(w)).length < 2) return bad(T.needFullName);
+        break;
+      case "dob":
+        if (!v) return bad(T.needDate);
+        if (v === "invalid") return bad(T.badDate);
+        if (new Date(`${v}T00:00:00`) > new Date()) return bad(T.futureDate);
+        break;
+      case "phone": {
+        const p = splitPhone(v);
+        const problem = phoneProblemBi(p.code, p.number);
+        if (problem) return bad(problem);
+        break;
+      }
+      case "email":
+        if (!v) return bad(T.needEmail);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(v)) return bad(T.badEmail);
+        break;
+      case "city":
+        if (v && !/^[\p{L}\p{M}' .()-]+$/u.test(v)) return bad(T.badCity);
+        break;
+      case "weight":
+        if (v && (!isNum(v) || num(v) < 2 || num(v) > 400)) return bad(T.badWeight);
+        break;
+      case "sleepHours":
+        if (v && (!isNum(v) || num(v) > 24)) return bad(T.badSleep);
+        break;
+      case "allergies":
+        if (!v) return bad(T.needAllergies);
+        break;
+    }
+    if (f.kind === "amount") {
+      const m = parseAmount(v, f);
+      if (!m.n && !m.note) return bad(T.needAmount);
+      if (m.n && (!isNum(m.n) || num(m.n) <= 0 || num(m.n) > 10000)) return bad(T.badAmount);
+    }
+  }
+  return null;
+}

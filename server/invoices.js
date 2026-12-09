@@ -51,10 +51,30 @@ const vatRate = (v, label) => {
   return n;
 };
 
-export async function invoiceSettings(db) {
-  const r = await db.query("SELECT value FROM app_settings WHERE key='invoice'");
-  const saved = r.rows[0]?.value ?? {};
-  return { ...DEFAULT_INVOICE_SETTINGS, ...saved, seller: { ...DEFAULT_INVOICE_SETTINGS.seller, ...(saved.seller ?? {}) } };
+/** Invoice settings for a location: its own seller details when it has them, else the clinic-wide ones. */
+export async function invoiceSettings(db, locationId = null) {
+  const keys = locationId ? ['invoice', `invoice:${locationId}`] : ['invoice'];
+  const r = await db.query('SELECT key, value FROM app_settings WHERE key = ANY($1)', [keys]);
+  const own = locationId ? r.rows.find(x => x.key === `invoice:${locationId}`)?.value : null;
+  const saved = own ?? r.rows.find(x => x.key === 'invoice')?.value ?? {};
+  return { ...DEFAULT_INVOICE_SETTINGS, ...saved, seller: { ...DEFAULT_INVOICE_SETTINGS.seller, ...(saved.seller ?? {}) }, ownForLocation: !!own };
+}
+
+/** The invoice series of a location: its own prefix, "PR" at the main location, "PR-<code>" elsewhere. */
+export async function invoicePrefix(db, locationId) {
+  const l = (await db.query('SELECT is_default, code, invoice_prefix FROM locations WHERE location_id=$1', [locationId])).rows[0];
+  if (!l) return 'PR';
+  return l.invoice_prefix || (l.is_default ? 'PR' : `PR-${l.code}`);
+}
+
+/** Next number in a series for a year; "PR" continues the original yearly sequence. */
+export async function nextInvoiceNumber(db, prefix, year) {
+  const seq = prefix === 'PR'
+    ? (await db.query(`INSERT INTO invoice_year_sequence(year,last_number) VALUES($1,1)
+        ON CONFLICT(year) DO UPDATE SET last_number=invoice_year_sequence.last_number+1 RETURNING last_number`, [year])).rows[0].last_number
+    : (await db.query(`INSERT INTO invoice_series_sequence(prefix,year,last_number) VALUES($1,$2,1)
+        ON CONFLICT(prefix,year) DO UPDATE SET last_number=invoice_series_sequence.last_number+1 RETURNING last_number`, [prefix, year])).rows[0].last_number;
+  return { seq, number: `${prefix} ${seq}/${year}` };
 }
 
 function cleanSettings(b) {
@@ -101,15 +121,24 @@ export function priceLines(items, { discount = 0, tax = 0 } = {}) {
 }
 
 export function registerInvoices({ app, pool, auth, audit }) {
-  app.get('/api/settings/invoice', auth, requirePerm('billing.read'), async (_req, res) => {
-    res.json({ ...(await invoiceSettings(pool)), vatRates: VAT_RATES });
+  app.get('/api/settings/invoice', auth, requirePerm('billing.read'), async (req, res) => {
+    res.json({ ...(await invoiceSettings(pool, req.auth.location_id)), vatRates: VAT_RATES, invoicePrefix: await invoicePrefix(pool, req.auth.location_id) });
   });
+
+  // DELETE /api/settings/invoice/location: this location goes back to the clinic-wide seller details.
+  app.delete('/api/settings/invoice/location', auth, requirePerm('users.manage'), transactional(pool, async (req, res, c) => {
+    await c.query('DELETE FROM app_settings WHERE key=$1', [`invoice:${req.auth.location_id}`]);
+    await audit(req, 'UPDATE_INVOICE_SETTINGS', 'app_settings', `invoice:${req.auth.location_id}`);
+    res.json(await invoiceSettings(c, req.auth.location_id));
+  }));
 
   app.put('/api/settings/invoice', auth, requirePerm('users.manage'), transactional(pool, async (req, res, c) => {
     const value = cleanSettings(req.body);
-    await c.query(`INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES('invoice',$1,$2,now())
-      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [JSON.stringify(value), req.auth.user_id]);
-    await audit(req, 'UPDATE_INVOICE_SETTINGS', 'app_settings', 'invoice');
+    // scope 'location': details for the current location only; otherwise the clinic-wide details.
+    const key = req.body?.scope === 'location' ? `invoice:${req.auth.location_id}` : 'invoice';
+    await c.query(`INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES($1,$2,$3,now())
+      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [key, JSON.stringify(value), req.auth.user_id]);
+    await audit(req, 'UPDATE_INVOICE_SETTINGS', 'app_settings', key);
     res.json(value);
   }));
 
@@ -118,7 +147,7 @@ export function registerInvoices({ app, pool, auth, audit }) {
     const priced = priceLines(b.items, { discount: b.discount, tax: b.tax });
     const patient = (await c.query('SELECT patient_id,name,address FROM patients WHERE patient_id=$1', [req.params.id])).rows[0];
     if (!patient) fail(404, 'Patient not found');
-    const settings = await invoiceSettings(c);
+    const settings = await invoiceSettings(c, req.auth.location_id);
 
     // Bill the patient unless a buyer (e.g. an employer paying for staff consultations) is given.
     const given = b.buyer && typeof b.buyer === 'object' ? Object.fromEntries(BUYER_KEYS.map(k => [k, text(b.buyer[k], 300, `Buyer ${k}`)])) : {};
@@ -129,16 +158,15 @@ export function registerInvoices({ app, pool, auth, audit }) {
     const periodFrom = date(b.periodFrom, 'Service period start'), periodTo = date(b.periodTo, 'Service period end');
     if (periodFrom && periodTo && periodTo < periodFrom) fail(400, 'The service period ends before it starts');
 
-    const seq = (await c.query(`INSERT INTO invoice_year_sequence(year,last_number) VALUES($1,1)
-      ON CONFLICT(year) DO UPDATE SET last_number=invoice_year_sequence.last_number+1 RETURNING last_number`, [year])).rows[0].last_number;
-    const number = `PR ${seq}/${year}`;
+    const prefix = await invoicePrefix(c, req.auth.location_id);
+    const { seq, number } = await nextInvoiceNumber(c, prefix, year);
     const a = (await c.query(
       `INSERT INTO billing_accounts(patient_id,payer_type,invoice_number,status,subtotal,discount,tax,total,notes,created_by,
-         seq_year,seq_no,issued_at,due_date,period_from,period_to,place,buyer,seller)
-       VALUES($1,$2,$3,'OPEN',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+         seq_year,seq_no,issued_at,due_date,period_from,period_to,place,buyer,seller,location_id,seq_prefix)
+       VALUES($1,$2,$3,'OPEN',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
       [patient.patient_id, b.payerType || (given.name ? 'COMPANY' : 'SELF-PAY'), number, priced.subtotal, priced.discount, priced.tax, priced.total,
         text(b.notes, 2000, 'Note') || settings.note || null, req.auth.user_id, year, seq, issuedAt, due, periodFrom, periodTo,
-        text(b.place, 100, 'Place') || settings.place, JSON.stringify(buyer), JSON.stringify({ ...settings.seller, place: settings.place })])).rows[0];
+        text(b.place, 100, 'Place') || settings.place, JSON.stringify(buyer), JSON.stringify({ ...settings.seller, place: settings.place }), req.auth.location_id, prefix])).rows[0];
     for (const l of priced.lines) {
       await c.query(
         `INSERT INTO billing_items(account_id,description,category,quantity,unit_price,amount,unit,discount_pct,vat_rate,vat_amount) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,

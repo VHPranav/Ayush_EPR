@@ -6,8 +6,8 @@ import { transactional } from './transaction.js';
 
 export const DEFAULT_PRESCRIPTION_SETTINGS = {
   en: {
-    letterhead: 'DATHATHREYA AYURVEDA & YOGA CENTER\nDATHA AYURYOGA INTERNATIONAL HEALTH INSTITUTE D.O.O\n109, Nikšićki ulica, Gornja Gorica, Podgorica 81000, Montenegro\nMobile: +382 (0)6933 0057; Email: dathahealthinstitute@gmail.com; Web: www.dathathreya.com',
-    doctor: 'Vaidyaratnam\nDr. RAGHAVAN RAMANKUTTY\nMBBS, Pg. Dip. (Diabetology), Dip. (Acupuncture), BSc Chemistry, MA, LLB\nDISCIPLE OF SWAMI DATHATHREYA\nMODERN MEDICINE LICENCE # 11367',
+    letterhead: 'AYUSH AYURVEDA AND YOGA THERAPY CENTRE D.O.O.\n109, Nikšićki ulica, Gornja Gorica, Podgorica 81000, Montenegro\nMobile: +382 (0)6933 0057; Email: ayushmontenegro@gmail.com; Web: https://ayushuk.com/',
+    doctor: 'Ayurvedic Doctor\nDr. PRABODH RAGHAVAN',
     title: 'CG PRESCRIPTION - DETAILED ENGLISH',
     oralNote: 'Breathe deeply for 5 minutes before and 5 minutes after taking this therapy. Do not eat or drink for half an hour before and after each dose.',
     advice: [
@@ -15,12 +15,12 @@ export const DEFAULT_PRESCRIPTION_SETTINGS = {
       'Inform us immediately in the event of a high fever, infection or vomiting.',
       'Allow a 30-minute interval between meals, drinking water and taking oral doses.',
       'Keep a detailed daily record of changes in your health status.',
-      'For weekly health updates, contact us by email at dathahealthinstitute@gmail.com, by phone, or via Viber/WhatsApp at +382 69 33 00 57.',
+      'For weekly health updates, contact us by email at ayushmontenegro@gmail.com, by phone, or via Viber/WhatsApp at +382 69 33 00 57.',
     ].join('\n'),
   },
   me: {
-    letterhead: 'DATATREJA AJURVEDA TRETMANI I JOGA CENTAR\nDATA AJURJOGA MEĐUNARODNA ZDRAVSTVENA INSTITUCIJA D.O.O.\n109, Nikšićki ulica, Gornja Gorica, Podgorica 81000, Montenegro\nMob: +382 (0)6933 0057; Email: dathahealthinstitute@gmail.com; Web: www.dathathreya.com',
-    doctor: 'Vaidyaratnam (Ajurveda) i Doktor (moderna medicina)\nRAGHAVAN RAMANKUTY\nMBBS, Pg Dip. (Diabetology), Dip.(Acupuncture), BSc (Chemistry), MA, LLB\nUČENIK SVAMIJA DATATREJA\nModern Medicine License # 11367 (India)',
+    letterhead: 'AYUSH AYURVEDA AND YOGA THERAPY CENTRE D.O.O.\n109, Nikšićki ulica, Gornja Gorica, Podgorica 81000, Montenegro\nMob: +382 (0)6933 0057; Email: ayushmontenegro@gmail.com; Web: https://ayushuk.com/',
+    doctor: 'Ajurvedski doktor\nDr PRABODH RAGHAVAN',
     title: 'CG PRESCRIPTION - DETAILED',
     oralNote: 'Duboko dišite 5 min prije i 5 min nakon uzimanja ove terapije. Ne jesti i ne piti pola sata prije i poslije svake doze.',
     advice: [
@@ -28,7 +28,7 @@ export const DEFAULT_PRESCRIPTION_SETTINGS = {
       'Odmah nas obavijestite u slučaju visoke temperature, infekcije ili povraćanja.',
       'Dozvolite pauzu od 1/2 sata vremena između obroka i uzimanja vode i uzimanja oralnih doza.',
       'Održite detaljan dnevnik u promjenama Vašeg zdravstvenog statusa.',
-      'Za nedeljno ažuriranje Vašeg zdravlja koristite email cg@dathathreya.com, telefon ili Viber/WhatsApp +382 69 33 00 57',
+      'Za nedeljno ažuriranje Vašeg zdravlja koristite email ayushmontenegro@gmail.com, telefon ili Viber/WhatsApp +382 69 33 00 57',
     ].join('\n'),
   },
 };

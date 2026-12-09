@@ -1,15 +1,18 @@
 "use client";
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { fmtDate } from "@/lib/format";
+import { errMsg, fmtDate, fmtDateTime, money } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
+import { useFetch } from "@/lib/use-fetch";
 import { usePatientData } from "@/lib/use-patient-data";
-import type { TreatmentSession } from "@/lib/types";
-import { AreaField, Button, Card, DataList, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, Field, Select, ViewOnly } from "@/components/ui";
+import type { Programme, ProgrammeEnrolment, ProgrammeRemaining, ProgrammeReview, StaffMember, TreatmentRoom, TreatmentSession } from "@/lib/types";
+import { AreaField, Button, Card, DataList, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, Field, Input, Select, ViewOnly } from "@/components/ui";
 
 const blank = {
-  prescriptionTreatmentId: "", sessionDate: "", startTime: "", endTime: "", status: "COMPLETED", preAssessment: "", procedureNotes: "", materials: "",
+  prescriptionTreatmentId: "", sessionDate: "", startTime: "", endTime: "", status: "COMPLETED", roomId: "", therapistId: "", preAssessment: "", procedureNotes: "", materials: "",
   tolerance: "", adverseEvent: "", response: "", postAssessment: "",
 };
 
@@ -26,8 +29,16 @@ function Sessions() {
   const { can } = useAuth();
   const toast = useToast();
   const { patient } = usePatient();
-  const { data, loading, error, post } = usePatientData<TreatmentSession[]>("treatment-sessions");
+  const { data, loading, error, post, reload } = usePatientData<TreatmentSession[]>("treatment-sessions");
+  const canWrite = can("sessions.write");
+  const { data: rooms } = useFetch<TreatmentRoom[]>(canWrite ? "/api/rooms" : null);
+  const { data: therapists } = useFetch<StaffMember[]>(canWrite ? "/api/therapists" : null);
   const [f, setF] = useState(blank);
+  // A planned session being recorded as done (or changed): saved onto that session instead of adding a new one.
+  const [editing, setEditing] = useState<TreatmentSession | null>(null);
+  // Bumped when a session changes, so the programme progress is counted again.
+  const [programmesNonce, setProgrammesNonce] = useState(0);
+  const formRef = useRef<HTMLDivElement | null>(null);
   const set = (k: keyof typeof blank) => (v: string) => setF(s => ({ ...s, [k]: v }));
   // Today's date is filled in once mounted (wall-clock time can't be read during prerender); it can still be changed.
   useEffect(() => {
@@ -36,16 +47,73 @@ function Sessions() {
   }, []);
   const prescribed = (patient!.prescriptions ?? []).filter(rx => rx.status !== "CANCELLED").flatMap(rx => (rx.treatments ?? []).map(t => ({ ...t, rx: rx.prescription_no })));
 
+  function startRecording(x: TreatmentSession) {
+    setEditing(x);
+    setF({
+      ...blank, prescriptionTreatmentId: x.prescription_treatment_id ?? "", sessionDate: x.session_date.slice(0, 10), startTime: x.start_time?.slice(0, 5) ?? "", endTime: x.end_time?.slice(0, 5) ?? "",
+      status: "COMPLETED", roomId: x.room_id ?? "", therapistId: x.therapist_id ?? "", preAssessment: x.pre_assessment ?? "", procedureNotes: x.procedure_notes ?? "",
+      materials: x.materials ?? "", tolerance: x.tolerance ?? "", adverseEvent: x.adverse_event ?? "", response: x.response ?? "", postAssessment: x.post_assessment ?? "",
+    });
+    setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }
+
+  function stopEditing() {
+    setEditing(null);
+    setF(s => ({ ...blank, sessionDate: s.sessionDate }));
+  }
+
+  async function markMissed(x: TreatmentSession) {
+    if (!window.confirm(`Mark the session on ${fmtDate(x.session_date)} as missed (the patient did not come)?`)) return;
+    try {
+      await api(`/api/treatment-sessions/${x.id}`, { method: "PATCH", body: { status: "MISSED" } });
+      toast("Marked as missed");
+      if (editing?.id === x.id) stopEditing();
+      reload();
+      setProgrammesNonce(n => n + 1);
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  }
+
+  async function cancelPlanned(x: TreatmentSession) {
+    if (!window.confirm(`Cancel the planned session on ${fmtDate(x.session_date)}?`)) return;
+    try {
+      await api(`/api/treatment-sessions/${x.id}`, { method: "PATCH", body: { status: "CANCELLED" } });
+      toast("Session cancelled");
+      if (editing?.id === x.id) stopEditing();
+      reload();
+      setProgrammesNonce(n => n + 1);
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  }
+
   async function save() {
     if (f.status === "COMPLETED" && !f.procedureNotes.trim()) return toast("Describe the procedure that was done");
-    if (f.startTime && f.endTime && f.endTime < f.startTime) return toast("The end time is before the start time");
-    const body = { ...f, prescriptionTreatmentId: f.prescriptionTreatmentId || null };
-    if (await post(body, "Treatment session saved")) setF({ ...blank, sessionDate: f.sessionDate, prescriptionTreatmentId: f.prescriptionTreatmentId });
+    if (f.startTime && f.endTime && f.endTime <= f.startTime) return toast("The end time must be after the start time");
+    if ((f.roomId || f.therapistId) && f.status !== "CANCELLED" && (!f.startTime || !f.endTime)) return toast("Give a start and end time to book a room or therapist");
+    const body = { ...f, prescriptionTreatmentId: f.prescriptionTreatmentId || null, roomId: f.roomId || null, therapistId: f.therapistId || null };
+    if (editing) {
+      try {
+        const { prescriptionTreatmentId: _ignored, ...changes } = body;
+        void _ignored;
+        await api(`/api/treatment-sessions/${editing.id}`, { method: "PATCH", body: changes });
+        toast(f.status === "COMPLETED" ? "Session recorded" : "Session updated");
+        stopEditing();
+        reload();
+        setProgrammesNonce(n => n + 1);
+      } catch (e) {
+        toast(errMsg(e));
+      }
+      return;
+    }
+    if (await post(body, f.status === "PLANNED" ? "Session booked" : "Treatment session saved")) setF({ ...blank, sessionDate: f.sessionDate, prescriptionTreatmentId: f.prescriptionTreatmentId, roomId: f.roomId, therapistId: f.therapistId });
   }
 
   return (
     <>
-      {!can("sessions.write") && <ViewOnly what="therapy sessions" />}
+      {!canWrite && <ViewOnly what="therapy sessions" />}
+      <ProgrammesCard patientId={patient!.patient_id} canWrite={canWrite} therapists={therapists ?? []} nonce={programmesNonce} onBooked={reload} />
       {prescribed.length > 0 && (
         <Card title="Prescribed treatments">
           <ul className="m-0 list-none divide-y divide-line p-0 text-sm">
@@ -60,15 +128,25 @@ function Sessions() {
         </Card>
       )}
 
-      <Card title="Previous sessions">
+      <Card title="Previous sessions" aside={can("appointments.read") ? <Link href="/therapy-schedule" className="text-sm font-medium text-brand hover:underline">Room schedule</Link> : undefined}>
         <DataList items={data} loading={loading} error={error} empty="No therapy sessions yet." render={x => (
           <div key={x.id} className="border-b border-line py-3 last:border-0">
             <div className="flex flex-wrap items-center gap-2">
               <b>{fmtDate(x.session_date)}</b>
               {(x.start_time || x.end_time) && <span className="text-sm text-muted">{[x.start_time, x.end_time].map(t => t?.slice(0, 5)).filter(Boolean).join("–")}</span>}
-              <Pill tone={x.status === "COMPLETED" ? "green" : x.status === "CANCELLED" ? "gray" : "amber"}>{x.status}</Pill>
+              <Pill tone={x.status === "COMPLETED" ? "green" : x.status === "CANCELLED" ? "gray" : x.status === "MISSED" ? "red" : "amber"}>{x.status}</Pill>
               {x.treatment_name && <Pill tone="sky">{x.treatment_name}</Pill>}
-              {x.practitioner_name && <span className="text-sm text-muted">· {x.practitioner_name}</span>}
+              {x.programme_name && <Pill tone="lavender">{x.programme_name}</Pill>}
+              {x.room_name && <span className="text-sm text-ink-2">· {x.room_name}</span>}
+              {x.therapist_name && <span className="text-sm text-ink-2">· Therapist: {x.therapist_name}</span>}
+              {x.practitioner_name && x.status !== "PLANNED" && <span className="text-sm text-muted">· Recorded by {x.practitioner_name}</span>}
+              {canWrite && x.status === "PLANNED" && (
+                <span className="ml-auto flex gap-1.5">
+                  <Button onClick={() => startRecording(x)}>Record as done</Button>
+                  <Button onClick={() => markMissed(x)}>Missed</Button>
+                  <Button variant="danger" onClick={() => cancelPlanned(x)}>Cancel</Button>
+                </span>
+              )}
             </div>
             {x.adverse_event && <div role="alert" className="mt-2 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger"><b>Adverse event:</b> {x.adverse_event}</div>}
             <dl className="m-0 mt-2 grid grid-cols-1 gap-x-6 gap-y-1 text-sm text-ink-2 md:grid-cols-2">
@@ -79,9 +157,10 @@ function Sessions() {
         )} />
       </Card>
 
-      {can("sessions.write") && (
-        <Card title="Record a session">
-          {prescribed.length > 0 && (
+      {canWrite && (
+        <div ref={formRef} className="scroll-mt-4">
+        <Card title={editing ? `Record the planned session of ${fmtDate(editing.session_date)}` : "Record or book a session"} aside={editing ? <Button onClick={stopEditing}>Back to a new session</Button> : undefined}>
+          {prescribed.length > 0 && !editing && (
             <Field label="Prescribed treatment (optional)">
               <Select aria-label="Prescribed treatment" value={f.prescriptionTreatmentId} onChange={e => set("prescriptionTreatmentId")(e.target.value)}>
                 <option value="">Not linked to a prescription</option>
@@ -93,20 +172,295 @@ function Sessions() {
             <TextField label="Date" type="date" value={f.sessionDate} onChange={set("sessionDate")} />
             <TextField label="Start time" type="time" value={f.startTime} onChange={set("startTime")} />
             <TextField label="End time" type="time" value={f.endTime} onChange={set("endTime")} />
-            <SelectField label="Status" value={f.status} onChange={set("status")} options={["COMPLETED", "PLANNED", "CANCELLED"]} />
+            <SelectField label="Status" value={f.status} onChange={set("status")} options={editing ? ["COMPLETED", "PLANNED"] : ["COMPLETED", "PLANNED", "CANCELLED"]} />
           </Grid>
-          <AreaField label="Assessment before" value={f.preAssessment} onChange={set("preAssessment")} />
-          <AreaField label="Procedure / therapy done*" value={f.procedureNotes} onChange={set("procedureNotes")} />
-          <AreaField label="Materials / products used" value={f.materials} onChange={set("materials")} />
-          <Grid cols={3}>
-            <TextField label="Tolerance" value={f.tolerance} onChange={set("tolerance")} />
-            <TextField label="Adverse event (if any)" value={f.adverseEvent} onChange={set("adverseEvent")} />
-            <TextField label="Response" value={f.response} onChange={set("response")} />
+          <Grid cols={2}>
+            <Field label="Treatment room">
+              <Select aria-label="Treatment room" value={f.roomId} onChange={e => set("roomId")(e.target.value)}>
+                <option value="">No room</option>
+                {(rooms ?? []).map(r => <option key={r.room_id} value={r.room_id}>{r.name}</option>)}
+              </Select>
+            </Field>
+            <Field label="Therapist">
+              <Select aria-label="Therapist" value={f.therapistId} onChange={e => set("therapistId")(e.target.value)}>
+                <option value="">Not chosen</option>
+                {(therapists ?? []).map(t => <option key={t.user_id} value={t.user_id}>{t.display_name}</option>)}
+              </Select>
+            </Field>
           </Grid>
-          <AreaField label="Assessment after" value={f.postAssessment} onChange={set("postAssessment")} />
-          <Button variant="primary" onClick={save}>Save session</Button>
+          {rooms && !rooms.length && <p className="-mt-1 mb-2 text-sm text-muted">No treatment rooms yet: add them in Treatment Master.</p>}
+          {f.status !== "PLANNED" && <>
+            <AreaField label="Assessment before" value={f.preAssessment} onChange={set("preAssessment")} />
+            <AreaField label="Procedure / therapy done*" value={f.procedureNotes} onChange={set("procedureNotes")} />
+            <AreaField label="Materials / products used" value={f.materials} onChange={set("materials")} />
+            <Grid cols={3}>
+              <TextField label="Tolerance" value={f.tolerance} onChange={set("tolerance")} />
+              <TextField label="Adverse event (if any)" value={f.adverseEvent} onChange={set("adverseEvent")} />
+              <TextField label="Response" value={f.response} onChange={set("response")} />
+            </Grid>
+            <AreaField label="Assessment after" value={f.postAssessment} onChange={set("postAssessment")} />
+          </>}
+          <Button variant="primary" onClick={save}>{f.status === "PLANNED" ? (editing ? "Save changes" : "Book session") : "Save session"}</Button>
         </Card>
+        </div>
       )}
     </>
+  );
+}
+
+type Booking = { booked: number; conflicts: { date: string; time: string; treatment: string; problem: string }[] };
+
+/** The patient's retreats / programmes with attendance, and enrolling them in one (which books all its sessions). */
+function ProgrammesCard({ patientId, canWrite, therapists, nonce, onBooked }: { patientId: string; canWrite: boolean; therapists: { user_id: string; display_name: string }[]; nonce: number; onBooked: () => void }) {
+  const toast = useToast();
+  const { data: list, reload } = useFetch<ProgrammeEnrolment[]>(`/api/patients/${patientId}/programmes?n=${nonce}`);
+  const { data: programmes } = useFetch<Programme[]>(canWrite ? "/api/programmes" : null);
+  const [f, setF] = useState({ programmeId: "", startDate: "", therapistId: "", price: "" });
+  const [result, setResult] = useState<Booking | null>(null);
+  const [busy, setBusy] = useState(false);
+  const chosen = programmes?.find(p => p.programme_id === f.programmeId);
+  const { can } = useAuth();
+  const canReview = can("prescriptions.write");
+  // The programme whose doctor review panel is open.
+  const [reviewing, setReviewing] = useState<string | null>(null);
+
+  async function enrol() {
+    if (!f.programmeId) return toast("Choose a programme");
+    if (!f.startDate) return toast("Choose the start date");
+    setBusy(true);
+    try {
+      const r = await api<Booking>(`/api/patients/${patientId}/programmes`, { body: { ...f, therapistId: f.therapistId || null } });
+      setResult(r);
+      toast(`Enrolled: ${r.booked} sessions booked`);
+      setF({ programmeId: "", startDate: "", therapistId: "", price: "" });
+      reload();
+      onBooked();
+    } catch (e) {
+      toast(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setStatus(e: ProgrammeEnrolment, status: "COMPLETED" | "CANCELLED" | "ACTIVE") {
+    const ask = status === "CANCELLED" ? `Cancel "${e.name}"? Its ${e.planned} sessions not yet given are cancelled too.` : status === "COMPLETED" ? `Mark "${e.name}" as completed?` : `Reopen "${e.name}"?`;
+    if (!window.confirm(ask)) return;
+    try {
+      await api(`/api/patient-programmes/${e.enrolment_id}`, { method: "PATCH", body: { status } });
+      toast(status === "CANCELLED" ? "Programme cancelled" : status === "COMPLETED" ? "Programme completed" : "Programme reopened");
+      reload();
+      onBooked();
+    } catch (err) {
+      toast(errMsg(err));
+    }
+  }
+
+  if (!list?.length && !canWrite) return null;
+  return (
+    <Card title="Retreats & programmes">
+      {list && list.length > 0 && (
+        <ul className="m-0 mb-2 list-none divide-y divide-line p-0">
+          {list.map(e => {
+            const done = e.completed + e.missed;
+            const pct = e.total ? Math.round((e.completed / e.total) * 100) : 0;
+            return (
+              <li key={e.enrolment_id} className="py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <b className="text-ink">{e.name}</b>
+                  <span className="text-sm text-ink-2">{fmtDate(e.start_date)} – {fmtDate(e.end_date)}</span>
+                  <Pill tone={e.status === "ACTIVE" ? "amber" : e.status === "COMPLETED" ? "green" : "gray"}>{e.status === "STOPPED" ? "STOPPED BY DOCTOR" : e.status}</Pill>
+                  {e.price != null && <span className="text-sm text-muted">{money(Number(e.price))}</span>}
+                  <span className="ml-auto flex gap-1.5">
+                    {(canReview && e.status === "ACTIVE") || e.review_count
+                      ? <Button onClick={() => setReviewing(r => (r === e.enrolment_id ? null : e.enrolment_id))}>{canReview && e.status === "ACTIVE" ? "Doctor review" : "Reviews"}{e.review_count ? ` (${e.review_count})` : ""}</Button>
+                      : null}
+                    {canWrite && <>
+                      {e.status === "ACTIVE" && <Button onClick={() => setStatus(e, "COMPLETED")}>Complete</Button>}
+                      {e.status === "COMPLETED" && <Button onClick={() => setStatus(e, "ACTIVE")}>Reopen</Button>}
+                      {e.status !== "CANCELLED" && e.status !== "STOPPED" && <Button variant="danger" onClick={() => setStatus(e, "CANCELLED")}>Cancel</Button>}
+                    </>}
+                  </span>
+                </div>
+                {e.last_review && (
+                  <p className="m-0 mt-1.5 text-sm text-ink-2">
+                    Last doctor review: day {e.last_review.day_number}, {fmtDateTime(e.last_review.reviewed_at)}{e.last_review.reviewed_by_name ? ` · ${e.last_review.reviewed_by_name}` : ""} — <b className="text-ink">{DECISION[e.last_review.decision]}</b>, tolerance {TOLERANCE[e.last_review.tolerance].toLowerCase()}
+                  </p>
+                )}
+                {reviewing === e.enrolment_id && (
+                  <ProgrammeReviewPanel enrolment={e} canReview={canReview && e.status === "ACTIVE"} onSaved={() => { reload(); onBooked(); }} />
+                )}
+                {e.status !== "CANCELLED" && (
+                  <div className="mt-2">
+                    <div className="h-2 overflow-hidden rounded-full bg-hover" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${e.name} attended`}>
+                      <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-x-4 text-sm text-ink-2">
+                      <span><b className="text-ink">{e.completed}</b> of {e.total} sessions done</span>
+                      {e.missed > 0 && <span className="text-danger">{e.missed} missed</span>}
+                      <span>{e.planned} remaining</span>
+                      {e.without_room > 0 && <span className="text-warn">{e.without_room} without a room</span>}
+                      {done === e.total && e.status === "ACTIVE" && e.total > 0 && <span className="font-medium text-good">All sessions given</span>}
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {canWrite && (
+        programmes && !programmes.length ? <p className="m-0 text-sm text-muted">No programmes yet: add them in Retreats &amp; programmes.</p> : <>
+          <Grid cols={4}>
+            <Field label="Enrol in programme">
+              <Select aria-label="Programme" value={f.programmeId} onChange={e => setF(s => ({ ...s, programmeId: e.target.value, price: "" }))}>
+                <option value="">Choose…</option>
+                {(programmes ?? []).map(p => <option key={p.programme_id} value={p.programme_id}>{p.name} ({p.days} {p.days === 1 ? "day" : "days"})</option>)}
+              </Select>
+            </Field>
+            <TextField label="Start date" type="date" value={f.startDate} onChange={v => setF(s => ({ ...s, startDate: v }))} />
+            <Field label="Therapist (optional)">
+              <Select aria-label="Programme therapist" value={f.therapistId} onChange={e => setF(s => ({ ...s, therapistId: e.target.value }))}>
+                <option value="">Not chosen</option>
+                {therapists.map(t => <option key={t.user_id} value={t.user_id}>{t.display_name}</option>)}
+              </Select>
+            </Field>
+            <TextField label="Price" type="number" min={0} step="0.01" value={f.price} onChange={v => setF(s => ({ ...s, price: v }))} placeholder={chosen?.price != null ? String(chosen.price) : "Programme price"} />
+          </Grid>
+          {chosen && <p className="-mt-1 mb-2 text-sm text-muted">{chosen.items.reduce((n, i) => n + i.day_to - i.day_from + 1, 0)} sessions will be booked: {chosen.items.map(i => i.treatment_name).filter((v, i, a) => a.indexOf(v) === i).join(", ")}.</p>}
+          <Button variant="primary" disabled={busy} onClick={enrol}>{busy ? "Booking…" : "Enrol and book sessions"}</Button>
+        </>
+      )}
+      {result && result.conflicts.length > 0 && (
+        <div role="alert" className="mt-3 rounded-xl bg-warn-soft px-4 py-3 text-sm text-ink">
+          <b>{result.conflicts.length} of {result.booked} sessions need attention</b>: booked without the room or therapist that was not free. Fix them on the Room schedule.
+          <ul className="m-0 mt-1 list-disc pl-5">{result.conflicts.map((c, i) => <li key={i}>{fmtDate(c.date)} {c.time} · {c.treatment}: {c.problem}</li>)}</ul>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+const TOLERANCE = { GOOD: "Good", FAIR: "Fair", POOR: "Poor" } as const;
+const DECISION = { CONTINUE: "Continue as planned", MODIFY: "Modify the programme", STOP: "Stop the programme" } as const;
+type ChangeRow = { key: number; type: "STOP_THERAPY" | "REPLACE_THERAPY" | "ADD_THERAPY"; treatment: string; with: string; fromDate: string; toDate: string; startTime: string; durationMinutes: string };
+const newChange = (key: number): ChangeRow => ({ key, type: "STOP_THERAPY", treatment: "", with: "", fromDate: "", toDate: "", startTime: "", durationMinutes: "60" });
+
+/** What a review changed, in words. */
+function changeText(c: ProgrammeReview["changes"][number]) {
+  const n = `${c.sessions} session${c.sessions === 1 ? "" : "s"}`;
+  if (c.type === "STOP_THERAPY") return `Stopped ${c.treatment} (${n} cancelled)`;
+  if (c.type === "REPLACE_THERAPY") return `${c.treatment} replaced by ${c.with} (${n})`;
+  if (c.type === "ADD_THERAPY") return `Added ${c.treatment} ${fmtDate(c.fromDate!)} – ${fmtDate(c.toDate!)} at ${c.startTime} (${n})`;
+  return `Programme stopped (${n} cancelled)`;
+}
+
+/** The doctor's review of a running programme: therapies still to come, the review form, and earlier reviews. */
+function ProgrammeReviewPanel({ enrolment, canReview, onSaved }: { enrolment: ProgrammeEnrolment; canReview: boolean; onSaved: () => void }) {
+  const toast = useToast();
+  const { data, reload } = useFetch<{ remaining: ProgrammeRemaining[]; reviews: ProgrammeReview[] }>(`/api/patient-programmes/${enrolment.enrolment_id}/reviews`);
+  const { data: therapies } = useFetch<{ treatment_id: string; name: string; offered_here?: boolean }[]>(canReview ? "/api/treatment-master" : null);
+  const [f, setF] = useState({ tolerance: "", progress: "", decision: "" });
+  const [changes, setChanges] = useState<ChangeRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const patch = (key: number, v: Partial<ChangeRow>) => setChanges(all => all.map(c => (c.key === key ? { ...c, ...v } : c)));
+  const remaining = data?.remaining ?? [];
+  const listId = `therapies-${enrolment.enrolment_id}`;
+
+  async function save() {
+    if (!f.tolerance) return toast("Choose how the patient tolerates the therapies");
+    if (f.progress.trim().length < 3) return toast("Write how the patient is progressing");
+    if (!f.decision) return toast("Choose continue, modify or stop");
+    if (f.decision === "MODIFY" && !changes.length) return toast("Add at least one change");
+    if (f.decision === "STOP" && !window.confirm(`Stop "${enrolment.name}"? Every session still to come is cancelled.`)) return;
+    setBusy(true);
+    try {
+      await api(`/api/patient-programmes/${enrolment.enrolment_id}/reviews`, { body: {
+        ...f, changes: f.decision === "MODIFY" ? changes.map(c => ({ ...c, durationMinutes: Number(c.durationMinutes) })) : [],
+      } });
+      toast(f.decision === "STOP" ? "Programme stopped" : f.decision === "MODIFY" ? "Review saved; programme changed" : "Review saved");
+      setF({ tolerance: "", progress: "", decision: "" });
+      setChanges([]);
+      reload();
+      onSaved();
+    } catch (e) {
+      toast(errMsg(e));
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="mt-3 rounded-xl border border-line bg-subtle p-4">
+      <b className="text-sm">Still to come</b>
+      {!data ? <p className="m-0 mt-1 text-sm text-muted">Loading…</p> : remaining.length ? (
+        <ul className="m-0 mt-1 list-none p-0 text-sm text-ink-2">
+          {remaining.map(r => <li key={r.treatment_name}><b className="text-ink">{r.treatment_name}</b> · {r.planned} session{r.planned === 1 ? "" : "s"} · {fmtDate(r.next_date)}{r.last_date !== r.next_date ? ` – ${fmtDate(r.last_date)}` : ""}</li>)}
+        </ul>
+      ) : <p className="m-0 mt-1 text-sm text-muted">No sessions planned from today.</p>}
+
+      {canReview && (
+        <div className="mt-4">
+          <Grid cols={2}>
+            <SelectField label="Tolerance*" value={f.tolerance ? TOLERANCE[f.tolerance as keyof typeof TOLERANCE] : ""} placeholder="Select…" options={Object.values(TOLERANCE)}
+              onChange={v => setF(s => ({ ...s, tolerance: (Object.keys(TOLERANCE) as (keyof typeof TOLERANCE)[]).find(k => TOLERANCE[k] === v) ?? "" }))} />
+            <SelectField label="Decision*" value={f.decision ? DECISION[f.decision as keyof typeof DECISION] : ""} placeholder="Select…" options={Object.values(DECISION)}
+              onChange={v => { const d = (Object.keys(DECISION) as (keyof typeof DECISION)[]).find(k => DECISION[k] === v) ?? ""; setF(s => ({ ...s, decision: d })); if (d === "MODIFY" && !changes.length) setChanges([newChange(0)]); }} />
+          </Grid>
+          <AreaField label="Progress*" value={f.progress} onChange={v => setF(s => ({ ...s, progress: v }))} placeholder="How the patient is responding, symptoms, any reaction to the therapies…" />
+          {f.decision === "MODIFY" && (
+            <div className="mb-3">
+              <datalist id={listId}>{(therapies ?? []).filter(x => x.offered_here !== false).map(x => <option key={x.treatment_id} value={x.name} />)}</datalist>
+              {changes.map(c => (
+                <div key={c.key} className="mb-2 grid grid-cols-1 items-end gap-3 rounded-xl border border-line bg-white p-3 md:grid-cols-4">
+                  <Field label="Change">
+                    <Select value={c.type} onChange={e => patch(c.key, { type: e.target.value as ChangeRow["type"], treatment: "" })}>
+                      <option value="STOP_THERAPY">Stop a therapy</option>
+                      <option value="REPLACE_THERAPY">Replace a therapy</option>
+                      <option value="ADD_THERAPY">Add a therapy</option>
+                    </Select>
+                  </Field>
+                  {c.type === "ADD_THERAPY" ? <>
+                    <Field label="Therapy"><Input list={listId} value={c.treatment} onChange={e => patch(c.key, { treatment: e.target.value })} placeholder="Therapy name" /></Field>
+                    <TextField label="From" type="date" value={c.fromDate} onChange={v => patch(c.key, { fromDate: v, toDate: c.toDate || v })} />
+                    <TextField label="To" type="date" value={c.toDate} onChange={v => patch(c.key, { toDate: v })} />
+                    <TextField label="Start time" type="time" value={c.startTime} onChange={v => patch(c.key, { startTime: v })} />
+                    <TextField label="Minutes" type="number" min={5} max={600} value={c.durationMinutes} onChange={v => patch(c.key, { durationMinutes: v })} />
+                  </> : <>
+                    <Field label="Therapy">
+                      <Select value={c.treatment} onChange={e => patch(c.key, { treatment: e.target.value })}>
+                        <option value="">Choose…</option>
+                        {remaining.map(r => <option key={r.treatment_name} value={r.treatment_name}>{r.treatment_name} ({r.planned})</option>)}
+                      </Select>
+                    </Field>
+                    {c.type === "REPLACE_THERAPY" && <Field label="Give instead"><Input list={listId} value={c.with} onChange={e => patch(c.key, { with: e.target.value })} placeholder="Therapy name" /></Field>}
+                  </>}
+                  <div><Button onClick={() => setChanges(all => all.filter(x => x.key !== c.key))}>Remove</Button></div>
+                </div>
+              ))}
+              <Button onClick={() => setChanges(all => [...all, newChange(Math.max(-1, ...all.map(x => x.key)) + 1)])}>+ Another change</Button>
+            </div>
+          )}
+          <Button variant={f.decision === "STOP" ? "danger" : "primary"} disabled={busy} onClick={save}>{busy ? "Saving…" : f.decision === "STOP" ? "Save review and stop programme" : "Save review"}</Button>
+        </div>
+      )}
+
+      {!!data?.reviews.length && (
+        <div className="mt-4">
+          <b className="text-sm">Doctor reviews</b>
+          <ul className="m-0 mt-1 list-none divide-y divide-line p-0">
+            {data.reviews.map(r => (
+              <li key={r.review_id} className="py-2 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <b className="text-ink">Day {r.day_number}</b>
+                  <span className="text-muted">{fmtDateTime(r.reviewed_at)}{r.reviewed_by_name ? ` · ${r.reviewed_by_name}` : ""}</span>
+                  <Pill tone={r.decision === "STOP" ? "red" : r.decision === "MODIFY" ? "amber" : "green"}>{DECISION[r.decision]}</Pill>
+                  <Pill tone={r.tolerance === "POOR" ? "red" : r.tolerance === "FAIR" ? "amber" : "gray"}>Tolerance {TOLERANCE[r.tolerance].toLowerCase()}</Pill>
+                </div>
+                <p className="m-0 mt-1 whitespace-pre-wrap text-ink-2">{r.progress}</p>
+                {r.changes.length > 0 && <ul className="m-0 mt-1 list-disc pl-5 text-ink-2">{r.changes.map((c, i) => <li key={i}>{changeText(c)}</li>)}</ul>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

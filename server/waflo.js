@@ -20,7 +20,7 @@ const fields = (body,allowed) => {
 const hash = s => crypto.createHash('sha256').update(s).digest();
 const one = async (db,sql,args=[]) => (await db.query(sql,args)).rows[0];
 const appointment = async (db,id) => {
- const row=await one(db,`SELECT appointment_id AS id, COALESCE(integration_status,CASE status WHEN 'SCHEDULED' THEN 'booked' WHEN 'CHECKED_IN' THEN 'checked_in' WHEN 'COMPLETED' THEN 'completed' WHEN 'NO_SHOW' THEN 'no_show' ELSE 'cancelled' END) AS status,
+ const row=await one(db,`SELECT appointment_id AS id, COALESCE(integration_status,CASE status WHEN 'SCHEDULED' THEN 'booked' WHEN 'CHECKED_IN' THEN 'checked_in' WHEN 'IN_CONSULTATION' THEN 'checked_in' WHEN 'COMPLETED' THEN 'completed' WHEN 'NO_SHOW' THEN 'no_show' ELSE 'cancelled' END) AS status,
  jsonb_build_object('doctor_id',provider_user,'start_at',appointment_at,'end_at',appointment_at+make_interval(mins=>duration_minutes)) AS slot FROM appointments WHERE appointment_id=$1 AND provider_user IS NOT NULL`,[uuid(id)]);
  return row || fail(404,'not_found');
 };
@@ -37,6 +37,7 @@ const slots = async (db,id,from,to,ignore=null) => {
  AND NOT EXISTS(SELECT 1 FROM doctor_hours h WHERE h.doctor_id=times.doctor_id AND h.is_break AND h.weekday=extract(dow FROM t) AND h.starts<(t+make_interval(mins=>slot_minutes))::time AND h.ends>t::time)
  AND NOT EXISTS(SELECT 1 FROM doctor_leave l WHERE l.doctor_id=times.doctor_id AND l.starts<end_at AND l.ends>start_at)
  AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.appointment_id IS DISTINCT FROM $4::uuid AND a.provider_user=times.doctor_id AND a.status='SCHEDULED' AND a.appointment_at<end_at AND a.appointment_at+make_interval(mins=>duration_minutes)>start_at)
+ AND NOT EXISTS(SELECT 1 FROM calendar_blocks b WHERE (b.provider_user=times.doctor_id OR (b.provider_user IS NULL AND b.location_id IN (SELECT ul.location_id FROM user_locations ul WHERE ul.user_id=times.doctor_id))) AND b.starts_at<end_at AND b.starts_at+make_interval(mins=>b.duration_minutes)>start_at)
  ORDER BY start_at`,[uuid(id),from,to,ignore]);
  return result.rows;
 };
@@ -174,7 +175,7 @@ export function registerWaflo({app,pool,auth}) {
   if(id) await c.query("UPDATE appointments SET appointment_at=$2,provider_user=$3,duration_minutes=$4,status='SCHEDULED' WHERE appointment_id=$1",[id,start,doctor,minutes]);
   else {
    if(!['video','in_person'].includes(b.mode)) fail(422,'invalid_mode');
-   id=(await one(c,"INSERT INTO appointments(patient_id,appointment_at,provider_user,duration_minutes,mode,external_source) VALUES($1,$2,$3,$4,$5,'waflo') RETURNING appointment_id",[uuid(b.patient_id),start,doctor,minutes,b.mode])).appointment_id;
+   id=(await one(c,"INSERT INTO appointments(patient_id,appointment_at,provider_user,duration_minutes,mode,external_source) VALUES(COALESCE((SELECT merged_into FROM patients WHERE patient_id=$1),$1),$2,$3,$4,$5,'waflo') RETURNING appointment_id",[uuid(b.patient_id),start,doctor,minutes,b.mode])).appointment_id;
   }
   return appointment(c,id);
  };

@@ -39,6 +39,11 @@ export const session = {
     } catch {}
     emit();
   },
+  /** Replaces the stored user (e.g. after switching location) without closing the open patients. */
+  updateUser(user: unknown) {
+    try { sessionStorage.setItem(USER_KEY, JSON.stringify(user)); } catch {}
+    emit();
+  },
   clear() {
     try { sessionStorage.clear(); } catch {}
     emit();
@@ -115,6 +120,14 @@ export async function viewUrl(path: string): Promise<string> {
     if (r.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     throw new ApiError(r.status === 404 ? "File not found" : "Could not open the file", r.status);
   }
+  return URL.createObjectURL(await r.blob());
+}
+
+/** POSTs JSON to an endpoint that answers with a file (e.g. a generated PDF) and returns an object URL (revoke it when done). */
+export async function postForFile(path: string, body: unknown): Promise<string> {
+  if (DEMO) throw new ApiError("Demo mode: documents cannot be generated in this read-only preview.", 400);
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(body) });
+  if (!r.ok) await parse(r); // throws with the server's message
   return URL.createObjectURL(await r.blob());
 }
 
