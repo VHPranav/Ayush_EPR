@@ -50,6 +50,8 @@ export interface ClinicalPayload {
   vitals?: Partial<Record<"bp" | "pulse" | "temp" | "spo2" | "height" | "weight" | "bmi" | "rr", string>>;
   modernDiagnosis?: string; prakriti?: string; vikriti?: string; agni?: string; ama?: string;
   ashtavidha?: string; ayurvedaDiagnosis?: string; modernFindings?: string; ayurvedaFindings?: string;
+  /** One findings box (from Dec 2026); older records have modernFindings / ayurvedaFindings instead. */
+  findings?: string;
   correlation?: string; integratedImpression?: string; goalsSafety?: string;
   differentialDiagnosis?: string;
   /** Ashtavidha Pariksha, one entry per examination (nadi, mutra, mala, jihwa, shabda, sparsha, drik, akriti). */

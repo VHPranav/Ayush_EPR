@@ -39,8 +39,8 @@ const L = {
   en: {
     patient: 'Patient', uhid: 'Patient no.', dob: 'Date of birth', sex: 'Sex', date: 'Date', notes: 'Additional notes',
     complaints: 'Chief complaints', hpi: 'History of present illness', past: 'Past history', family: 'Family history',
-    allergies: 'Allergies', vitals: 'Vital signs', observations: 'Examination findings', modernFindings: 'Modern medicine findings',
-    ayurvedaFindings: 'Ayurveda findings', diagnosis: 'Diagnosis', modernDiagnosis: 'Modern diagnosis', ayurvedaDiagnosis: 'Ayurveda diagnosis',
+    allergies: 'Allergies', vitals: 'Vital signs', observations: 'Examination findings', findings: 'Findings', modernFindings: 'Modern medicine findings',
+    ayurvedaFindings: 'Ayurveda findings', diagnosis: 'Diagnosis', modernDiagnosis: 'Diagnosis / assessment', ayurvedaDiagnosis: 'Ayurveda diagnosis',
     impression: 'Clinical impression', differential: 'Differential diagnosis', correlation: 'Correlation', goals: 'Goals and safety',
     medicines: 'Medicines', therapies: 'Therapies', diet: 'Diet', lifestyle: 'Lifestyle and exercise', programmes: 'Treatment programmes',
     followUp: 'Next appointment', constitution: 'Constitution and present state', ashtavidha: 'Ashtavidha pariksha (eightfold examination)',
@@ -55,8 +55,8 @@ const L = {
   me: {
     patient: 'Pacijent', uhid: 'Broj pacijenta', dob: 'Datum rođenja', sex: 'Pol', date: 'Datum', notes: 'Dodatne napomene',
     complaints: 'Glavne tegobe', hpi: 'Anamneza sadašnje bolesti', past: 'Lična anamneza', family: 'Porodična anamneza',
-    allergies: 'Alergije', vitals: 'Vitalni znaci', observations: 'Nalaz pregleda', modernFindings: 'Nalazi moderne medicine',
-    ayurvedaFindings: 'Ajurvedski nalazi', diagnosis: 'Dijagnoza', modernDiagnosis: 'Dijagnoza (moderna medicina)', ayurvedaDiagnosis: 'Ajurvedska dijagnoza',
+    allergies: 'Alergije', vitals: 'Vitalni znaci', observations: 'Nalaz pregleda', findings: 'Nalazi', modernFindings: 'Nalazi moderne medicine',
+    ayurvedaFindings: 'Ajurvedski nalazi', diagnosis: 'Dijagnoza', modernDiagnosis: 'Dijagnoza / procjena', ayurvedaDiagnosis: 'Ajurvedska dijagnoza',
     impression: 'Klinički utisak', differential: 'Diferencijalna dijagnoza', correlation: 'Korelacija', goals: 'Ciljevi i bezbjednost',
     medicines: 'Lijekovi', therapies: 'Terapije', diet: 'Ishrana', lifestyle: 'Način života i vježbe', programmes: 'Programi liječenja',
     followUp: 'Sljedeći termin', constitution: 'Konstitucija i trenutno stanje', ashtavidha: 'Ashtavidha pariksha (osmostruki pregled)',
@@ -152,6 +152,8 @@ export function buildContent(kind, lang, src, notes) {
     para(l.allergies, allergyText);
     rows(l.vitals, vitalRows);
     para(l.observations, e.observations);
+    // One findings box since Dec 2026; older assessments still print their two separate boxes.
+    para(l.findings, a.findings);
     para(l.modernFindings, a.modernFindings);
     para(l.ayurvedaFindings, a.ayurvedaFindings);
     rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.ayurvedaDiagnosis, a.ayurvedaDiagnosis], [l.diagnosis, diagnosis], [l.differential, a.differentialDiagnosis]]);
@@ -165,6 +167,7 @@ export function buildContent(kind, lang, src, notes) {
     const parts = a.ashtavidhaParts ?? {};
     rows(l.ashtavidha, Object.entries(l.parts).map(([k, name]) => [name, parts[k]]));
     para(l.ashtavidha, Object.values(parts).some(txt) ? '' : a.ashtavidha);
+    para(l.findings, a.findings);
     para(l.ayurvedaFindings, a.ayurvedaFindings);
     rows(l.diagnosis, [[l.ayurvedaDiagnosis, a.ayurvedaDiagnosis], [l.modernDiagnosis, a.modernDiagnosis], [l.diagnosis, diagnosis]]);
     para(l.correlation, a.correlation);

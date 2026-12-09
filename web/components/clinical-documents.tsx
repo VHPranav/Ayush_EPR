@@ -19,6 +19,9 @@ const KINDS = [
   ["TREATMENT_PLAN", "Treatment plan", "Diagnosis, goals, programmes, therapies, medicines, diet and follow-up."],
 ] as const;
 type Kind = (typeof KINDS)[number][0];
+/** The documents offered. The Ayurveda assessment is hidden at the clinic's request; its template is still kept
+ * (and saved with the others), and reports made earlier stay in Documents. */
+const SHOWN = KINDS.filter(([k]) => k !== "AYURVEDA_ASSESSMENT");
 type Lang = "en" | "me";
 const LANGS: [Lang, string][] = [["en", "English"], ["me", "Crnogorski"]];
 type Template = { title: string; intro: string; closing: string };
@@ -78,8 +81,8 @@ export function ClinicalDocumentsCard({ showSaved = false, onSaved }: { showSave
   return (
     <Card title="Clinical documents" aside={can("templates.write") ? <Button onClick={() => setEditing(true)}><Settings2 size={16} /> Edit templates</Button> : undefined}>
       <p className="mt-0 text-sm text-muted">Made from this patient&apos;s latest saved assessment, exam, vitals, allergies, prescription and programmes. Save the assessment first so the document is up to date.</p>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        {KINDS.map(([k, name, hint]) => (
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {SHOWN.map(([k, name, hint]) => (
           <button key={k} type="button" onClick={() => setKind(k)} aria-pressed={kind === k}
             className={`rounded-2xl border p-4 text-left transition-colors ${kind === k ? "border-brand bg-brand/5" : "border-line bg-white hover:bg-subtle"}`}>
             <div className="flex items-center gap-2 font-semibold text-ink"><FileText size={18} className={kind === k ? "text-brand" : "text-muted"} />{name}</div>
@@ -164,7 +167,7 @@ function TemplatesModal({ onClose }: { onClose: () => void }) {
       {!cur ? <Empty>Loading…</Empty> : (
         <>
           <div className="mb-3 flex flex-wrap gap-2">
-            {KINDS.map(([k, name]) => <button key={k} type="button" className={chip(kind === k)} aria-pressed={kind === k} onClick={() => setKind(k)}>{name}</button>)}
+            {SHOWN.map(([k, name]) => <button key={k} type="button" className={chip(kind === k)} aria-pressed={kind === k} onClick={() => setKind(k)}>{name}</button>)}
           </div>
           <div className="mb-4 flex flex-wrap gap-2">
             {LANGS.map(([l, name]) => <button key={l} type="button" className={chip(lang === l)} aria-pressed={lang === l} onClick={() => setLang(l)}>{name}</button>)}

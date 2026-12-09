@@ -98,13 +98,15 @@ date); click a group to see only those invoices, click a patient to open their b
 
 - **Initial exam** and **Doctor**: assessments, diagnosis and plan. Saved records are signed and cannot be silently
   changed; corrections are made as amendments with a reason (Visits & corrections).
-  - The Doctor page has an optional **Differential diagnosis** box under the modern diagnosis.
+  - The Doctor page has an optional **Differential diagnosis** box under **Diagnosis / assessment**. Integrated
+    Clinical Correlation has one **Findings** box (modern and Ayurveda findings are not separated; older records that
+    had two boxes open with both texts in it).
   - **Ayurveda Assessment**: Prakriti, Vikriti, Agni, Ama, **Koshta**, **Ojas**, **Nidra**, **Dhatu** and **Srotas**,
     and the **Ashtavidha Pariksha** as eight boxes (Nadi, Mutra, Mala, Jihwa, Shabda, Sparsha, Drik, Akriti).
     **Ashtavidha notes** keeps anything else (older assessments written as one text show there). All of them show in
     the Patient record. At the clinic's request this card is hidden on the Doctor page; answers saved earlier are kept.
-- **Clinical documents** (on the Doctor page and on Documents): make a **Consultation report**, an **Ayurveda
-  assessment** or a **Treatment plan** as a PDF on the clinic letterhead, in English or Montenegrin. The content comes
+- **Clinical documents** (on the Doctor page and on Documents): make a **Consultation report** or a **Treatment
+  plan** (the Ayurveda assessment is hidden at the clinic's request) as a PDF on the clinic letterhead, in English or Montenegrin. The content comes
   from the patient's latest saved assessment, initial exam, vitals, allergies, prescription, programmes and next
   appointment, so save the assessment first. Add optional extra notes, press **Preview** to check it, then **Create and
   save to Documents**: it is filed under the patient's Documents as a REPORT with today's date and opens on screen.
