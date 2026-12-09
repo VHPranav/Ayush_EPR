@@ -19,6 +19,8 @@ const AMA = ["Present", "Absent", "Uncertain"];
 const VITALS = [["bp", "BP"], ["pulse", "Pulse"], ["temp", "Temperature"], ["spo2", "SpO₂"], ["height", "Height"], ["weight", "Weight"], ["bmi", "BMI"], ["rr", "Respiratory rate"]] as const;
 /** Big, comfortable boxes for typing clinical text; in Chrome/Edge they also grow with what is typed. */
 const NOTE_BOX = "min-h-[170px] max-h-[520px] text-[15px] leading-relaxed [field-sizing:content]";
+/** The Ayurveda Assessment card (Prakriti, Agni, Ashtavidha Pariksha …) is not shown on the Doctor page. */
+const SHOW_AYURVEDA_ASSESSMENT = false as boolean;
 
 type Form = ReturnType<typeof fromRecord>;
 
@@ -56,7 +58,7 @@ function toPayload(f: Form) {
 export default function DoctorPage() {
   return (
     <>
-      <PageHead title="Doctor — Complete Clinical Record" subtitle="Modern assessment + Ayurveda assessment + clinician-authored integrated correlation." />
+      <PageHead title="Doctor — Complete Clinical Record" subtitle="Clinical assessment + clinician-authored integrated correlation." />
       <RequirePatient><Record /></RequirePatient>
     </>
   );
@@ -145,7 +147,8 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
         <AreaField label="Differential diagnosis (optional)" value={f.diffDx} onChange={set("diffDx")} placeholder="Other conditions considered, and why they are less likely…" />
       </Card>
 
-      <Card title="Ayurveda Assessment">
+      {/* Hidden at the clinic's request; values saved earlier are kept in the form and saved again unchanged. */}
+      {SHOW_AYURVEDA_ASSESSMENT && <Card title="Ayurveda Assessment">
         <Grid cols={4}>
           <SelectField label="Prakriti" value={f.prakriti} onChange={set("prakriti")} options={PRAKRITI} placeholder="Select…" />
           <TextField label="Vikriti" value={f.vikriti} onChange={set("vikriti")} />
@@ -170,7 +173,7 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
           <AreaField className={NOTE_BOX} label="Ashtavidha notes" value={f.ashta} onChange={set("ashta")} />
           <AreaField className={NOTE_BOX} label="Ayurvedic diagnosis / assessment" value={f.ayurDx} onChange={set("ayurDx")} />
         </Grid>
-      </Card>
+      </Card>}
 
       <Card title="Integrated Clinical Correlation" aside={<Pill>Clinician authored</Pill>}>
         <Grid cols={2}>

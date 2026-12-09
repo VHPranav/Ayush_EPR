@@ -15,7 +15,7 @@ const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&a
 /** Letterhead line: "Mob:" / "Email:" / "Web:" in italics, email addresses and web addresses as blue underlined links. */
 const contactHtml = (line: string) => esc(line)
   .replace(/\b(Mob(?:ile)?|Tel|Email|E-mail|Web)\s*:/g, "<i>$1</i>:")
-  .replace(/([\w.+-]+@[\w-]+\.[\w.]+|www\.[\w.-]+\.[a-z]{2,})/g, '<span class="lnk">$1</span>');
+  .replace(/([\w.+-]+@[\w-]+\.[\w.]+|(?:https?:\/\/|www\.)[\w.-]+\.[a-z]{2,}\/?)/g, '<span class="lnk">$1</span>');
 
 /**
  * Opens the prescription in the clinic's "CG PRESCRIPTION - DETAILED" layout (title, letterhead, doctor, a box with

@@ -102,7 +102,7 @@ date); click a group to see only those invoices, click a patient to open their b
   - **Ayurveda Assessment**: Prakriti, Vikriti, Agni, Ama, **Koshta**, **Ojas**, **Nidra**, **Dhatu** and **Srotas**,
     and the **Ashtavidha Pariksha** as eight boxes (Nadi, Mutra, Mala, Jihwa, Shabda, Sparsha, Drik, Akriti).
     **Ashtavidha notes** keeps anything else (older assessments written as one text show there). All of them show in
-    the Patient record.
+    the Patient record. At the clinic's request this card is hidden on the Doctor page; answers saved earlier are kept.
 - **Clinical documents** (on the Doctor page and on Documents): make a **Consultation report**, an **Ayurveda
   assessment** or a **Treatment plan** as a PDF on the clinic letterhead, in English or Montenegrin. The content comes
   from the patient's latest saved assessment, initial exam, vitals, allergies, prescription, programmes and next

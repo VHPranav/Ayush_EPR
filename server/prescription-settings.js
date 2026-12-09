@@ -6,7 +6,7 @@ import { transactional } from './transaction.js';
 
 export const DEFAULT_PRESCRIPTION_SETTINGS = {
   en: {
-    letterhead: 'AYUSH AYURVEDA AND YOGA THERAPY CENTRE D.O.O.\n109, Nikšićki ulica, Gornja Gorica, Podgorica 81000, Montenegro\nMobile: +382 (0)6933 0057; Email: ayushmontenegro@gmail.com',
+    letterhead: 'AYUSH AYURVEDA AND YOGA THERAPY CENTRE D.O.O.\n109, Nikšićki ulica, Gornja Gorica, Podgorica 81000, Montenegro\nMobile: +382 (0)6933 0057; Email: ayushmontenegro@gmail.com; Web: https://ayushuk.com/',
     doctor: 'Ayurvedic Doctor\nDr. PRABODH RAGHAVAN',
     title: 'CG PRESCRIPTION - DETAILED ENGLISH',
     oralNote: 'Breathe deeply for 5 minutes before and 5 minutes after taking this therapy. Do not eat or drink for half an hour before and after each dose.',
@@ -19,7 +19,7 @@ export const DEFAULT_PRESCRIPTION_SETTINGS = {
     ].join('\n'),
   },
   me: {
-    letterhead: 'AYUSH AYURVEDA AND YOGA THERAPY CENTRE D.O.O.\n109, Nikšićki ulica, Gornja Gorica, Podgorica 81000, Montenegro\nMob: +382 (0)6933 0057; Email: ayushmontenegro@gmail.com',
+    letterhead: 'AYUSH AYURVEDA AND YOGA THERAPY CENTRE D.O.O.\n109, Nikšićki ulica, Gornja Gorica, Podgorica 81000, Montenegro\nMob: +382 (0)6933 0057; Email: ayushmontenegro@gmail.com; Web: https://ayushuk.com/',
     doctor: 'Ajurvedski doktor\nDr PRABODH RAGHAVAN',
     title: 'CG PRESCRIPTION - DETAILED',
     oralNote: 'Duboko dišite 5 min prije i 5 min nakon uzimanja ove terapije. Ne jesti i ne piti pola sata prije i poslije svake doze.',
