@@ -202,7 +202,10 @@ function TopBar({ panelHidden, onShowPanel, tabs, bare = false }: { panelHidden:
             <Avatar name={user.name} size={38} />
             <div className="hidden min-w-0 lg:block">
               <div className="truncate text-sm font-semibold leading-tight text-ink">{user.name}</div>
-              <div className="truncate text-xs leading-tight text-muted">{user.roles.map(roleLabel).join(", ")}</div>
+              {/* A Super Administrator is shown as just that; every role is listed on hover. */}
+              <div className="truncate text-xs leading-tight text-muted" title={user.roles.map(roleLabel).join(", ")}>
+                {user.roles.includes("SUPER_ADMIN") ? roleLabel("SUPER_ADMIN") : user.roles.map(roleLabel).join(", ")}
+              </div>
             </div>
           </div>
         )}
