@@ -210,7 +210,7 @@ function DoctorEntry({ r }: { r: ClinicalRecord }) {
         <Rows rows={ayurvedaRows(p)} />
         <Rows rows={[[Object.values(p.ashtavidhaParts ?? {}).some(Boolean) ? "Ashtavidha notes" : "Ashtavidha Pariksha", p.ashtavidha], ["Ayurvedic diagnosis / assessment", p.ayurvedaDiagnosis], ["Findings", p.findings], ["Modern findings", p.modernFindings], ["Ayurveda findings", p.ayurvedaFindings]]} />
         <Rows cols={1} rows={[["Correlation", p.correlation]]} />
-        <Rows rows={[["Integrated impression", p.integratedImpression], ["Goals / safety / monitoring", p.goalsSafety]]} />
+        <Rows rows={[["Impression", p.integratedImpression], ["Goals / safety / monitoring", p.goalsSafety]]} />
       </div>
     </EntryCard>
   );

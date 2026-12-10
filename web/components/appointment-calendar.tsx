@@ -864,7 +864,8 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
     if (!isBlock && !picked && !np) return toast("Choose the patient");
     if (!isBlock && !picked && np) {
       if (!np.name.trim()) return toast("Enter the patient's name");
-      const bad = phoneProblem(np.code, np.phone);
+      // Only the name is required; a mobile number that is typed must still look right.
+      const bad = np.phone.trim() ? phoneProblem(np.code, np.phone) : null;
       if (bad) { setPhoneSeen(true); return toast(bad); }
       if (np.age.trim() && !/^\d{1,3}$/.test(np.age.trim())) return toast("Age must be a whole number of years");
       if (np.age.trim() && Number(np.age) > 130) return toast("Check the age");
@@ -902,7 +903,7 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
   }
 
   const newMode = !isBlock && !picked && !!np;
-  const phoneBad = np ? phoneProblem(np.code, np.phone) : null;
+  const phoneBad = np && np.phone.trim() ? phoneProblem(np.code, np.phone) : null;
   const setN = (k: keyof NewPatient) => (v: string) => setNp(x => (x ? { ...x, [k]: v } : x));
   return (
     <Modal open={!!slot} onClose={onClose} title={isBlock ? `Add ${typeLabel(f.type).toLowerCase()}` : newMode ? "New patient and appointment" : "Book an appointment"}
@@ -923,16 +924,16 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
           {newMode ? (
             <div className="space-y-3 rounded-xl border border-line p-3">
               <Field label="Name"><Input value={np!.name} onChange={e => setN("name")(e.target.value)} placeholder="First and last name" autoComplete="off" autoFocus /></Field>
-              <Field label="Mobile number">
+              <Field label="Mobile number (optional)">
                 <div className="flex gap-2">
                   <CountryCodeSelect value={np!.code} onChange={setN("code")} className="w-27 shrink-0" />
                   <Input type="tel" inputMode="tel" value={np!.phone} onChange={e => setN("phone")(e.target.value.replace(/[^\d\s()+/.-]/g, ""))} onBlur={() => setPhoneSeen(true)} placeholder="69 123 456" autoComplete="off" aria-invalid={phoneSeen && !!phoneBad} className={`min-w-0 flex-1 ${phoneSeen && phoneBad ? "border-red-500!" : ""}`} />
                 </div>
                 {phoneSeen && phoneBad && <p role="alert" className="mt-1 text-xs text-red-600">{phoneBad}</p>}
               </Field>
-              <div className="grid grid-cols-[110px_1fr] gap-3">
-                <Field label="Age"><Input inputMode="numeric" value={np!.age} onChange={e => setN("age")(e.target.value.replace(/\D/g, "").slice(0, 3))} placeholder="Years" autoComplete="off" /></Field>
-                <Field label="Location"><Input value={np!.place} onChange={e => setN("place")(e.target.value)} placeholder="Town or city, e.g. Budva" autoComplete="off" /></Field>
+              <div className="grid grid-cols-[130px_1fr] gap-3">
+                <Field label="Age (optional)"><Input inputMode="numeric" value={np!.age} onChange={e => setN("age")(e.target.value.replace(/\D/g, "").slice(0, 3))} placeholder="Years" autoComplete="off" /></Field>
+                <Field label="Location (optional)"><Input value={np!.place} onChange={e => setN("place")(e.target.value)} placeholder="Town or city, e.g. Budva" autoComplete="off" /></Field>
               </div>
               <button type="button" onClick={() => setNp(null)} className="text-sm font-medium text-brand hover:underline">Search for an existing patient instead</button>
             </div>

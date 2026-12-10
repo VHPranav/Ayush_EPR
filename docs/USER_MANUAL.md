@@ -47,7 +47,7 @@ alcohol or drugs needs the details. A problem is shown in red under the question
 
 **Appointments**: Calendar view (click a day in Month view, or a free slot in Week or Day view, to book with a doctor or a therapist; click an appointment for details; each card shows its time, patient, type, doctor and reason, and where several share a time, **Show N more** lists them all). Past days and times can be booked too, e.g. to record a visit that already took place: you are asked to confirm first, and the audit log marks it as backdated or List view (book for
 the open patient). **Book an appointment** (top of the calendar) opens the booking window on the next free time. In the booking window, **New patient** registers
-a patient who is not yet in the EPR with only **Name**, **Mobile number**, **Age** and **Location** (town or city) and books
+a patient who is not yet in the EPR with only a **Name** (required) and, if known, **Mobile number**, **Age** and **Location** (town or city) and books
 the slot in one step; you are warned first if the name or number may already be registered. The mobile number is checked
 as you type (a Montenegrin mobile has 8 digits and starts with 6, e.g. 69 123 456; other countries 6 to 13 digits).
 If the time is already taken (the doctor already has a patient then, the same patient is already booked then, or, with
@@ -98,8 +98,8 @@ date); click a group to see only those invoices, click a patient to open their b
 
 - **Initial exam** and **Doctor**: assessments, diagnosis and plan. Saved records are signed and cannot be silently
   changed; corrections are made as amendments with a reason (Visits & corrections).
-  - The Doctor page has an optional **Differential diagnosis** box under **Diagnosis / assessment**. Integrated
-    Clinical Correlation has one **Findings** box (modern and Ayurveda findings are not separated; older records that
+  - The Doctor page has an optional **Differential diagnosis** box under **Diagnosis / assessment**. **Clinical
+    Correlation** has one **Findings** box and an **Impression** box (modern and Ayurveda findings are not separated; older records that
     had two boxes open with both texts in it).
   - **Ayurveda Assessment**: Prakriti, Vikriti, Agni, Ama, **Koshta**, **Ojas**, **Nidra**, **Dhatu** and **Srotas**,
     and the **Ashtavidha Pariksha** as eight boxes (Nadi, Mutra, Mala, Jihwa, Shabda, Sparsha, Drik, Akriti).

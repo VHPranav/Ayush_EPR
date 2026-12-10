@@ -60,7 +60,7 @@ function toPayload(f: Form) {
 export default function DoctorPage() {
   return (
     <>
-      <PageHead title="Doctor — Complete Clinical Record" subtitle="Clinical assessment + clinician-authored integrated correlation." />
+      <PageHead title="Doctor — Complete Clinical Record" subtitle="Clinical assessment + clinician-authored correlation." />
       <RequirePatient><Record /></RequirePatient>
     </>
   );
@@ -177,11 +177,11 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
         </Grid>
       </Card>}
 
-      <Card title="Integrated Clinical Correlation" aside={<Pill>Clinician authored</Pill>}>
+      <Card title="Clinical Correlation" aside={<Pill>Clinician authored</Pill>}>
         <AreaField className={NOTE_BOX} label="Findings" value={f.find} onChange={set("find")} />
         <AreaField className={NOTE_BOX} label="Correlation" value={f.corr} onChange={set("corr")} />
         <Grid cols={2}>
-          <AreaField className={NOTE_BOX} label="Integrated impression" value={f.impression} onChange={set("impression")} />
+          <AreaField className={NOTE_BOX} label="Impression" value={f.impression} onChange={set("impression")} />
           <AreaField className={NOTE_BOX} label="Goals / safety / monitoring" value={f.goals} onChange={set("goals")} />
         </Grid>
       </Card>
@@ -245,7 +245,7 @@ function PreviousAssessments() {
         <details key={r.record_id} className="border-b border-line py-2 last:border-0">
           <summary className="cursor-pointer text-sm"><b>{fmtDateTime(r.created_at)}</b>{r.author_name ? ` · ${r.author_name}` : ""}{r.payload?.modernDiagnosis ? ` — ${r.payload.modernDiagnosis}` : ""}</summary>
           <dl className="m-0 mt-2 grid grid-cols-1 gap-x-6 gap-y-1 text-sm text-ink-2 md:grid-cols-2">
-            {([["Chief complaints", r.payload?.chiefComplaints], ["History of Present Illness (HPI)", r.payload?.hpi], ["Diagnosis / assessment", r.payload?.modernDiagnosis], ["Differential diagnosis", r.payload?.differentialDiagnosis], ["Prakriti", r.payload?.prakriti], ["Agni", r.payload?.agni], ["Ama", r.payload?.ama], ["Ayurvedic diagnosis", r.payload?.ayurvedaDiagnosis], ["Integrated impression", r.payload?.integratedImpression], ["Goals / safety", r.payload?.goalsSafety]] as const)
+            {([["Chief complaints", r.payload?.chiefComplaints], ["History of Present Illness (HPI)", r.payload?.hpi], ["Diagnosis / assessment", r.payload?.modernDiagnosis], ["Differential diagnosis", r.payload?.differentialDiagnosis], ["Prakriti", r.payload?.prakriti], ["Agni", r.payload?.agni], ["Ama", r.payload?.ama], ["Ayurvedic diagnosis", r.payload?.ayurvedaDiagnosis], ["Impression", r.payload?.integratedImpression], ["Goals / safety", r.payload?.goalsSafety]] as const)
               .filter(([, v]) => v).map(([k, v]) => <div key={k}><dt className="inline font-medium text-ink">{k}: </dt><dd className="inline">{v}</dd></div>)}
           </dl>
         </details>
