@@ -17,8 +17,8 @@ in the audit log under your name, so never share your login.
 - **Patients** (Front desk) lists today's and recent patients; **New patient** registers one.
 - An opened patient appears as a tab at the top; you can keep several open and switch between them. The patient card on
   the right shows age, contacts, **red flags** (red box) and **allergies**. Always check them.
-- Patient pages: Record, Initial exam, Doctor, Prescription, Treatments, Billing, Documents and, under **More**,
-  Progress & reviews, Red flags & privacy, Clinical modules, Timeline, Discharge, Visits & corrections.
+- Patient pages: Record, Initial exam, Doctor, Prescription, Treatments, Billing, Documents, Clinical history summary and, under **More**,
+  Ayurveda assessment, Treatment plan, Progress & reviews, Red flags & privacy, Clinical modules, Timeline, Discharge, Visits & corrections.
 - If you leave a form unsaved and switch patient, the EPR asks first. Unsaved text is not kept.
 - **Duplicate patients** (Front desk): if the same person was registered twice, open Duplicate patients. Possible
   duplicates (same phone, same email, or same name and date of birth) are listed; or pick the two records yourself.
@@ -98,22 +98,52 @@ date); click a group to see only those invoices, click a patient to open their b
 
 - **Initial exam** and **Doctor**: assessments, diagnosis and plan. Saved records are signed and cannot be silently
   changed; corrections are made as amendments with a reason (Visits & corrections).
+  - The **Clinical history summary** tab (next to Documents) shows the patient's active allergies, current medicines
+    (the latest Initial exam's *Existing medicines* and the *Medication Reconciliation* list) and the latest vitals (from
+    Clinical Modules or a doctor's assessment, with date and who recorded them). Below that it shows the full history:
+    **Complaint and medical history** (every doctor assessment: complaints, HPI, past and family history, diagnosis,
+    findings, impression), **Initial exam history** (every initial exam with its medicines, diet and notes) and a
+    **Vitals history** table. The newest entry is open; older ones open on click. It only shows; each part has a link
+    to the page where it is edited.
   - The Doctor page has an optional **Differential diagnosis** box under **Diagnosis / assessment**. **Clinical
     Correlation** has one **Findings** box and an **Impression** box (modern and Ayurveda findings are not separated; older records that
     had two boxes open with both texts in it).
-  - **Ayurveda Assessment**: Prakriti, Vikriti, Agni, Ama, **Koshta**, **Ojas**, **Nidra**, **Dhatu** and **Srotas**,
-    and the **Ashtavidha Pariksha** as eight boxes (Nadi, Mutra, Mala, Jihwa, Shabda, Sparsha, Drik, Akriti).
-    **Ashtavidha notes** keeps anything else (older assessments written as one text show there). All of them show in
-    the Patient record. At the clinic's request this card is hidden on the Doctor page; answers saved earlier are kept.
+  - **Ayurveda assessment** (under **More**): the Ayurvedic assessment. Prakriti, Vikriti, Agni, Ama, **Koshta**, **Ojas**,
+    **Nidra**, **Dhatu** and **Srotas**, and the **Ashtavidha Pariksha** as eight boxes (Nadi, Mutra, Mala, Jihwa,
+    Shabda, Sparsha, Drik, Akriti) with **Examination notes** and an **Ayurvedic diagnosis / assessment**. Press
+    **Sign and save Ayurveda assessment**; each save is a new signed record and earlier ones are listed below. If the
+    patient has no Ayurveda assessment yet, the form starts from the Ayurveda part of their latest doctor assessment.
+    Saved assessments also show in the Patient record (filter **Ayurveda**) and in the Clinical history summary. The
+    Doctor page itself no longer shows these fields (clinic's request).
+- **Treatment plan** (under **More**): the plan made from the assessment. The top card shows the newest **Doctor's
+  assessment** (diagnosis) and **Ayurveda assessment** (Prakriti, Vikriti, Ayurvedic diagnosis); the plan is linked to
+  them when saved. Add therapies under **Panchakarma**, **Yoga** and **Physiotherapy**: the therapy box suggests the
+  Treatment Master therapies of that category and fills in their usual frequency and duration (a name can also be
+  typed). Then **Diet**, **Lifestyle**, **Goals**, a **Review date** and the **Status** (Active, On hold, Completed).
+  Press **Sign and save treatment plan**; each save is a new signed version and earlier plans are listed below. Plans
+  show in the Patient record (filter **Treatment plans**) and in the Clinical history summary. For therapies to be
+  suggested, give them the category Panchakarma, Yoga or Physiotherapy in the Treatment Master.
 - **Clinical documents** (on the Doctor page and on Documents): make a **Consultation report** or a **Treatment
   plan** (the Ayurveda assessment is hidden at the clinic's request) as a PDF on the clinic letterhead, in English or Montenegrin. The content comes
-  from the patient's latest saved assessment, initial exam, vitals, allergies, prescription, programmes and next
-  appointment, so save the assessment first. Add optional extra notes, press **Preview** to check it, then **Create and
+  from the patient's latest saved assessment, Ayurveda assessment, treatment plan, initial exam, vitals, allergies,
+  prescription, programmes and next appointment, so save the assessment first. The Ayurveda diagnosis comes from the
+  **Ayurveda assessment** page (older doctor assessments are used when there is none). When a **Treatment plan** has
+  been saved, the Treatment plan PDF is made from it: the diagnosis and Prakriti it was based on, goals, Panchakarma,
+  Yoga, Physiotherapy, medicines, diet, lifestyle and review date (without a saved plan it is made as before, from the
+  prescription and exam). Add optional extra notes, press **Preview** to check it, then **Create and
   save to Documents**: it is filed under the patient's Documents as a REPORT with today's date and opens on screen.
   Empty sections are left out. Doctors can change the title, opening and closing text of each document under **Edit
   templates**; the letterhead is the one under Prescription settings. Therapists can preview but not save.
 - **Prescription**: medicines and therapies. The pharmacy sees it for dispensing; it can be printed.
-- **Treatments** (formerly Therapy sessions): record each session given.
+- **Treatments** (formerly Therapy sessions): record each session given. Each session has a **Session type**: Panchakarma,
+  Yoga, Physiotherapy or Other. It is filled in from the therapy's Treatment Master category (or the therapist's role) and
+  can be changed. A **Yoga** session also records asanas, pranayama, meditation / relaxation, modifications and home
+  practice. A **Physiotherapy** session records body region, pain before and after (0–10), range of motion, techniques,
+  exercises, home exercise programme and functional progress. Sessions saved before this have no type and keep all
+  their notes. Above Previous sessions, buttons show only one type (All, Yoga, Physiotherapy…). A physiotherapy
+  session's pain before and after also go to **Progress & reviews** as "Pain (NRS 0–10)" scores (before / after a
+  session), so they appear on the pain chart. Completed sessions with their type and fields also show in the **Patient
+  record** and in **Clinical history summary** ("Treatment sessions").
 - **Retreats & programmes** (on Treatments): enrol the patient in a programme, which books all its sessions.
   While it runs, the doctor presses **Doctor review**: the therapies still to come are listed; record the tolerance
   (good, fair, poor), the progress, and a decision — **Continue as planned**, **Modify the programme** (stop a therapy,
@@ -175,6 +205,14 @@ The **Dashboard** shows today's appointments, red flags, reviews due, open invoi
 Administrators also see when the **last backup** was written (green when within a day; details in System health).
 **Reports** (managers, finance, medical director): appointments and attendance, sessions, new patients, revenue,
 programme sales, therapist and room use, outcomes — for any period up to a year, printable.
+**Clinician utilisation** shows each doctor: appointments booked with them (attended, no-show, cancelled, upcoming),
+hours booked against the hours available (their weekly hours from the online booking set-up, else 8 h days Mon–Sat,
+less all-day leave), and the assessments, Ayurveda assessments, initial exams, treatment plans and prescriptions they
+wrote for this location's patients. **Therapist utilisation** also splits each therapist's completed sessions by
+session type (Panchakarma, Yoga, Physio, Other) and shows the average physiotherapy pain before → after.
+**Programme completion** lists each programme running in the period: enrolments active, completed, stopped by the
+doctor and cancelled; completion (completed out of those that ended, i.e. completed or stopped); sessions done of
+those booked, missed sessions and attendance.
 
 ## 8. Locations and departments (administrators)
 

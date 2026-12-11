@@ -9,13 +9,10 @@ import { INTAKE_FIELDS } from "@/lib/intake-form";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import type { ClinicalPayload, ClinicalRecord, Patient } from "@/lib/types";
-import { ASHTAVIDHA, KOSHTA, NIDRA, OJAS } from "@/lib/ayurveda";
+import { AGNI, AMA, ASHTAVIDHA, KOSHTA, NIDRA, OJAS, PRAKRITI } from "@/lib/ayurveda";
 import { AreaField, Button, Card, Empty, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, ViewOnly } from "@/components/ui";
 import { ClinicalDocumentsCard } from "@/components/clinical-documents";
 
-const PRAKRITI = ["Vata", "Pitta", "Kapha", "Vata-Pitta", "Pitta-Kapha", "Vata-Kapha", "Tridoshic"];
-const AGNI = ["Sama", "Manda", "Tikshna", "Vishama"];
-const AMA = ["Present", "Absent", "Uncertain"];
 const VITALS = [["bp", "BP"], ["pulse", "Pulse"], ["temp", "Temperature"], ["spo2", "SpO₂"], ["height", "Height"], ["weight", "Weight"], ["bmi", "BMI"], ["rr", "Respiratory rate"]] as const;
 /** Big, comfortable boxes for typing clinical text; in Chrome/Edge they also grow with what is typed. */
 const NOTE_BOX = "min-h-[170px] max-h-[520px] text-[15px] leading-relaxed [field-sizing:content]";

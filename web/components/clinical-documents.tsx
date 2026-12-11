@@ -16,7 +16,7 @@ import { AreaField, Button, Card, Empty, Field, Modal, Pill, TextField, Textarea
 const KINDS = [
   ["CONSULTATION_REPORT", "Consultation report", "Complaints, history, vitals, findings, diagnosis, medicines and follow-up."],
   ["AYURVEDA_ASSESSMENT", "Ayurveda assessment", "Prakriti, Vikriti, Agni, Ama, Ashtavidha pariksha, findings and diagnosis."],
-  ["TREATMENT_PLAN", "Treatment plan", "Diagnosis, goals, programmes, therapies, medicines, diet and follow-up."],
+  ["TREATMENT_PLAN", "Treatment plan", "From the saved treatment plan: diagnosis, Prakriti, goals, Panchakarma, Yoga, Physiotherapy, medicines, diet, lifestyle and review."],
 ] as const;
 type Kind = (typeof KINDS)[number][0];
 /** The documents offered. The Ayurveda assessment is hidden at the clinic's request; its template is still kept
@@ -80,7 +80,7 @@ export function ClinicalDocumentsCard({ showSaved = false, onSaved }: { showSave
   const reports = (saved.data ?? []).filter(d => d.document_type === "REPORT").slice(0, 6);
   return (
     <Card title="Clinical documents" aside={can("templates.write") ? <Button onClick={() => setEditing(true)}><Settings2 size={16} /> Edit templates</Button> : undefined}>
-      <p className="mt-0 text-sm text-muted">Made from this patient&apos;s latest saved assessment, exam, vitals, allergies, prescription and programmes. Save the assessment first so the document is up to date.</p>
+      <p className="mt-0 text-sm text-muted">Made from this patient&apos;s latest saved assessment, Ayurveda assessment, treatment plan, exam, vitals, allergies, prescription and programmes. Save the assessment first so the document is up to date.</p>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {SHOWN.map(([k, name, hint]) => (
           <button key={k} type="button" onClick={() => setKind(k)} aria-pressed={kind === k}

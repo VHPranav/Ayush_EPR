@@ -1,7 +1,7 @@
 // Clinical documents generated from the electronic record: a consultation report, an Ayurveda assessment and a
 // treatment plan, in English or Montenegrin. The content is taken from the patient's latest signed records
-// (integrated assessment, initial exam, vitals, active allergies, latest prescription, active programmes and the
-// next appointment); the title, opening and closing text come from editable templates (app_settings key
+// (integrated assessment, Ayurveda assessment, treatment plan, initial exam, vitals, active allergies, latest
+// prescription, active programmes and the next appointment); the title, opening and closing text come from editable templates (app_settings key
 // 'document_templates'). "Create" renders the PDF and files it under the patient's documents (type REPORT);
 // "Preview" only returns the PDF. The letterhead is the one set under Prescription settings.
 import crypto from 'node:crypto';
@@ -51,6 +51,7 @@ const L = {
     parts: { nadi: 'Nadi (pulse)', mutra: 'Mutra (urine)', mala: 'Mala (stool)', jihwa: 'Jihwa (tongue)', shabda: 'Shabda (voice)', sparsha: 'Sparsha (touch)', drik: 'Drik (eyes)', akriti: 'Akriti (build)' },
     sexes: { M: 'Male', F: 'Female', MALE: 'Male', FEMALE: 'Female' },
     until: 'until', liquids: 'Liquids',
+    panchakarma: 'Panchakarma', yoga: 'Yoga', physio: 'Physiotherapy', review: 'Review date',
   },
   me: {
     patient: 'Pacijent', uhid: 'Broj pacijenta', dob: 'Datum rođenja', sex: 'Pol', date: 'Datum', notes: 'Dodatne napomene',
@@ -67,6 +68,7 @@ const L = {
     parts: { nadi: 'Nadi (puls)', mutra: 'Mutra (urin)', mala: 'Mala (stolica)', jihwa: 'Jihwa (jezik)', shabda: 'Shabda (glas)', sparsha: 'Sparsha (dodir)', drik: 'Drik (oči)', akriti: 'Akriti (građa)' },
     sexes: { M: 'Muški', F: 'Ženski', MALE: 'Muški', FEMALE: 'Ženski' },
     until: 'do', liquids: 'Tečnosti',
+    panchakarma: 'Panchakarma', yoga: 'Joga', physio: 'Fizioterapija', review: 'Datum kontrole',
   },
 };
 
@@ -97,6 +99,9 @@ export async function collectSources(db, patientId) {
       WHERE cr.patient_id=$1 AND cr.section=$2 AND NOT EXISTS (SELECT 1 FROM clinical_records n WHERE n.amended_from=cr.record_id)
       ORDER BY cr.created_at DESC LIMIT 1`, [patientId, section])).rows[0] ?? null;
   const assessment = await latest('INTEGRATED_CLINICAL_ASSESSMENT');
+  // Since Dec 2026 the Ayurveda assessment and the treatment plan are records of their own (patient > More).
+  const ayurveda = await latest('AYURVEDA_ASSESSMENT');
+  const plan = await latest('TREATMENT_PLAN');
   const exam = await latest('INITIAL_EXAM');
   const vitals = await latest('VITALS');
   const allergies = (await db.query(
@@ -115,7 +120,7 @@ export async function collectSources(db, patientId) {
     `SELECT a.appointment_id,to_char(a.appointment_at,'YYYY-MM-DD HH24:MI') AS at,a.type,u.display_name AS provider FROM appointments a
       LEFT JOIN users u ON u.user_id=a.provider_user WHERE a.patient_id=$1 AND a.status='SCHEDULED' AND a.appointment_at>now()
       ORDER BY a.appointment_at LIMIT 1`, [patientId])).rows[0] ?? null;
-  return { patient, assessment, exam, vitals, allergies, rx, medicines, treatments, programmes, next };
+  return { patient, assessment, ayurveda, plan, exam, vitals, allergies, rx, medicines, treatments, programmes, next };
 }
 
 /** Builds the document as a title plus a list of sections: { heading, rows?: [label,value][], text?, table? }. */
@@ -123,6 +128,9 @@ export function buildContent(kind, lang, src, notes) {
   const l = L[lang];
   const a = src.assessment?.payload ?? {};
   const e = src.exam?.payload ?? {};
+  // Ayurveda fields: the Ayurveda assessment record when there is one, else those kept in older doctor assessments.
+  const ay = src.ayurveda?.payload ?? a;
+  const plan = src.plan?.payload ?? null;
   const v = { ...(src.vitals?.payload ?? {}), ...(a.vitals ?? {}) };
   const sections = [];
   const para = (heading, value) => { const t = txt(value); if (t) sections.push({ heading, text: t }); };
@@ -141,7 +149,7 @@ export function buildContent(kind, lang, src, notes) {
     return [head, txt(t.instructions), txt(t.precautions)].filter(Boolean).join('\n   ');
   }).join('\n');
   const followUp = src.next ? `${fmtDay(src.next.at.slice(0, 10))} ${src.next.at.slice(11)}${src.next.type ? ` · ${src.next.type}` : ''}${src.next.provider ? ` · ${src.next.provider}` : ''}` : '';
-  const diagnosis = [a.modernDiagnosis, a.ayurvedaDiagnosis].some(txt)
+  const diagnosis = [a.modernDiagnosis, ay.ayurvedaDiagnosis].some(txt)
     ? null : txt(e.diagnosis) || txt(src.rx?.diagnosis);
 
   if (kind === 'CONSULTATION_REPORT') {
@@ -156,25 +164,47 @@ export function buildContent(kind, lang, src, notes) {
     para(l.findings, a.findings);
     para(l.modernFindings, a.modernFindings);
     para(l.ayurvedaFindings, a.ayurvedaFindings);
-    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.ayurvedaDiagnosis, a.ayurvedaDiagnosis], [l.diagnosis, diagnosis], [l.differential, a.differentialDiagnosis]]);
+    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.ayurvedaDiagnosis, ay.ayurvedaDiagnosis], [l.diagnosis, diagnosis], [l.differential, a.differentialDiagnosis]]);
     para(l.impression, a.integratedImpression);
     medicineTable();
     para(l.therapies, therapyText());
     para(l.diet, src.rx?.diet || e.diet);
     para(l.followUp, followUp);
   } else if (kind === 'AYURVEDA_ASSESSMENT') {
-    rows(l.constitution, Object.entries(l.ayur).map(([k, name]) => [name, a[k]]));
-    const parts = a.ashtavidhaParts ?? {};
+    rows(l.constitution, Object.entries(l.ayur).map(([k, name]) => [name, ay[k]]));
+    const parts = ay.ashtavidhaParts ?? {};
     rows(l.ashtavidha, Object.entries(l.parts).map(([k, name]) => [name, parts[k]]));
-    para(l.ashtavidha, Object.values(parts).some(txt) ? '' : a.ashtavidha);
+    para(l.ashtavidha, Object.values(parts).some(txt) ? '' : ay.ashtavidha);
     para(l.findings, a.findings);
     para(l.ayurvedaFindings, a.ayurvedaFindings);
-    rows(l.diagnosis, [[l.ayurvedaDiagnosis, a.ayurvedaDiagnosis], [l.modernDiagnosis, a.modernDiagnosis], [l.diagnosis, diagnosis]]);
+    rows(l.diagnosis, [[l.ayurvedaDiagnosis, ay.ayurvedaDiagnosis], [l.modernDiagnosis, a.modernDiagnosis], [l.diagnosis, diagnosis]]);
     para(l.correlation, a.correlation);
     para(l.differential, a.differentialDiagnosis);
     para(l.impression, a.integratedImpression);
+  } else if (plan) {
+    // A saved treatment plan: printed with the assessment it was based on, copied into the plan when it was saved.
+    const b = plan.basedOn ?? {};
+    const items = list => (Array.isArray(list) ? list : []).filter(i => txt(i?.name)).map(i => {
+      const head = [txt(i.name), [txt(i.frequency), txt(i.duration)].filter(Boolean).join(', ')].filter(Boolean).join(' — ');
+      return txt(i.notes) ? `${head}\n   ${txt(i.notes)}` : head;
+    }).join('\n');
+    rows(l.diagnosis, [[l.modernDiagnosis, b.diagnosis || a.modernDiagnosis], [l.ayurvedaDiagnosis, b.ayurvedaDiagnosis || ay.ayurvedaDiagnosis], [l.diagnosis, diagnosis]]);
+    rows(l.constitution, [[l.ayur.prakriti, b.prakriti], [l.ayur.vikriti, b.vikriti]]);
+    para(l.goals, plan.goals || a.goalsSafety);
+    para(l.panchakarma, items(plan.panchakarma));
+    para(l.yoga, items(plan.yoga));
+    para(l.physio, items(plan.physio));
+    // No therapies in the plan itself: print those of the latest prescription, as before.
+    if (![plan.panchakarma, plan.yoga, plan.physio].some(x => items(x))) para(l.therapies, therapyText());
+    para(l.programmes, src.programmes.map(p => `${p.name} — ${fmtDay(p.start_date)} ${l.until} ${fmtDay(p.end_date)}`).join('\n'));
+    medicineTable();
+    para(l.diet, plan.diet || src.rx?.diet || e.diet);
+    para(l.lifestyle, plan.lifestyle);
+    para(l.review, plan.reviewDate ? fmtDay(plan.reviewDate) : '');
+    para(l.allergies, allergyText);
+    para(l.followUp, followUp);
   } else {
-    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.ayurvedaDiagnosis, a.ayurvedaDiagnosis], [l.diagnosis, diagnosis]]);
+    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.ayurvedaDiagnosis, ay.ayurvedaDiagnosis], [l.diagnosis, diagnosis]]);
     para(l.goals, a.goalsSafety);
     para(l.programmes, src.programmes.map(p => `${p.name} — ${fmtDay(p.start_date)} ${l.until} ${fmtDay(p.end_date)}`).join('\n'));
     para(l.therapies, therapyText());
@@ -190,8 +220,8 @@ export function buildContent(kind, lang, src, notes) {
 
 /** Which records a kind needs before it can be generated; returns an error message or null. */
 export function missingSource(kind, src) {
-  if (kind === 'AYURVEDA_ASSESSMENT' && !src.assessment) return 'An Ayurveda assessment needs a saved integrated clinical assessment for this patient';
-  if (kind === 'TREATMENT_PLAN' && !src.assessment && !src.exam && !src.rx && !src.programmes.length) return 'A treatment plan needs an assessment, exam, prescription or programme for this patient';
+  if (kind === 'AYURVEDA_ASSESSMENT' && !src.assessment && !src.ayurveda) return 'An Ayurveda assessment needs a saved Ayurveda or clinical assessment for this patient';
+  if (kind === 'TREATMENT_PLAN' && !src.plan && !src.assessment && !src.exam && !src.rx && !src.programmes.length) return 'A treatment plan needs an assessment, exam, prescription or programme for this patient';
   if (kind === 'CONSULTATION_REPORT' && !src.assessment && !src.exam) return 'A consultation report needs a saved exam or clinical assessment for this patient';
   return null;
 }
@@ -358,7 +388,7 @@ export function registerClinicalDocuments({ app, pool, auth, audit, storageDir }
     const pdf = await renderClinicalPdf({ lang, template, letterhead, patient: src.patient, sections, doctor: req.auth.display_name || req.auth.username, createdAt });
     const fileName = `${b.kind.toLowerCase().replace(/_/g, '-')}_${src.patient.uhid.replace(/[^\w.-]+/g, '-')}_${createdAt.toISOString().slice(0, 10)}${lang === 'me' ? '_me' : ''}.pdf`;
     const sourceIds = {
-      assessment: src.assessment?.record_id ?? null, exam: src.exam?.record_id ?? null, vitals: src.vitals?.record_id ?? null,
+      assessment: src.assessment?.record_id ?? null, ayurveda: src.ayurveda?.record_id ?? null, plan: src.plan?.record_id ?? null, exam: src.exam?.record_id ?? null, vitals: src.vitals?.record_id ?? null,
       prescription: src.rx?.prescription_id ?? null, programmes: src.programmes.map(p => p.enrolment_id), appointment: src.next?.appointment_id ?? null,
     };
 

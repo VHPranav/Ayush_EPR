@@ -3,6 +3,7 @@
 import { PERMISSIONS, requirePerm } from './permissions.js';
 import { transactional } from './transaction.js';
 import { departmentFrom } from './departments.js';
+import { sessionDetails } from './validation.js';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -207,15 +208,41 @@ export function registerTherapyRooms({ app, pool, auth, audit }) {
     const cols = { preAssessment: 'pre_assessment', procedureNotes: 'procedure_notes', materials: 'materials', tolerance: 'tolerance', adverseEvent: 'adverse_event', postAssessment: 'post_assessment', response: 'response' };
     const value = k => (has(k) ? text(b[k]) : cur[cols[k]]);
     if (next.status === 'COMPLETED' && !value('procedureNotes')) return res.status(400).json({ error: 'Describe the procedure that was done' });
+    // Type and details: changed only when sent; a new type without details keeps no details from the old type.
+    const kind = has('sessionType') || has('details')
+      ? sessionDetails(has('sessionType') ? b.sessionType : cur.session_type, has('details') ? b.details : (has('sessionType') && b.sessionType !== cur.session_type ? null : cur.details))
+      : { type: cur.session_type, details: cur.details };
+    if (kind.error) return res.status(400).json({ error: kind.error });
     const problem = await checkBooking(c, { ...next, excludeId: cur.id, locationId: cur.location_id });
     if (problem) return res.status(409).json({ error: problem });
     const r = (await c.query(
       `UPDATE treatment_sessions SET session_date=$1,start_time=$2,end_time=$3,room_id=$4,therapist_id=$5,status=$6,
          pre_assessment=$7,procedure_notes=$8,materials=$9,tolerance=$10,adverse_event=$11,post_assessment=$12,response=$13,
-         practitioner_id=CASE WHEN $6='COMPLETED' THEN $14::uuid ELSE practitioner_id END
+         practitioner_id=CASE WHEN $6='COMPLETED' THEN $14::uuid ELSE practitioner_id END,
+         session_type=$16, details=$17
        WHERE id=$15 RETURNING *`,
-      [next.sessionDate, next.startTime, next.endTime, next.roomId, next.therapistId, next.status, ...notes.map(value), req.auth.user_id, cur.id])).rows[0];
+      [next.sessionDate, next.startTime, next.endTime, next.roomId, next.therapistId, next.status, ...notes.map(value), req.auth.user_id, cur.id, kind.type, kind.details])).rows[0];
+    await syncSessionPain(c, r, req.auth.user_id);
     await audit(req, 'UPDATE_TREATMENT_SESSION', 'treatment_sessions', r.id, r.patient_id, { status: r.status });
     res.json(r);
   }));
+}
+
+// A physiotherapy session's pain before / after (0-10) also goes to the patient's Progress as "Pain (NRS 0–10)" scores
+// (timepoint BEFORE / AFTER, linked to the session), so it is charted with the other outcome scores. The scores are
+// written again whenever the session is saved; only completed physiotherapy sessions have them.
+const SESSION_PAIN_NOTE = 'From physiotherapy session';
+export async function syncSessionPain(c, session, userId) {
+  await c.query('DELETE FROM outcomes WHERE session_id=$1 AND narrative=$2', [session.id, SESSION_PAIN_NOTE]);
+  if (session.status !== 'COMPLETED' || session.session_type !== 'PHYSIOTHERAPY' || !session.details) return;
+  const scale = (await c.query(`SELECT * FROM assessment_scales WHERE domain='Pain' AND name LIKE 'Pain (NRS%' ORDER BY active DESC, sort_order LIMIT 1`)).rows[0];
+  if (!scale) return;
+  for (const [key, timepoint] of [['painBefore', 'BEFORE'], ['painAfter', 'AFTER']]) {
+    const score = session.details[key];
+    if (score === undefined || score === null) continue;
+    await c.query(
+      `INSERT INTO outcomes(patient_id,assessment_date,domain,scale_name,score,unit,narrative,assessor_id,scale_id,timepoint,patient_reported,session_id)
+       SELECT $1::uuid,session_date,$3::text,$4::text,$5::numeric,$6::text,$7::text,$8::uuid,$9::uuid,$10::text,$11::boolean,id FROM treatment_sessions WHERE id=$2`,
+      [session.patient_id, session.id, scale.domain, scale.name, score, scale.unit, SESSION_PAIN_NOTE, userId, scale.scale_id, timepoint, scale.patient_reported]);
+  }
 }

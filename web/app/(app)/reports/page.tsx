@@ -10,7 +10,22 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { Button, Card, Empty, Field, Input, PageHead, Pill, StatCard, Table, Td, ViewOnly } from "@/components/ui";
 
-interface Utilisation { name: string; done: number; missed?: number; hours: number; utilisation: number | null; leave_days?: number; closed_days?: number }
+interface Utilisation {
+  name: string; done: number; missed?: number; hours: number; utilisation: number | null; leave_days?: number; closed_days?: number;
+  /** Therapists only: completed sessions by type, and the average physiotherapy pain before / after. */
+  panchakarma?: number; yoga?: number; physio?: number; other?: number; pain_before?: number | null; pain_after?: number | null; pain_sessions?: number;
+}
+/** One doctor / clinician: appointments booked with them and the clinical records they wrote in the period. */
+interface Clinician {
+  user_id: string; name: string; total: number; attended: number; no_show: number; cancelled: number; scheduled: number; attendanceRate: number | null;
+  hours: number; available: number; availableFrom: "weekly hours" | "standard"; utilisation: number | null;
+  assessments: number; exams: number; ayurveda: number; plans: number; prescriptions: number;
+}
+/** One programme's enrolments running in the period: how they ended and how many of their sessions were attended. */
+interface ProgrammeCompletion {
+  name: string; enrolments: number; active: number; completed: number; stopped: number; cancelled: number;
+  sessions_done: number; sessions_missed: number; sessions_total: number; completionRate: number | null; attendanceRate: number | null;
+}
 interface Kpis {
   from: string; to: string; workingDays: number; hoursPerDay: number;
   appointments: { total: number; attended: number; noShow: number; cancelled: number; scheduled: number; attendanceRate: number | null };
@@ -18,10 +33,12 @@ interface Kpis {
   newPatients: number;
   days: { date: string; appointments: number; sessions: number; patients: number }[];
   revenue: { invoiced: number; received: number };
-  programmes: { sales: { name: string; sold: number; revenue: number }[]; sold: number; revenue: number; running: number; completed: number; cancelled: number; stopped?: number; active: number; sessionsDone: number; sessionsMissed: number; sessionsTotal: number; attendanceRate: number | null };
+  programmes: { sales: { name: string; sold: number; revenue: number }[]; sold: number; revenue: number; running: number; completed: number; cancelled: number; stopped?: number; active: number; sessionsDone: number; sessionsMissed: number; sessionsTotal: number; attendanceRate: number | null;
+    byProgramme?: ProgrammeCompletion[] };
   pharmacy: { prescriptions: number; units: number; value: number; invoiced: number };
   outstanding: { invoices: number; owed: number; overdue: number };
   therapists: Utilisation[];
+  clinicians?: Clinician[];
   rooms: Utilisation[];
   outcomes: { name: string; unit: string | null; higher_is_better: boolean | null; patients: number; avg_change: number; improved: number; unchanged: number; worse: number }[];
 }
@@ -68,7 +85,12 @@ export default function ReportsPage() {
         [`Outstanding (${d.outstanding.invoices} open, ${d.outstanding.overdue} overdue)`, d.outstanding.owed],
       ] },
       { heading: "Programme sales", head: ["Programme", "Sold", "Revenue"], rows: d.programmes.sales.map(p => [p.name, String(p.sold), p.revenue]) },
-      { heading: `Therapist utilisation (${d.hoursPerDay} h days, Mon–Sat, less leave)`, head: ["Therapist", "Sessions done", "Missed", "Hours booked", "Utilisation"], rows: d.therapists.map(t => [t.name, String(t.done), String(t.missed ?? 0), String(t.hours), pct(t.utilisation)]) },
+      { heading: "Programme completion (programmes running in the period)", head: ["Programme", "Running", "Active", "Completed", "Stopped", "Cancelled", "Completion", "Sessions done / missed / booked", "Attendance"],
+        rows: (d.programmes.byProgramme ?? []).map(p => [p.name, String(p.enrolments), String(p.active), String(p.completed), String(p.stopped), String(p.cancelled), pct(p.completionRate), `${p.sessions_done} / ${p.sessions_missed} / ${p.sessions_total}`, pct(p.attendanceRate)]) },
+      { heading: "Clinician utilisation", head: ["Clinician", "Appointments", "Attended", "No-show", "Cancelled", "Hours booked / available", "Utilisation", "Assessments", "Initial exams", "Prescriptions"],
+        rows: (d.clinicians ?? []).map(c => [c.name, String(c.total), `${c.attended} (${pct(c.attendanceRate)})`, String(c.no_show), String(c.cancelled), `${c.hours} / ${c.available}`, pct(c.utilisation), String(c.assessments + c.ayurveda), String(c.exams), String(c.prescriptions)]) },
+      { heading: `Therapist utilisation (${d.hoursPerDay} h days, Mon–Sat, less leave)`, head: ["Therapist", "Sessions done", "Missed", "Hours booked", "Utilisation", "Panchakarma / Yoga / Physio / Other", "Physio pain before → after"],
+        rows: d.therapists.map(t => [t.name, String(t.done), String(t.missed ?? 0), String(t.hours), pct(t.utilisation), `${t.panchakarma ?? 0} / ${t.yoga ?? 0} / ${t.physio ?? 0} / ${t.other ?? 0}`, painText(t)]) },
       { heading: "Room utilisation", head: ["Room", "Sessions done", "Hours booked", "Utilisation"], rows: d.rooms.map(r => [r.name, String(r.done), String(r.hours), pct(r.utilisation)]) },
       { heading: "Outcomes (baseline → latest score in the period)", head: ["Scale", "Patients", "Improved", "Unchanged", "Worse", "Average change"], rows: d.outcomes.map(o => [o.name, String(o.patients), String(o.improved), String(o.unchanged), String(o.worse), `${o.avg_change > 0 ? "+" : ""}${o.avg_change}${o.unit ? ` ${o.unit}` : ""}`]) },
       { heading: "Daily attendance", head: ["Date", "Appointments", "Sessions done", "Patients seen"], rows: d.days.filter(x => x.appointments || x.sessions || x.patients).map(x => [fmtDate(x.date), String(x.appointments), String(x.sessions), String(x.patients)]) },
@@ -115,9 +137,13 @@ function Report({ d }: { d: Kpis }) {
         <AttendanceChart days={d.days} />
       </Card>
 
+      <Card title="Clinician utilisation" aside={<span className="text-xs text-muted">Appointments with each doctor; hours from their weekly hours, else {d.hoursPerDay} h days, Mon–Sat, less leave</span>}>
+        <ClinicianTable rows={d.clinicians ?? []} />
+      </Card>
+
       <div className="grid grid-cols-1 gap-x-5 xl:grid-cols-2 xl:items-start">
         <Card title="Therapist utilisation" aside={<span className="text-xs text-muted">{d.hoursPerDay} h days, Mon–Sat, less leave</span>}>
-          <UtilisationTable rows={d.therapists} label="Therapist" empty="No sessions with a therapist in this period." />
+          <UtilisationTable rows={d.therapists} label="Therapist" empty="No sessions with a therapist in this period." byType />
         </Card>
         <Card title="Room utilisation" aside={<span className="text-xs text-muted">{d.workingDays} working days</span>}>
           <UtilisationTable rows={d.rooms} label="Room" empty="No rooms set up at this location." />
@@ -153,27 +179,86 @@ function Report({ d }: { d: Kpis }) {
           )}
         </Card>
       </div>
+
+      <Card title="Programme completion" aside={<span className="text-xs text-muted">Programmes running in the period · completion = completed of those that ended (completed or stopped)</span>}>
+        <ProgrammeCompletionTable rows={d.programmes.byProgramme ?? []} />
+      </Card>
     </>
   );
 }
 
-function UtilisationTable({ rows, label, empty }: { rows: Utilisation[]; label: string; empty: string }) {
+function ProgrammeCompletionTable({ rows }: { rows: ProgrammeCompletion[] }) {
+  if (!rows.length) return <Empty>No programmes running in this period.</Empty>;
+  return (
+    <Table head={["Programme", "Running", "Active", "Completed", "Stopped", "Cancelled", "Completion", "Sessions", "Attendance"]}>
+      {rows.map(p => (
+        <tr key={p.name}>
+          <Td>{p.name}</Td>
+          <Td>{p.enrolments}</Td>
+          <Td>{p.active}</Td>
+          <Td>{p.completed}</Td>
+          <Td>{p.stopped}</Td>
+          <Td>{p.cancelled}</Td>
+          <Td><UtilBar value={p.completionRate} /></Td>
+          <Td>{p.sessions_done} of {p.sessions_total}{p.sessions_missed ? <span className="block text-xs text-muted">{p.sessions_missed} missed</span> : null}</Td>
+          <Td>{pct(p.attendanceRate)}</Td>
+        </tr>
+      ))}
+    </Table>
+  );
+}
+
+const painText = (t: Utilisation) => (t.pain_sessions ? `${t.pain_before} → ${t.pain_after} (${plural(t.pain_sessions, "session")})` : "—");
+const TYPES = [["panchakarma", "Panchakarma"], ["yoga", "Yoga"], ["physio", "Physio"], ["other", "Other"]] as const;
+
+function UtilisationTable({ rows, label, empty, byType }: { rows: Utilisation[]; label: string; empty: string; byType?: boolean }) {
   if (!rows.length) return <Empty>{empty}</Empty>;
   return (
     <Table head={[label, "Done", "Hours booked", "Utilisation"]}>
       {rows.map(r => (
         <tr key={r.name}>
           <Td>{r.name}{(r.leave_days ?? r.closed_days) ? <span className="block text-xs text-muted">{r.leave_days ? `${r.leave_days} day(s) leave` : `${r.closed_days} day(s) closed`}</span> : null}</Td>
-          <Td>{r.done}{r.missed ? <span className="text-xs text-muted"> · {r.missed} missed</span> : null}</Td>
-          <Td>{r.hours}</Td>
           <Td>
-            <span className="flex items-center gap-2">
-              <span className="h-2 w-24 rounded-full bg-hover" aria-hidden><span className="block h-2 rounded-full bg-brand" style={{ width: `${Math.min(100, r.utilisation ?? 0)}%` }} /></span>
-              <span className="text-sm">{pct(r.utilisation)}</span>
-            </span>
+            {r.done}{r.missed ? <span className="text-xs text-muted"> · {r.missed} missed</span> : null}
+            {byType && r.done > 0 && <span className="block text-xs text-muted">{TYPES.filter(([k]) => r[k]).map(([k, l]) => `${l} ${r[k]}`).join(" · ")}</span>}
+            {byType && !!r.pain_sessions && <span className="block text-xs text-muted" title="Average pain (0–10) in physiotherapy sessions">Pain {painText(r)}</span>}
           </Td>
+          <Td>{r.hours}</Td>
+          <Td><UtilBar value={r.utilisation} /></Td>
         </tr>
       ))}
+    </Table>
+  );
+}
+
+function UtilBar({ value }: { value: number | null }) {
+  return (
+    <span className="flex items-center gap-2">
+      <span className="h-2 w-24 rounded-full bg-hover" aria-hidden><span className="block h-2 rounded-full bg-brand" style={{ width: `${Math.min(100, value ?? 0)}%` }} /></span>
+      <span className="text-sm">{pct(value)}</span>
+    </span>
+  );
+}
+
+function ClinicianTable({ rows }: { rows: Clinician[] }) {
+  if (!rows.length) return <Empty>No appointments or clinical records by a doctor in this period.</Empty>;
+  return (
+    <Table head={["Clinician", "Appointments", "No-show", "Cancelled", "Hours booked", "Utilisation", "Clinical records", "Prescriptions"]}>
+      {rows.map(c => {
+        const records = [[c.assessments, "assessment"], [c.ayurveda, "Ayurveda assessment"], [c.exams, "initial exam"], [c.plans, "treatment plan"]] as const;
+        return (
+          <tr key={c.user_id}>
+            <Td>{c.name}</Td>
+            <Td>{c.total}<span className="block text-xs text-muted">{c.attended} attended{c.attendanceRate === null ? "" : ` (${c.attendanceRate}%)`}{c.scheduled ? ` · ${c.scheduled} upcoming` : ""}</span></Td>
+            <Td>{c.no_show}</Td>
+            <Td>{c.cancelled}</Td>
+            <Td>{c.hours}<span className="block text-xs text-muted">of {c.available} h {c.availableFrom === "weekly hours" ? "(weekly hours)" : ""}</span></Td>
+            <Td><UtilBar value={c.utilisation} /></Td>
+            <Td>{records.some(([n]) => n) ? records.filter(([n]) => n).map(([n, w]) => <span key={w} className="block text-sm">{plural(n, w)}</span>) : "—"}</Td>
+            <Td>{c.prescriptions}</Td>
+          </tr>
+        );
+      })}
     </Table>
   );
 }

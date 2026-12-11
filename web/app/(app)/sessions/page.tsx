@@ -8,12 +8,13 @@ import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { usePatientData } from "@/lib/use-patient-data";
-import type { Programme, ProgrammeEnrolment, ProgrammeRemaining, ProgrammeReview, StaffMember, TreatmentRoom, TreatmentSession } from "@/lib/types";
+import type { Programme, ProgrammeEnrolment, ProgrammeRemaining, ProgrammeReview, StaffMember, TreatmentMaster, TreatmentRoom, TreatmentSession } from "@/lib/types";
+import { SESSION_FIELDS, SESSION_TYPES, detailRows, detailsForm, detailsPayload, detailsProblem, guessSessionType, sessionTypeLabel, type SessionDetails, type SessionType } from "@/lib/session-types";
 import { AreaField, Button, Card, DataList, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, Field, Input, Select, ViewOnly } from "@/components/ui";
 
 const blank = {
   prescriptionTreatmentId: "", sessionDate: "", startTime: "", endTime: "", status: "COMPLETED", roomId: "", therapistId: "", preAssessment: "", procedureNotes: "", materials: "",
-  tolerance: "", adverseEvent: "", response: "", postAssessment: "",
+  tolerance: "", adverseEvent: "", response: "", postAssessment: "", sessionType: "",
 };
 
 export default function SessionsPage() {
@@ -26,7 +27,7 @@ export default function SessionsPage() {
 }
 
 function Sessions() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const toast = useToast();
   const { patient } = usePatient();
   const { data, loading, error, post, reload } = usePatientData<TreatmentSession[]>("treatment-sessions");
@@ -34,6 +35,9 @@ function Sessions() {
   const { data: rooms } = useFetch<TreatmentRoom[]>(canWrite ? "/api/rooms" : null);
   const { data: therapists } = useFetch<StaffMember[]>(canWrite ? "/api/therapists" : null);
   const [f, setF] = useState(blank);
+  // The type-specific fields (yoga, physiotherapy) of the session being written.
+  const [details, setDetails] = useState<SessionDetails>({});
+  const { data: master } = useFetch<TreatmentMaster[]>(canWrite && can("treatments.read") ? "/api/treatment-master" : null);
   // A planned session being recorded as done (or changed): saved onto that session instead of adding a new one.
   const [editing, setEditing] = useState<TreatmentSession | null>(null);
   // Bumped when a session changes, so the programme progress is counted again.
@@ -46,6 +50,17 @@ function Sessions() {
     return () => clearTimeout(t);
   }, []);
   const prescribed = (patient!.prescriptions ?? []).filter(rx => rx.status !== "CANCELLED").flatMap(rx => (rx.treatments ?? []).map(t => ({ ...t, rx: rx.prescription_no })));
+  const categoryOf = (name: string | null | undefined) => master?.find(m => m.name.toLowerCase() === (name ?? "").trim().toLowerCase())?.category ?? null;
+  const roles = user?.roles ?? [];
+  // A new session's type follows the chosen therapy's category (or the user's therapist role) until it is picked by hand.
+  const [typeTouched, setTypeTouched] = useState(false);
+  // Previous sessions shown: all, or one session type.
+  const [listType, setListType] = useState("");
+  const typesInList = SESSION_TYPES.filter(t => (data ?? []).some(x => (x.session_type ?? "OTHER") === t.value));
+  const listed = data && listType ? data.filter(x => (x.session_type ?? "OTHER") === listType) : data;
+  const chosenName = prescribed.find(t => t.row_id === f.prescriptionTreatmentId)?.treatment_name;
+  const sessionType = f.sessionType || (typeTouched ? "" : guessSessionType(categoryOf(chosenName), roles));
+  const fields = SESSION_FIELDS[sessionType as SessionType] ?? [];
 
   function startRecording(x: TreatmentSession) {
     setEditing(x);
@@ -53,13 +68,18 @@ function Sessions() {
       ...blank, prescriptionTreatmentId: x.prescription_treatment_id ?? "", sessionDate: x.session_date.slice(0, 10), startTime: x.start_time?.slice(0, 5) ?? "", endTime: x.end_time?.slice(0, 5) ?? "",
       status: "COMPLETED", roomId: x.room_id ?? "", therapistId: x.therapist_id ?? "", preAssessment: x.pre_assessment ?? "", procedureNotes: x.procedure_notes ?? "",
       materials: x.materials ?? "", tolerance: x.tolerance ?? "", adverseEvent: x.adverse_event ?? "", response: x.response ?? "", postAssessment: x.post_assessment ?? "",
+      sessionType: x.session_type ?? guessSessionType(categoryOf(x.treatment_name), roles),
     });
+    setDetails(detailsForm(x.details));
+    setTypeTouched(!!x.session_type);
     setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }
 
   function stopEditing() {
     setEditing(null);
     setF(s => ({ ...blank, sessionDate: s.sessionDate }));
+    setDetails({});
+    setTypeTouched(false);
   }
 
   async function markMissed(x: TreatmentSession) {
@@ -92,7 +112,10 @@ function Sessions() {
     if (f.status === "COMPLETED" && !f.procedureNotes.trim()) return toast("Describe the procedure that was done");
     if (f.startTime && f.endTime && f.endTime <= f.startTime) return toast("The end time must be after the start time");
     if ((f.roomId || f.therapistId) && f.status !== "CANCELLED" && (!f.startTime || !f.endTime)) return toast("Give a start and end time to book a room or therapist");
-    const body = { ...f, prescriptionTreatmentId: f.prescriptionTreatmentId || null, roomId: f.roomId || null, therapistId: f.therapistId || null };
+    const problem = detailsProblem(sessionType, details);
+    if (problem) return toast(problem);
+    const body = { ...f, prescriptionTreatmentId: f.prescriptionTreatmentId || null, roomId: f.roomId || null, therapistId: f.therapistId || null,
+      sessionType: sessionType || null, details: f.status === "PLANNED" ? null : detailsPayload(sessionType, details) };
     if (editing) {
       try {
         const { prescriptionTreatmentId: _ignored, ...changes } = body;
@@ -107,7 +130,10 @@ function Sessions() {
       }
       return;
     }
-    if (await post(body, f.status === "PLANNED" ? "Session booked" : "Treatment session saved")) setF({ ...blank, sessionDate: f.sessionDate, prescriptionTreatmentId: f.prescriptionTreatmentId, roomId: f.roomId, therapistId: f.therapistId });
+    if (await post(body, f.status === "PLANNED" ? "Session booked" : "Treatment session saved")) {
+      setF({ ...blank, sessionDate: f.sessionDate, prescriptionTreatmentId: f.prescriptionTreatmentId, roomId: f.roomId, therapistId: f.therapistId, sessionType: f.sessionType });
+      setDetails({});
+    }
   }
 
   return (
@@ -129,12 +155,21 @@ function Sessions() {
       )}
 
       <Card title="Previous sessions" aside={can("appointments.read") ? <Link href="/therapy-schedule" className="text-sm font-medium text-brand hover:underline">Room schedule</Link> : undefined}>
-        <DataList items={data} loading={loading} error={error} empty="No therapy sessions yet." render={x => (
+        {typesInList.length > 1 && (
+          <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Show sessions of type">
+            {[{ value: "", label: "All" }, ...typesInList].map(t => (
+              <button key={t.value} type="button" aria-pressed={listType === t.value} onClick={() => setListType(t.value)}
+                className={`rounded-lg px-3 py-1.5 text-sm font-medium ${listType === t.value ? "bg-brand text-white" : "bg-subtle text-ink-2 hover:bg-hover"}`}>{t.label}</button>
+            ))}
+          </div>
+        )}
+        <DataList items={listed} loading={loading} error={error} empty={listType ? `No ${sessionTypeLabel(listType)} sessions.` : "No therapy sessions yet."} render={x => (
           <div key={x.id} className="border-b border-line py-3 last:border-0">
             <div className="flex flex-wrap items-center gap-2">
               <b>{fmtDate(x.session_date)}</b>
               {(x.start_time || x.end_time) && <span className="text-sm text-muted">{[x.start_time, x.end_time].map(t => t?.slice(0, 5)).filter(Boolean).join("–")}</span>}
               <Pill tone={x.status === "COMPLETED" ? "green" : x.status === "CANCELLED" ? "gray" : x.status === "MISSED" ? "red" : "amber"}>{x.status}</Pill>
+              {x.session_type && <Pill tone="gray">{sessionTypeLabel(x.session_type)}</Pill>}
               {x.treatment_name && <Pill tone="sky">{x.treatment_name}</Pill>}
               {x.programme_name && <Pill tone="lavender">{x.programme_name}</Pill>}
               {x.room_name && <span className="text-sm text-ink-2">· {x.room_name}</span>}
@@ -150,8 +185,8 @@ function Sessions() {
             </div>
             {x.adverse_event && <div role="alert" className="mt-2 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger"><b>Adverse event:</b> {x.adverse_event}</div>}
             <dl className="m-0 mt-2 grid grid-cols-1 gap-x-6 gap-y-1 text-sm text-ink-2 md:grid-cols-2">
-              {([["Procedure", x.procedure_notes], ["Before", x.pre_assessment], ["After", x.post_assessment], ["Tolerance", x.tolerance], ["Response", x.response], ["Materials", x.materials]] as const)
-                .filter(([, v]) => v).map(([k, v]) => <div key={k}><dt className="inline font-medium text-ink">{k}: </dt><dd className="inline">{v}</dd></div>)}
+              {([["Procedure", x.procedure_notes], ...detailRows(x.session_type, x.details), ["Before", x.pre_assessment], ["After", x.post_assessment], ["Tolerance", x.tolerance], ["Response", x.response], ["Materials", x.materials]] as [string, string | null | undefined][])
+                .filter(([, v]) => v).map(([k, v]) => <div key={k}><dt className="inline font-medium text-ink">{k}: </dt><dd className="inline whitespace-pre-line">{v}</dd></div>)}
             </dl>
           </div>
         )} />
@@ -174,7 +209,13 @@ function Sessions() {
             <TextField label="End time" type="time" value={f.endTime} onChange={set("endTime")} />
             <SelectField label="Status" value={f.status} onChange={set("status")} options={editing ? ["COMPLETED", "PLANNED"] : ["COMPLETED", "PLANNED", "CANCELLED"]} />
           </Grid>
-          <Grid cols={2}>
+          <Grid cols={3}>
+            <Field label="Session type">
+              <Select aria-label="Session type" value={sessionType} onChange={e => { setTypeTouched(true); set("sessionType")(e.target.value); }}>
+                <option value="">Not chosen</option>
+                {SESSION_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+              </Select>
+            </Field>
             <Field label="Treatment room">
               <Select aria-label="Treatment room" value={f.roomId} onChange={e => set("roomId")(e.target.value)}>
                 <option value="">No room</option>
@@ -192,6 +233,17 @@ function Sessions() {
           {f.status !== "PLANNED" && <>
             <AreaField label="Assessment before" value={f.preAssessment} onChange={set("preAssessment")} />
             <AreaField label="Procedure / therapy done*" value={f.procedureNotes} onChange={set("procedureNotes")} />
+            {fields.length > 0 && (
+              <fieldset className="mb-3 rounded-xl border border-line px-4 pb-1 pt-2">
+                <legend className="px-1 text-sm font-semibold text-ink">{sessionTypeLabel(sessionType)} details</legend>
+                <Grid cols={2}>
+                  {fields.map(d => d.kind === "area"
+                    ? <AreaField key={d.key} label={d.label} value={details[d.key] ?? ""} onChange={v => setDetails(s => ({ ...s, [d.key]: v }))} placeholder={d.placeholder} rows={2} />
+                    : <TextField key={d.key} label={d.label} value={details[d.key] ?? ""} onChange={v => setDetails(s => ({ ...s, [d.key]: v }))} placeholder={d.placeholder}
+                        {...(d.kind === "pain" ? { type: "number", min: 0, max: 10, step: 1, inputMode: "numeric" as const } : {})} />)}
+                </Grid>
+              </fieldset>
+            )}
             <AreaField label="Materials / products used" value={f.materials} onChange={set("materials")} />
             <Grid cols={3}>
               <TextField label="Tolerance" value={f.tolerance} onChange={set("tolerance")} />

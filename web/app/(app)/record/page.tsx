@@ -3,12 +3,14 @@
 // entry below it in full: clinical notes, doctor's assessments, prescriptions and therapy sessions.
 // Read-only: each entry links to its own page for writing and corrections.
 import Link from "next/link";
+import { detailRows, sessionTypeLabel } from "@/lib/session-types";
 import { useState, type ReactNode } from "react";
-import { FileText, Leaf, MessageSquareText, NotebookPen, Pencil, Stethoscope, type LucideIcon } from "lucide-react";
+import { FileText, Flower2, Leaf, ListChecks, MessageSquareText, NotebookPen, Pencil, Stethoscope, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtDateTime } from "@/lib/format";
-import { ayurvedaRows } from "@/lib/ayurveda";
+import { AYURVEDA_SECTION, ayurvedaRows, ayurvedaSummaryRows } from "@/lib/ayurveda";
 import { usePatient } from "@/lib/patient";
+import { TREATMENT_PLAN_SECTION, planRows } from "@/lib/treatment-plan";
 import { medicineSentence, treatmentSentence } from "@/lib/prescription-text";
 import { usePatientData } from "@/lib/use-patient-data";
 import type { ClinicalRecord, Prescription, TreatmentSession } from "@/lib/types";
@@ -23,11 +25,13 @@ export default function RecordPage() {
   );
 }
 
-type Kind = "note" | "doctor" | "rx" | "session";
+type Kind = "note" | "doctor" | "ayurveda" | "plan" | "rx" | "session";
 interface Entry { key: string; at: string; kind: Kind; node: ReactNode }
 const KIND: Record<Kind, { label: string; one: string; icon: LucideIcon; href: string }> = {
   note: { label: "Clinical notes", one: "Clinical note", icon: MessageSquareText, href: "/notes" },
   doctor: { label: "Doctor", one: "Doctor's assessment", icon: Stethoscope, href: "/doctor" },
+  ayurveda: { label: "Ayurveda", one: "Ayurveda assessment", icon: Flower2, href: "/ayurveda" },
+  plan: { label: "Treatment plans", one: "Treatment plan", icon: ListChecks, href: "/treatment-plan" },
   rx: { label: "Prescriptions", one: "Prescription", icon: FileText, href: "/prescription" },
   session: { label: "Treatments", one: "Treatment", icon: Leaf, href: "/sessions" },
 };
@@ -46,7 +50,7 @@ function Record() {
   const { patient } = usePatient();
   const { can } = useAuth();
   const sessions = usePatientData<TreatmentSession[]>("treatment-sessions");
-  const [show, setShow] = useState<Set<Kind>>(() => new Set(["note", "doctor", "rx", "session"]));
+  const [show, setShow] = useState<Set<Kind>>(() => new Set(["note", "doctor", "ayurveda", "plan", "rx", "session"]));
   const [newestFirst, setNewestFirst] = useState(false);
   const records = patient!.clinicalRecords;
   const exam = current(records, "INITIAL_EXAM")[0];
@@ -54,6 +58,8 @@ function Record() {
   const entries: Entry[] = [
     ...current(records, "NOTE").map(r => ({ key: r.record_id, at: r.created_at, kind: "note" as const, node: <NoteEntry r={r} /> })),
     ...current(records, "INTEGRATED_CLINICAL_ASSESSMENT").map(r => ({ key: r.record_id, at: r.created_at, kind: "doctor" as const, node: <DoctorEntry r={r} /> })),
+    ...current(records, AYURVEDA_SECTION).map(r => ({ key: r.record_id, at: r.created_at, kind: "ayurveda" as const, node: <AyurvedaEntry r={r} /> })),
+    ...current(records, TREATMENT_PLAN_SECTION).map(r => ({ key: r.record_id, at: r.created_at, kind: "plan" as const, node: <PlanEntry r={r} /> })),
     ...(can("prescriptions.read") ? patient!.prescriptions ?? [] : []).map(rx => ({ key: rx.prescription_id, at: rx.prescribed_at, kind: "rx" as const, node: <RxEntry rx={rx} /> })),
     ...(sessions.data ?? []).map(s => ({ key: s.id, at: `${s.session_date.slice(0, 10)}T${s.start_time?.slice(0, 5) ?? "12:00"}`, kind: "session" as const, node: <SessionEntry s={s} /> })),
   ].filter(e => show.has(e.kind)).sort((a, b) => (newestFirst ? -1 : 1) * (new Date(a.at).getTime() - new Date(b.at).getTime()));
@@ -193,6 +199,22 @@ function NoteEntry({ r }: { r: ClinicalRecord }) {
   );
 }
 
+function PlanEntry({ r }: { r: ClinicalRecord }) {
+  return (
+    <EntryCard kind="plan" at={r.created_at} by={r.author_name} tags={r.signed_at ? <Pill>Signed</Pill> : undefined}>
+      <Rows rows={planRows(r.payload)} />
+    </EntryCard>
+  );
+}
+
+function AyurvedaEntry({ r }: { r: ClinicalRecord }) {
+  return (
+    <EntryCard kind="ayurveda" at={r.created_at} by={r.author_name} tags={r.signed_at ? <Pill>Signed</Pill> : undefined}>
+      <Rows rows={ayurvedaSummaryRows(r)} />
+    </EntryCard>
+  );
+}
+
 function DoctorEntry({ r }: { r: ClinicalRecord }) {
   const p = r.payload ?? {};
   const v = p.vitals ?? {};
@@ -247,10 +269,11 @@ function SessionEntry({ s }: { s: TreatmentSession }) {
     <EntryCard kind="session" at={s.session_date.slice(0, 10)} by={s.practitioner_name} tags={<>
       {time && <span className="text-sm text-muted">{time}</span>}
       <Pill tone={s.status === "COMPLETED" ? "green" : s.status === "CANCELLED" ? "gray" : "amber"}>{s.status === "COMPLETED" ? "Completed" : s.status === "CANCELLED" ? "Cancelled" : "Planned"}</Pill>
+      {s.session_type && <Pill tone="gray">{sessionTypeLabel(s.session_type)}</Pill>}
       {s.treatment_name && <Pill tone="sky">{s.treatment_name}</Pill>}
     </>}>
       {s.adverse_event && <div role="alert" className="mb-3 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger"><b>Adverse event:</b> {s.adverse_event}</div>}
-      <Rows rows={[["Procedure / therapy done", s.procedure_notes], ["Materials / products used", s.materials], ["Assessment before", s.pre_assessment], ["Assessment after", s.post_assessment], ["Tolerance", s.tolerance], ["Response", s.response]]} />
+      <Rows rows={[["Procedure / therapy done", s.procedure_notes], ...detailRows(s.session_type, s.details), ["Materials / products used", s.materials], ["Assessment before", s.pre_assessment], ["Assessment after", s.post_assessment], ["Tolerance", s.tolerance], ["Response", s.response]]} />
     </EntryCard>
   );
 }

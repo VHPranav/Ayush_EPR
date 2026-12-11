@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   BookOpenText, MapPin, CalendarDays, CalendarRange, ClipboardList, DoorOpen, FileCheck2, FileSpreadsheet, FileText, FlaskConical, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
-  LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, Wallet, TrendingUp, ChartColumn, ShieldAlert, Activity, type LucideIcon,
+  LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, Wallet, TrendingUp, ChartColumn, ShieldAlert, Activity, HeartPulse, Flower2, type LucideIcon,
   GitMerge, Armchair,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -47,8 +47,11 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { href: "/exam", label: "Initial exam", icon: NotebookPen, perm: "clinical.read" },
       { href: "/notes", label: "Clinical notes", icon: MessageSquareText, perm: "clinical.read" },
       { href: "/doctor", label: "Doctor", icon: Stethoscope, perm: "clinical.read" },
+      { href: "/ayurveda", label: "Ayurveda assessment", icon: Flower2, perm: "clinical.read" },
+      { href: "/treatment-plan", label: "Treatment plan", icon: ListChecks, perm: "clinical.read" },
       { href: "/prescription", label: "Prescription", icon: FileText, perm: "prescriptions.read" },
       { href: "/timeline", label: "Timeline", icon: History, perm: "clinical.read" },
+      { href: "/clinical-history", label: "Clinical history summary", icon: HeartPulse, perm: "clinical.read" },
       { href: "/clinical", label: "Clinical Modules", icon: ClipboardList, perm: "clinical.read" },
       { href: "/sessions", label: "Treatments", icon: Leaf, perm: "clinical.read" },
       { href: "/progress", label: "Progress & reviews", icon: TrendingUp, perm: "clinical.read" },

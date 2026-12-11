@@ -7,7 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpenText, CalendarDays, ChevronDown, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
-  NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, TrendingUp, ShieldAlert, type LucideIcon,
+  NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, TrendingUp, ShieldAlert, HeartPulse, Flower2, ListChecks, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDateEU } from "@/lib/format";
@@ -30,12 +30,15 @@ const MODULES: { href: string; label: string; icon: LucideIcon; perm: Perm; more
   { href: "/record", label: "Record", icon: BookOpenText, perm: "clinical.read" },
   { href: "/exam", label: "Initial exam", icon: NotebookPen, perm: "clinical.read" },
   { href: "/doctor", label: "Doctor", icon: Stethoscope, perm: "clinical.read" },
+  { href: "/ayurveda", label: "Ayurveda assessment", icon: Flower2, perm: "clinical.read", more: true },
+  { href: "/treatment-plan", label: "Treatment plan", icon: ListChecks, perm: "clinical.read", more: true },
   { href: "/prescription", label: "Prescription", icon: FileText, perm: "prescriptions.read" },
   { href: "/sessions", label: "Treatments", icon: Leaf, perm: "clinical.read" },
   { href: "/progress", label: "Progress & reviews", icon: TrendingUp, perm: "clinical.read", more: true },
   { href: "/safety", label: "Red flags & privacy", icon: ShieldAlert, perm: "patients.view", more: true },
   { href: "/billing", label: "Billing", icon: Receipt, perm: "billing.read" },
   { href: "/documents", label: "Documents", icon: FolderOpen, perm: "documents.read" },
+  { href: "/clinical-history", label: "Clinical history summary", icon: HeartPulse, perm: "clinical.read" },
   { href: "/clinical", label: "Clinical modules", icon: ClipboardList, perm: "clinical.read", more: true },
   { href: "/timeline", label: "Timeline", icon: History, perm: "clinical.read", more: true },
   { href: "/discharge", label: "Discharge", icon: FileCheck2, perm: "clinical.read", more: true },
@@ -365,6 +368,8 @@ function patientHistory(p: Patient): HistoryItem[] {
     else if (r.section === "INITIAL_EXAM") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Initial exam", detail: r.author_name, status: { label: "Completed", tone: "done" }, href: "/exam" });
     // What the patient filled in on the tablet: the answers are at the top of the Doctor page.
     else if (r.section === "INTAKE_FORM") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Intake form (tablet)", detail: String((r.payload as Record<string, unknown> | null)?.diagnosis || "") || "Filled in by the patient", status: { label: "Received", tone: "done" }, href: "/doctor" });
+    else if (r.section === "TREATMENT_PLAN") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Treatment plan", detail: String((r.payload as Record<string, unknown> | null)?.status || "") || r.author_name, status: { label: "Signed", tone: "done" }, href: "/treatment-plan" });
+    else if (r.section === "AYURVEDA_ASSESSMENT") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Ayurveda assessment", detail: String((r.payload as Record<string, unknown> | null)?.prakriti || "") || r.author_name, status: { label: "Signed", tone: "done" }, href: "/ayurveda" });
     else if (r.section === "INTEGRATED_CLINICAL_ASSESSMENT") items.push({ key: `r${r.record_id}`, at: r.created_at, title: "Doctor's assessment", detail: r.author_name, status: r.signed_at ? { label: "Signed", tone: "done" } : undefined, href: "/doctor" });
   }
   return items.sort((x, y) => +new Date(y.at) - +new Date(x.at));

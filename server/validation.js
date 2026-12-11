@@ -24,3 +24,35 @@ export const requiredText = (...fields) => (req, res, next) => {
   }
   next();
 };
+
+// Treatment session kinds and the fields each kind records in treatment_sessions.details.
+export const SESSION_TYPES = ['PANCHAKARMA', 'YOGA', 'PHYSIOTHERAPY', 'OTHER'];
+export const SESSION_DETAIL_FIELDS = {
+  YOGA: ['asanas', 'pranayama', 'meditation', 'modifications', 'homePractice'],
+  PHYSIOTHERAPY: ['bodyRegion', 'painBefore', 'painAfter', 'rangeOfMotion', 'techniques', 'exercises', 'homeProgramme', 'functionalProgress'],
+};
+const PAIN_FIELDS = ['painBefore', 'painAfter'];
+
+// Checks a session's type and details. Returns { error } or { type, details } ready to store; details keep only the
+// fields of that type, text trimmed and pain scores as whole numbers 0-10.
+export function sessionDetails(typeValue, detailsValue) {
+  const type = missing(typeValue) ? null : typeValue;
+  if (type !== null && !SESSION_TYPES.includes(type)) return { error: 'Invalid session type' };
+  if (detailsValue !== undefined && detailsValue !== null && (typeof detailsValue !== 'object' || Array.isArray(detailsValue)))
+    return { error: 'Session details are not valid' };
+  const fields = SESSION_DETAIL_FIELDS[type] ?? [];
+  const out = {};
+  for (const key of fields) {
+    const v = detailsValue?.[key];
+    if (missing(v)) continue;
+    if (PAIN_FIELDS.includes(key)) {
+      const n = Number(v);
+      if (!finiteNumber(v) || !Number.isInteger(n) || n < 0 || n > 10) return { error: 'Pain must be a whole number from 0 to 10' };
+      out[key] = n;
+    } else {
+      if (typeof v !== 'string') return { error: 'Session details are not valid' };
+      if (v.trim()) out[key] = v.trim().slice(0, 4000);
+    }
+  }
+  return { type, details: Object.keys(out).length ? out : null };
+}
