@@ -16,6 +16,8 @@ import { prescriptionSettings } from './prescription-settings.js';
 
 export const DOC_KINDS = ['CONSULTATION_REPORT', 'AYURVEDA_ASSESSMENT', 'TREATMENT_PLAN'];
 const LANGS = ['en', 'me'];
+/** Kinds with an editable template: the generated documents plus the discharge summary (printed in the browser). */
+export const TEMPLATE_KINDS = [...DOC_KINDS, 'DISCHARGE_SUMMARY'];
 const TEMPLATE_KEYS = ['title', 'intro', 'closing'];
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
@@ -27,6 +29,10 @@ export const DEFAULT_TEMPLATES = {
   AYURVEDA_ASSESSMENT: {
     en: { title: 'AYURVEDA ASSESSMENT', intro: 'Ayurvedic assessment of the patient\'s constitution and present state, based on the examination at our centre.', closing: '' },
     me: { title: 'AJURVEDSKA PROCJENA', intro: 'Ajurvedska procjena konstitucije i trenutnog stanja pacijenta, na osnovu pregleda u našem centru.', closing: '' },
+  },
+  DISCHARGE_SUMMARY: {
+    en: { title: 'DISCHARGE SUMMARY', intro: 'The patient was treated at our centre. The course of treatment and the advice on discharge are summarised below.', closing: 'Please contact us if the symptoms return or if you have any questions.' },
+    me: { title: 'OTPUSNA LISTA', intro: 'Pacijent je liječen u našem centru. Tok liječenja i savjeti pri otpustu navedeni su u nastavku.', closing: 'Javite nam se ako se simptomi vrate ili ako imate bilo kakvih pitanja.' },
   },
   TREATMENT_PLAN: {
     en: { title: 'TREATMENT PLAN', intro: 'The treatment plan agreed with the patient is set out below.', closing: 'The plan will be reviewed at each follow-up and adjusted to the patient\'s progress.' },
@@ -72,10 +78,56 @@ const L = {
   },
 };
 
+// Letter templates (referral, certificates…), each with a subject and body in English and Montenegrin. The body may
+// use placeholders that the Letters screen fills from the record: see LETTER_PLACEHOLDERS.
+export const LETTER_PLACEHOLDERS = ['patient_name', 'dob', 'uhid', 'sex', 'date', 'doctor', 'diagnosis', 'recipient'];
+export const DEFAULT_LETTER_TEMPLATES = [
+  { id: 'referral', name: 'Referral letter',
+    en: { subject: 'Referral: {patient_name}', body: 'Dear colleague,\n\nI am referring {patient_name} (born {dob}, patient no. {uhid}), who has been under our care at the Ayush Ayurveda and Yoga Therapy Centre.\n\nDiagnosis: {diagnosis}\n\nReason for referral:\n\nTreatment so far:\n\nI would be grateful for your assessment and advice.\n\nKind regards,\n{doctor}' },
+    me: { subject: 'Uput: {patient_name}', body: 'Poštovani kolega,\n\nUpućujem pacijenta {patient_name} (rođen/a {dob}, broj pacijenta {uhid}), koji je liječen u Ayush centru za ajurvedu i jogu.\n\nDijagnoza: {diagnosis}\n\nRazlog upućivanja:\n\nDosadašnje liječenje:\n\nBio bih zahvalan na Vašoj procjeni i savjetu.\n\nSrdačan pozdrav,\n{doctor}' } },
+  { id: 'medical-certificate', name: 'Medical certificate',
+    en: { subject: 'Medical certificate', body: 'This is to certify that {patient_name}, born {dob}, was examined at our centre on {date}.\n\nDiagnosis: {diagnosis}\n\nFindings and recommendation:\n\n{doctor}' },
+    me: { subject: 'Ljekarsko uvjerenje', body: 'Ovim se potvrđuje da je {patient_name}, rođen/a {dob}, pregledan/a u našem centru dana {date}.\n\nDijagnoza: {diagnosis}\n\nNalaz i preporuka:\n\n{doctor}' } },
+  { id: 'fitness-for-work', name: 'Sick leave / fitness for work',
+    en: { subject: 'Sick leave / fitness for work', body: '{patient_name}, born {dob}, is under treatment at our centre.\n\nIn my opinion the patient is unfit for work from ________ to ________ / fit to return to work from ________.\n\nRestrictions or advice:\n\n{doctor}' },
+    me: { subject: 'Bolovanje / radna sposobnost', body: '{patient_name}, rođen/a {dob}, je na liječenju u našem centru.\n\nPo mom mišljenju pacijent je nesposoban za rad od ________ do ________ / sposoban za povratak na posao od ________.\n\nOgraničenja ili savjeti:\n\n{doctor}' } },
+  { id: 'to-whom-it-may-concern', name: 'To whom it may concern',
+    en: { subject: 'To whom it may concern', body: 'To whom it may concern,\n\nThis letter confirms that {patient_name}, born {dob}, is a patient of the Ayush Ayurveda and Yoga Therapy Centre.\n\n\n\n{doctor}' },
+    me: { subject: 'Za koga se tiče', body: 'Za koga se tiče,\n\nOvim pismom potvrđujemo da je {patient_name}, rođen/a {dob}, pacijent Ayush centra za ajurvedu i jogu.\n\n\n\n{doctor}' } },
+];
+
+/** The clinic's letter templates (the defaults until they are changed). */
+export async function letterTemplates(db) {
+  const saved = (await db.query("SELECT value FROM app_settings WHERE key='letter_templates'")).rows[0]?.value;
+  return Array.isArray(saved) && saved.length ? saved : DEFAULT_LETTER_TEMPLATES;
+}
+
+/** Checks a list of letter templates sent by the editor; returns the cleaned list or throws a 400. */
+function readLetterTemplates(list) {
+  if (!Array.isArray(list) || !list.length || list.length > 30) fail(400, 'Keep between 1 and 30 letter templates');
+  const ids = new Set();
+  return list.map((t, i) => {
+    const name = typeof t?.name === 'string' ? t.name.trim().slice(0, 100) : '';
+    if (!name) fail(400, `Letter template ${i + 1} needs a name`);
+    let id = typeof t.id === 'string' && /^[a-z0-9-]{1,60}$/.test(t.id) ? t.id : name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || `letter-${i + 1}`;
+    while (ids.has(id)) id = `${id}-${i + 1}`;
+    ids.add(id);
+    const lang = l => {
+      const subject = typeof t[l]?.subject === 'string' ? t[l].subject.replace(/\r\n/g, '\n').trim() : '';
+      const body = typeof t[l]?.body === 'string' ? t[l].body.replace(/\r\n/g, '\n').trim() : '';
+      if (subject.length > 200 || body.length > 6000) fail(400, `${name}: subject up to 200 and text up to 6000 characters`);
+      return { subject, body };
+    };
+    const out = { id, name, en: lang('en'), me: lang('me') };
+    if (!out.en.body) fail(400, `${name}: write the English text`);
+    return out;
+  });
+}
+
 export async function documentTemplates(db) {
   const saved = (await db.query("SELECT value FROM app_settings WHERE key='document_templates'")).rows[0]?.value ?? {};
   const out = {};
-  for (const kind of DOC_KINDS) {
+  for (const kind of TEMPLATE_KINDS) {
     out[kind] = {};
     for (const lang of LANGS) out[kind][lang] = { ...DEFAULT_TEMPLATES[kind][lang], ...(saved[kind]?.[lang] ?? {}) };
   }
@@ -412,9 +464,20 @@ export function registerClinicalDocuments({ app, pool, auth, audit, storageDir }
 
   app.get('/api/document-templates', auth, requirePerm('clinical.read'), async (_req, res) => res.json(await documentTemplates(pool)));
 
+  app.get('/api/letter-templates', auth, requirePerm('clinical.read'), async (_req, res) =>
+    res.json({ templates: await letterTemplates(pool), placeholders: LETTER_PLACEHOLDERS }));
+  // PUT { templates: [{ id?, name, en: { subject, body }, me: { subject, body } }] }: the whole list, in order.
+  app.put('/api/letter-templates', auth, requirePerm('templates.write'), transactional(pool, async (req, res, c) => {
+    const templates = readLetterTemplates(req.body?.templates);
+    await c.query(`INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES('letter_templates',$1,$2,now())
+      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [JSON.stringify(templates), req.auth.user_id]);
+    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'UPDATE_LETTER_TEMPLATES', tableName: 'app_settings', recordId: 'letter_templates', req, details: { count: templates.length } });
+    res.json({ templates, placeholders: LETTER_PLACEHOLDERS });
+  }));
+
   app.put('/api/document-templates', auth, requirePerm('templates.write'), transactional(pool, async (req, res, c) => {
     const value = {};
-    for (const kind of DOC_KINDS) {
+    for (const kind of TEMPLATE_KINDS) {
       value[kind] = {};
       for (const lang of LANGS) {
         const src = req.body?.[kind]?.[lang];

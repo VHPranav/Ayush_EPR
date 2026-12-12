@@ -16,6 +16,7 @@ import { roleLabel } from "@/lib/roles";
 import { DEMO } from "@/lib/api";
 import { useErrorReporter } from "@/lib/error-reporter";
 import { GlobalSearch } from "./global-search";
+import { CrossLocationGate } from "./cross-location-gate";
 import { isPatientRoute, PatientCard, PatientHead, PatientsPanel, PatientTabs } from "./patient-workspace";
 import { Avatar, Card, Empty } from "./ui";
 
@@ -305,6 +306,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {/* The patient's details sit flush against the right edge, full height. */}
             {isPatientRoute(pathname) && <PatientCard />}
           </div>
+          <CrossLocationGate />
         </div>
       </div>
     </PatientProvider>

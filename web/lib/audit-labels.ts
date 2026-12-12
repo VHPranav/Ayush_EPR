@@ -28,7 +28,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   CREATE_STOCK: "Added stock", UPDATE_STOCK: "Edited stock", DELETE_STOCK: "Removed stock", ADJUST_STOCK: "Adjusted stock",
   VALIDATE_PRESCRIPTION: "Validated prescription (pharmacist)", QUERY_PRESCRIPTION: "Queried prescription with prescriber",
   CREATE_TREATMENT: "Added treatment", UPDATE_TREATMENT: "Edited treatment", DELETE_TREATMENT: "Removed treatment",
-  CREATE_LETTER: "Wrote letter", CREATE_DISCHARGE: "Wrote discharge summary",
+  CREATE_LETTER: "Wrote letter", UPDATE_LETTER_TEMPLATES: "Changed letter templates", CREATE_DISCHARGE: "Wrote discharge summary",
   // Patient list import / export and GDPR export
   IMPORT_PATIENTS: "Imported patients", EXPORT_PATIENTS: "Exported patient list", EXPORT_PATIENT_DATA: "Exported all data of a patient (GDPR)",
   // Duplicate patients
@@ -58,12 +58,17 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   CLOSE_PURCHASE_ORDER: "Closed purchase order", CANCEL_PURCHASE_ORDER: "Cancelled purchase order", VIEW_PHARMACY_REPORT: "Viewed pharmacy report",
   // Locations and reports
   CREATE_LOCATION: "Added location", UPDATE_LOCATION: "Edited location", CLOSE_LOCATION: "Closed location", SET_LOCATION_PRICE: "Set location price",
-  SET_USER_LOCATIONS: "Changed user's locations", SWITCH_LOCATION: "Switched location", VIEW_REPORTS: "Viewed reports",
+  SET_USER_LOCATIONS: "Changed user's locations", SWITCH_LOCATION: "Switched location",
+  OPEN_OTHER_LOCATION_RECORD: "Gave a reason to open a record from another location", REFUSE_OTHER_LOCATION_RECORD: "Refused a record from another location",
+  SET_CROSS_LOCATION_ACCESS: "Changed access to records from other locations", VIEW_LOCATION_REPORTS: "Viewed reports of all locations", VIEW_REPORTS: "Viewed reports",
 };
 export const actionLabel = (a: string) => AUDIT_ACTIONS[a] ?? a.replaceAll("_", " ").toLowerCase().replace(/^./, c => c.toUpperCase());
 
 /** A short human summary of an entry's details (username, UHID, invoice number, ...). */
+const LOCATION_KEYS = new Set(["location", "patientLocation", "otherLocation"]);
+
 export function detailText(d: Record<string, unknown> | null | undefined) {
   if (!d) return "";
-  return Object.entries(d).filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join(" · ");
+  // Locations are shown in their own column by name, not as ids.
+  return Object.entries(d).filter(([k]) => !LOCATION_KEYS.has(k)).filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join(" · ");
 }

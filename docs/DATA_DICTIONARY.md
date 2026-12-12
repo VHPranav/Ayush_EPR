@@ -1,6 +1,6 @@
 # Data dictionary
 
-_Generated 2026-12-08 from the database schema (migrations applied) by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-12 from the database schema (migrations applied) by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown in the clinic time zone); dates are calendar dates; money is `numeric(12,2)` in the clinic currency. PK = primary key, → = references.
 
@@ -676,6 +676,7 @@ Letters written for patients.
 | author_id | uuid | yes |  | → users.user_id |
 | created_at | timestamp with time zone |  | now() |  |
 | version | integer |  | 1 |  |
+| language | text | yes |  |  |
 
 ### locations
 
@@ -1455,6 +1456,8 @@ Therapy sessions given.
 | enrolment_id | uuid | yes |  | → patient_programmes.enrolment_id |
 | treatment_name | text | yes |  |  |
 | location_id | uuid |  | default_location_id() | → locations.location_id |
+| session_type | text | yes |  |  |
+| details | jsonb | yes |  |  |
 
 ### uhid_year_sequence
 

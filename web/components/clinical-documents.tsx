@@ -12,16 +12,20 @@ import { usePatientData } from "@/lib/use-patient-data";
 import { useToast } from "@/lib/toast";
 import type { PatientDocument } from "@/lib/types";
 import { AreaField, Button, Card, Empty, Field, Modal, Pill, TextField, Textarea } from "@/components/ui";
+import { LetterTemplatesEditor } from "./letter-templates";
 
 const KINDS = [
   ["CONSULTATION_REPORT", "Consultation report", "Complaints, history, vitals, findings, diagnosis, medicines and follow-up."],
   ["AYURVEDA_ASSESSMENT", "Ayurveda assessment", "Prakriti, Vikriti, Agni, Ama, Ashtavidha pariksha, findings and diagnosis."],
   ["TREATMENT_PLAN", "Treatment plan", "From the saved treatment plan: diagnosis, Prakriti, goals, Panchakarma, Yoga, Physiotherapy, medicines, diet, lifestyle and review."],
+  ["DISCHARGE_SUMMARY", "Discharge summary", "Written and printed on the Discharge page."],
 ] as const;
 type Kind = (typeof KINDS)[number][0];
 /** The documents offered. The Ayurveda assessment is hidden at the clinic's request; its template is still kept
  * (and saved with the others), and reports made earlier stay in Documents. */
-const SHOWN = KINDS.filter(([k]) => k !== "AYURVEDA_ASSESSMENT");
+const SHOWN = KINDS.filter(([k]) => k !== "AYURVEDA_ASSESSMENT" && k !== "DISCHARGE_SUMMARY");
+/** Templates that can be edited here: the documents above and the discharge summary. */
+const EDITABLE = KINDS.filter(([k]) => k !== "AYURVEDA_ASSESSMENT");
 type Lang = "en" | "me";
 const LANGS: [Lang, string][] = [["en", "English"], ["me", "Crnogorski"]];
 type Template = { title: string; intro: string; closing: string };
@@ -42,6 +46,8 @@ export function ClinicalDocumentsCard({ showSaved = false, onSaved }: { showSave
   const [shown, setShown] = useState<{ url: string; title: string; saved: boolean } | null>(null);
   const [editing, setEditing] = useState(false);
   const closeEditor = useCallback(() => setEditing(false), []);
+  const [lettersOpen, setLettersOpen] = useState(false);
+  const closeLetters = useCallback(() => setLettersOpen(false), []);
 
   // Free the PDF held in memory when it is replaced or the card goes away.
   useEffect(() => () => { if (shown) URL.revokeObjectURL(shown.url); }, [shown]);
@@ -79,7 +85,7 @@ export function ClinicalDocumentsCard({ showSaved = false, onSaved }: { showSave
 
   const reports = (saved.data ?? []).filter(d => d.document_type === "REPORT").slice(0, 6);
   return (
-    <Card title="Clinical documents" aside={can("templates.write") ? <Button onClick={() => setEditing(true)}><Settings2 size={16} /> Edit templates</Button> : undefined}>
+    <Card title="Clinical documents" aside={can("templates.write") ? <span className="flex gap-2"><Button onClick={() => setLettersOpen(true)}><Settings2 size={16} /> Letter templates</Button><Button onClick={() => setEditing(true)}><Settings2 size={16} /> Edit templates</Button></span> : undefined}>
       <p className="mt-0 text-sm text-muted">Made from this patient&apos;s latest saved assessment, Ayurveda assessment, treatment plan, exam, vitals, allergies, prescription and programmes. Save the assessment first so the document is up to date.</p>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {SHOWN.map(([k, name, hint]) => (
@@ -127,6 +133,7 @@ export function ClinicalDocumentsCard({ showSaved = false, onSaved }: { showSave
         {shown && <iframe src={shown.url} title={shown.title} className="h-[66vh] w-full rounded-xl border border-line" />}
       </Modal>
       {editing && <TemplatesModal onClose={closeEditor} />}
+      {lettersOpen && <LetterTemplatesEditor onClose={closeLetters} />}
     </Card>
   );
 }
@@ -167,7 +174,7 @@ function TemplatesModal({ onClose }: { onClose: () => void }) {
       {!cur ? <Empty>Loading…</Empty> : (
         <>
           <div className="mb-3 flex flex-wrap gap-2">
-            {SHOWN.map(([k, name]) => <button key={k} type="button" className={chip(kind === k)} aria-pressed={kind === k} onClick={() => setKind(k)}>{name}</button>)}
+            {EDITABLE.map(([k, name]) => <button key={k} type="button" className={chip(kind === k)} aria-pressed={kind === k} onClick={() => setKind(k)}>{name}</button>)}
           </div>
           <div className="mb-4 flex flex-wrap gap-2">
             {LANGS.map(([l, name]) => <button key={l} type="button" className={chip(lang === l)} aria-pressed={lang === l} onClick={() => setLang(l)}>{name}</button>)}

@@ -1,6 +1,6 @@
 # API reference
 
-_Generated 2026-12-08 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-12 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 All endpoints are under `/api` and take and return JSON. Sign in with `POST /api/auth/login` and send the returned token as `Authorization: Bearer <token>`.
 
@@ -80,6 +80,14 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | POST | `/api/client-errors` | signed in |  |
 
+## cross-location-access
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/cross-location-access` | signed in | GET / PUT /api/cross-location-access: the clinic's choice (read by everyone signed in, so the screens can explain it). |
+| PUT | `/api/cross-location-access` | `users.manage` |  |
+| POST | `/api/cross-location-access/:patientId` | `patients.view` | POST /api/cross-location-access/:patientId { reason, note }: give the reason to open a patient from another location. |
+
 ## departments
 
 | Method | Path | Access | Notes |
@@ -137,6 +145,13 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | POST | `/api/intake-forms` | `intake.write` | POST /api/intake-forms  { patientId?, answers, signature } Without patientId a new patient is registered from the answers (needs patients.register as well). |
 
+## letter-templates
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/letter-templates` | `clinical.read` |  |
+| PUT | `/api/letter-templates` | `templates.write` | PUT { templates: [{ id?, name, en: { subject, body }, me: { subject, body } }] }: the whole list, in order. |
+
 ## locations
 
 | Method | Path | Access | Notes |
@@ -144,6 +159,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | GET | `/api/locations` | signed in | GET /api/locations: the active locations (?all=1, for administrators: also those no longer in use, with staff counts). |
 | POST | `/api/locations` | `users.manage` |  |
 | PUT | `/api/locations/:id` | `users.manage` | PUT /api/locations/:id  { name, code, address, country, active } |
+| GET | `/api/locations/:id/overview` | `users.manage` | GET /api/locations/:id/overview: one location at a glance: its staff, rooms, services (offered or not, with the location's price beside the clinic rate) and a few counts. Read-only; editing stays on the Users and Treatment Master pages. |
 
 ## me
 
@@ -219,6 +235,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | GET | `/api/patients/:id/export` | `users.manage` |  |
 | GET | `/api/patients/:id/investigations` | `clinical.read` |  |
 | POST | `/api/patients/:id/investigations` | `chart.write` |  |
+| GET | `/api/patients/:id/letters` | `clinical.read` | Letters (referral, certificates…) written from a letter template; saved as written and printed on the letterhead. |
 | POST | `/api/patients/:id/letters` | `discharge.write` |  |
 | GET | `/api/patients/:id/medication-reconciliation` | `medrec.read` |  |
 | POST | `/api/patients/:id/medication-reconciliation` | `chart.write` |  |
@@ -286,6 +303,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | GET | `/api/programmes` | signed in | ── Templates ─────────────────────────────────────────────────────────────── |
 | POST | `/api/programmes` | `treatments.write` |  |
 | PUT | `/api/programmes/:id` | `treatments.write` | PUT /api/programmes/:id  (the same body as POST; { active: false } alone removes it from use) |
+| GET | `/api/programmes/ongoing` | `clinical.read` | ── Programmes running now at this location (Dashboard) ───────────────────── Active enrolments that have started; one that is past its end date but not yet closed is listed too (ended: true). |
 
 ## providers
 
@@ -333,7 +351,11 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 
 | Method | Path | Access | Notes |
 |---|---|---|---|
+| GET | `/api/reports/kpi-settings` | `reports.read` | KPI targets and the meaningful change of each outcome scale. |
+| PUT | `/api/reports/kpi-settings` | `reports.manage` |  |
 | GET | `/api/reports/kpis` | `reports.read` |  |
+| GET | `/api/reports/locations` | `reports.read` | GET /api/reports/locations?from&to: the key figures of every location the user works at, side by side. A Super Administrator sees every open location; others only the ones assigned to them. |
+| GET | `/api/reports/outcomes` | `reports.read` | GET /api/reports/outcomes?from&to: the outcome summary in detail. For each scale: the totals, split by the programme the patient was on in the period and by the kind of sessions they had (Panchakarma, Yoga…), and the patients themselves (names only for users who may read clinical records). A patient |
 | GET | `/api/reports/pharmacy` | `pharmacy.read` | GET /api/reports/pharmacy?from=&to=: stock value and expiry now, purchases and dispensing in the period. |
 
 ## resource-blocks

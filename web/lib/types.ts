@@ -4,7 +4,7 @@ export type Perm =
   | "sessions.write" | "allergies.read" | "allergies.write" | "medrec.read" | "prescriptions.read" | "prescriptions.write"
   | "discharge.write" | "templates.write" | "documents.read" | "documents.write" | "appointments.read" | "appointments.write"
   | "billing.read" | "billing.write" | "contacts.read" | "contacts.write" | "pharmacy.read" | "pharmacy.write"
-  | "treatments.read" | "treatments.write" | "treatments.delete" | "integration.manage" | "users.manage" | "audit.read" | "intake.write" | "products.read" | "products.write" | "billing.refund" | "reports.read" | "patients.merge" | "patients.merge_approve";
+  | "treatments.read" | "treatments.write" | "treatments.delete" | "integration.manage" | "users.manage" | "audit.read" | "intake.write" | "products.read" | "products.write" | "billing.refund" | "reports.read" | "reports.manage" | "patients.merge" | "patients.merge_approve";
 
 export type Role =
   | "SUPER_ADMIN" | "DOCTOR" | "AYURVEDA_PHYSICIAN" | "RECEPTION" | "PHARMACIST" | "NURSE"
@@ -34,6 +34,8 @@ export interface LoginResponse {
 }
 
 export interface PatientSummary {
+  /** The location the patient is registered at, when it is not the one the user works in. */
+  other_location?: string | null;
   patient_id: string;
   uhid: string;
   name: string;
@@ -245,10 +247,20 @@ export interface FinanceAgeing {
   overdue: number;
 }
 export interface InvoiceSummary { open_count: number; open_total: number | string; invoiced_month: number | string; paid_month: number | string }
-export interface AuditEntry { details?: Record<string, unknown> | null; ip_address?: string | null; audit_id?: number; event_time: string; action: string; table_name: string | null; record_id: string | null; username?: string | null; display_name?: string | null }
+export interface AuditEntry { details?: Record<string, unknown> | null; ip_address?: string | null; audit_id?: number; event_time: string; action: string; table_name: string | null; record_id: string | null; username?: string | null; display_name?: string | null;
+  /** Where the user was working; for a look at a record, the patient's location (and whether it is another one). */
+  location_name?: string | null; patient_location_name?: string | null; patient_uhid?: string | null }
 
 /** A location as the administrator manages it. */
 export interface LocationRecord { location_id: string; name: string; code: string; address: string | null; country: string | null; is_default: boolean; active: boolean; staff: number; invoice_prefix?: string | null }
+/** GET /api/locations/:id/overview: one location's staff, rooms, services and counts. */
+export interface LocationOverview {
+  location: LocationRecord;
+  staff: { user_id: string; display_name: string; username: string; roles: string[]; departments: string[]; assigned: boolean }[];
+  rooms: { room_id: string; name: string; description: string | null; department: string | null }[];
+  services: { treatment_id: string; name: string; category: string | null; department: string | null; rate: string | null; location_rate: string | null; offered: boolean }[];
+  counts: { patients: number; upcoming_appointments: number; active_programmes: number };
+}
 export interface ManagedUser {
   /** Locations the user works at. */
   location_ids?: string[];

@@ -58,6 +58,8 @@ export const PERMISSIONS = {
   'billing.refund': ['FINANCE', 'MANAGER'],
   // management dashboard and reports: revenue, receipts, utilisation, programmes, outcomes, KPIs
   'reports.read': ['MANAGER', 'FINANCE', 'MEDICAL_DIRECTOR'],
+  // KPI targets and the meaningful change of each outcome scale, used by the reports
+  'reports.manage': ['MANAGER', 'MEDICAL_DIRECTOR'],
   'users.manage': [],
   // governance
   'audit.read': ['AUDITOR', 'MANAGER', 'MEDICAL_DIRECTOR'],

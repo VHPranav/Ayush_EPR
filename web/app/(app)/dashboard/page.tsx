@@ -10,7 +10,7 @@ import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { roleLabel } from "@/lib/roles";
 import { useToast } from "@/lib/toast";
-import type { AuditEntry, ActiveAlert, DueReview, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, StockItem } from "@/lib/types";
+import type { AuditEntry, ActiveAlert, DueReview, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, ScheduledSession, StockItem } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 import { useQueue } from "@/lib/queue";
 
@@ -38,6 +38,22 @@ const daysUntil = (iso: string | null, now: number) => {
   const m = iso && /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   return m ? Math.ceil((new Date(+m[1], +m[2] - 1, +m[3]).getTime() - now) / DAY) : Infinity;
 };
+
+// Today's date in the browser's time zone (YYYY-MM-DD), as the Room schedule uses.
+const localDay = (t: number) => new Date(t - new Date(t).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+const SESSION_STATUS: Record<string, { label: string; tone: "green" | "amber" | "red" | "gray" }> = {
+  COMPLETED: { label: "Done", tone: "green" }, PLANNED: { label: "Planned", tone: "amber" },
+  MISSED: { label: "Missed", tone: "red" }, CANCELLED: { label: "Cancelled", tone: "gray" },
+};
+
+/** A programme running now at this location (GET /api/programmes/ongoing). */
+interface OngoingProgramme {
+  enrolment_id: string; patient_id: string; patient_name: string; uhid: string; programme_name: string;
+  start_date: string; end_date: string; day_number: number; days: number; ended: boolean;
+  total: number; completed: number; missed: number; today: number;
+  last_review: { reviewed_at: string; decision: string; reviewed_by_name: string | null } | null;
+}
+const DECISION: Record<string, string> = { CONTINUE: "continue", MODIFY: "modified", STOP: "stopped" };
 
 const COLS: Record<number, string> = { 1: "xl:grid-cols-1", 2: "xl:grid-cols-2", 3: "xl:grid-cols-3", 4: "xl:grid-cols-4" };
 
@@ -77,6 +93,11 @@ export default function DashboardPage() {
   // Administrators see when the last backup was written (same check as System health).
   const health = useFetch<{ checkedAt: string; backups: { latest: string | null } | null }>(admin ? "/api/system/health" : null);
   const flags = useFetch<ActiveAlert[]>(can("clinical.read") ? "/api/alerts/active" : null);
+  // Today's treatments at this location: the Room schedule's list for today (same permission).
+  const today = now === null ? null : localDay(now);
+  const todaySessions = useFetch<ScheduledSession[]>(showAppts && today ? `/api/therapy-schedule?date=${today}` : null);
+  const [onlyMine, setOnlyMine] = useState(false);
+  const ongoing = useFetch<OngoingProgramme[]>(can("clinical.read") ? "/api/programmes/ongoing" : null);
   const waiting = useQueue(showAppts);
 
   const series = useMemo(() => (stats.data ? monthlySeries(stats.data.months, range) : null), [stats.data, range]);
@@ -183,6 +204,73 @@ export default function DashboardPage() {
     </Card>
   );
 
+  const sessionsAll = (todaySessions.data ?? []).filter(x => x.status !== "CANCELLED");
+  const hasMine = sessionsAll.some(x => x.therapist_id === user?.id);
+  const sessionsShown = onlyMine && hasMine ? sessionsAll.filter(x => x.therapist_id === user?.id) : sessionsAll;
+  const doneCount = sessionsShown.filter(x => x.status === "COMPLETED").length;
+  const toCome = sessionsShown.filter(x => x.status === "PLANNED").length;
+  const treatmentsPanel = showAppts && (
+    <Card title={`Today's treatments${todaySessions.data ? ` · ${sessionsShown.length}` : ""}`} bodyClass="p-0"
+      aside={hasMine ? (
+        <label className="flex items-center gap-2 text-sm text-ink-2">
+          <input type="checkbox" checked={onlyMine} onChange={e => setOnlyMine(e.target.checked)} /> Only mine
+        </label>
+      ) : undefined}>
+      {todaySessions.error ? <Empty>Could not load: {todaySessions.error}</Empty> : !todaySessions.data ? <Empty>Loading…</Empty> : sessionsShown.length ? (
+        <>
+          <div className="border-b border-line px-5 py-2.5 text-sm text-ink-2">{doneCount} done · {toCome} to come{sessionsShown.length - doneCount - toCome ? ` · ${sessionsShown.length - doneCount - toCome} missed` : ""}</div>
+          <ul className="m-0 list-none divide-y divide-line p-0">
+            {sessionsShown.slice(0, 10).map(x => {
+              const st = SESSION_STATUS[x.status] ?? { label: x.status, tone: "gray" as const };
+              return (
+                <li key={x.id}>
+                  <button type="button" disabled={!can("patients.view")} onClick={async () => { try { await open(x.patient_id); router.push("/sessions"); } catch (e) { toast(errMsg(e)); } }}
+                    className="flex w-full items-center gap-3 px-5 py-3 text-left enabled:hover:bg-subtle">
+                    <div className="w-[88px] shrink-0 text-sm font-semibold tabular-nums text-ink">{x.start_time ? `${x.start_time}${x.end_time ? `–${x.end_time}` : ""}` : "No time"}</div>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-semibold text-ink">{x.patient_name} <span className="font-normal text-muted">{x.uhid}</span></div>
+                      <div className="truncate text-xs text-muted">{[x.treatment_name || "Treatment", x.room_name, x.therapist_name, x.programme_name].filter(Boolean).join(" · ")}</div>
+                    </div>
+                    <Pill tone={st.tone}>{st.label}</Pill>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {sessionsShown.length > 10 && <div className="border-t border-line px-5 py-2.5 text-sm text-muted">and {sessionsShown.length - 10} more</div>}
+        </>
+      ) : <Empty>{onlyMine && hasMine ? "No treatments for you today." : "No treatments booked today."}</Empty>}
+      <div className="border-t border-line px-5 py-3 text-sm"><Link href="/therapy-schedule" className="font-semibold text-brand hover:underline">Open room schedule</Link></div>
+    </Card>
+  );
+
+  const programmesPanel = can("clinical.read") && (
+    <Card title={`Ongoing programmes${ongoing.data ? ` · ${ongoing.data.length}` : ""}`} bodyClass="p-0">
+      {ongoing.error ? <Empty>Could not load: {ongoing.error}</Empty> : ongoing.loading || !ongoing.data ? <Empty>Loading…</Empty> : ongoing.data.length ? (
+        <ul className="m-0 list-none divide-y divide-line p-0">
+          {ongoing.data.slice(0, 10).map(e => (
+            <li key={e.enrolment_id}>
+              <button type="button" disabled={!can("patients.view")} onClick={async () => { try { await open(e.patient_id); router.push("/sessions"); } catch (err) { toast(errMsg(err)); } }}
+                className="flex w-full items-center gap-3 px-5 py-3 text-left enabled:hover:bg-subtle">
+                <Avatar name={e.patient_name} size={34} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold text-ink">{e.patient_name} <span className="font-normal text-muted">{e.uhid}</span></div>
+                  <div className="truncate text-xs text-muted">
+                    {[e.programme_name, `${fmtDate(e.start_date)} – ${fmtDate(e.end_date)}`, `sessions ${e.completed} of ${e.total} done${e.missed ? `, ${e.missed} missed` : ""}`,
+                      e.today ? `${e.today} today` : null,
+                      e.last_review ? `last review ${fmtDate(e.last_review.reviewed_at)} (${DECISION[e.last_review.decision] ?? e.last_review.decision})` : "no doctor review yet"].filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+                {e.ended ? <Pill tone="red">Ended, not closed</Pill> : <Pill tone="green">Day {e.day_number} of {e.days}</Pill>}
+              </button>
+            </li>
+          ))}
+          {ongoing.data.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {ongoing.data.length - 10} more</li>}
+        </ul>
+      ) : <Empty>No programmes running at this location.</Empty>}
+    </Card>
+  );
+
   return (
     <div className="[&>section]:mb-3">
       <PageHead
@@ -224,6 +312,10 @@ export default function DashboardPage() {
           {apptPanel}
         </div>
       )}
+
+      {treatmentsPanel}
+
+      {programmesPanel}
 
       {!!flags.data?.length && (
         <Card title={`Red flags · ${flags.data.length}`} bodyClass="p-0">

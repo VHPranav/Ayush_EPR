@@ -83,6 +83,42 @@ export function registerLocations({ app, pool, auth, audit }) {
     res.json({ locationIds: ok });
   }));
 
+  // GET /api/locations/:id/overview: one location at a glance: its staff, rooms, services (offered or not, with the
+  // location's price beside the clinic rate) and a few counts. Read-only; editing stays on the Users and Treatment Master pages.
+  app.get('/api/locations/:id/overview', auth, requirePerm('users.manage'), async (req, res) => {
+    if (!UUID.test(req.params.id)) return res.status(404).json({ error: 'Location not found' });
+    const loc = (await pool.query('SELECT * FROM locations WHERE location_id=$1', [req.params.id])).rows[0];
+    if (!loc) return res.status(404).json({ error: 'Location not found' });
+    const id = loc.location_id;
+    const [staff, rooms, services, counts] = await Promise.all([
+      // A Super Administrator works everywhere, so they are listed at every location as well.
+      pool.query(`SELECT u.user_id, u.display_name, u.username,
+                          COALESCE(array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS roles,
+                          COALESCE((SELECT array_agg(d.name ORDER BY d.sort_order, d.name) FROM user_departments ud JOIN departments d ON d.department_id=ud.department_id
+                                     WHERE ud.user_id=u.user_id AND d.active), '{}') AS departments,
+                          EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id=u.user_id AND ul.location_id=$1) AS assigned
+                     FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.user_id LEFT JOIN roles r ON r.role_id=ur.role_id
+                    WHERE u.active
+                    GROUP BY u.user_id
+                   HAVING EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id=u.user_id AND ul.location_id=$1)
+                       OR bool_or(r.name='SUPER_ADMIN')
+                       OR ($2 AND NOT EXISTS (SELECT 1 FROM user_locations ul WHERE ul.user_id=u.user_id))
+                    ORDER BY lower(u.display_name)`, [id, loc.is_default]),
+      pool.query(`SELECT r.room_id, r.name, r.description, d.name AS department
+                     FROM treatment_rooms r LEFT JOIN departments d ON d.department_id=r.department_id
+                    WHERE r.location_id=$1 AND r.active ORDER BY r.sort_order, lower(r.name)`, [id]),
+      pool.query(`SELECT t.treatment_id, t.name, t.category, d.name AS department, t.rate, p.rate AS location_rate,
+                          NOT EXISTS (SELECT 1 FROM treatment_location_unavailable x WHERE x.treatment_id=t.treatment_id AND x.location_id=$1) AS offered
+                     FROM treatment_master t LEFT JOIN departments d ON d.department_id=t.department_id
+                     LEFT JOIN treatment_location_prices p ON p.treatment_id=t.treatment_id AND p.location_id=$1
+                    WHERE t.active ORDER BY lower(COALESCE(t.category,'')), lower(t.name)`, [id]),
+      pool.query(`SELECT (SELECT count(*)::int FROM patients WHERE location_id=$1) AS patients,
+                          (SELECT count(*)::int FROM appointments WHERE location_id=$1 AND appointment_at >= now() AND status NOT IN ('CANCELLED','NO_SHOW')) AS upcoming_appointments,
+                          (SELECT count(*)::int FROM patient_programmes WHERE location_id=$1 AND status='ACTIVE') AS active_programmes`, [id]),
+    ]);
+    res.json({ location: loc, staff: staff.rows, rooms: rooms.rows, services: services.rows, counts: counts.rows[0] });
+  });
+
   // POST /api/auth/location { locationId }: switch the signed-in session to another of the user's locations.
   app.post('/api/auth/location', auth, transactional(pool, async (req, res, c) => {
     const id = req.body?.locationId;

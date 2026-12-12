@@ -103,6 +103,18 @@ const securePassword = s => 'scrypt$' + scryptHash(s);
 await bootstrapAccounts(pool, { isProd: IS_PROD, hash: securePassword, minPassword: 12 });
 const token = () => crypto.randomBytes(32).toString('hex');
 
+/** The location a patient is registered at, and whether that is another location than the one given. A patient booked
+ *  or treated at the given location counts as that location's patient as well. */
+async function patientLocationInfo(db, patientId, locationId) {
+  const r = (await db.query(
+    `SELECT p.location_id,
+            EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id=p.patient_id AND a.location_id=$2)
+         OR EXISTS (SELECT 1 FROM treatment_sessions t WHERE t.patient_id=p.patient_id AND t.location_id=$2) AS seen_here
+       FROM patients p WHERE p.patient_id::text=$1`, [String(patientId), locationId])).rows[0];
+  if (!r?.location_id) return {};
+  return { patientLocation: r.location_id, otherLocation: r.location_id !== locationId && !r.seen_here };
+}
+
 const audit = async (c, optsOrAction, ...rest) => {
   let userId = null, sessionId = null, action, tableName = null, recordId = null, req = null, details = null;
   let client = pool;
@@ -128,6 +140,15 @@ const audit = async (c, optsOrAction, ...rest) => {
     details = opts.details || null;
   }
 
+  // Where the user was working, and for a look at a patient's record, whether the patient belongs to another location
+  // (registered there and never booked or treated at the user's location). The Audit page filters on otherLocation.
+  const location = req?.auth?.location_id || null;
+  if (location) {
+    details = details === null || details === undefined ? {} : typeof details === 'object' ? { ...details } : { detail: String(details) };
+    details.location = location;
+    if (details.patientId && /^VIEW_/.test(action)) Object.assign(details, await patientLocationInfo(client, details.patientId, location));
+    if (!Object.keys(details).length) details = null;
+  }
   const jsonDetails = details !== null && details !== undefined
     ? (typeof details === 'object' ? JSON.stringify(details) : JSON.stringify({ detail: String(details) }))
     : null;
@@ -148,6 +169,7 @@ app.get('/api/health', async (_req, res) => {
 });
 
 async function auth(req, res, next) {
+  if (req.auth) return next(); // already checked for this request (the record-access guard runs it first)
   const raw = req.get('authorization')?.replace(/^Bearer\s+/i, '');
   if (!raw) return res.status(401).json({ error: 'Authentication required' });
   const { rows } = await pool.query(
@@ -400,6 +422,86 @@ app.put('/api/settings/patient-number', auth, requirePerm('users.manage'), trans
   res.json(await patientNumbers(c));
 }));
 
+// Records of patients from another location. Patient records are shared, but the clinic chooses (Locations page) whether
+// staff may open the record of a patient registered at another location who was never booked or treated at theirs:
+//   OPEN: yes (default; the Audit log marks it), REASON: after giving a reason (it stays open to them for 12 hours),
+//   RESTRICTED: only Super Administrators and the Medical Director. Guards every /api/patients/:id/... route.
+const CROSS_LOCATION_POLICIES = ['OPEN', 'REASON', 'RESTRICTED'];
+const CROSS_LOCATION_REASONS = ['Continuing care', 'Emergency', 'Administration', 'Other'];
+const CROSS_LOCATION_HOURS = 12;
+const ALWAYS_CROSS_LOCATION = ['SUPER_ADMIN', 'MEDICAL_DIRECTOR'];
+let crossPolicyCache = { at: 0, value: 'OPEN' };
+async function crossLocationPolicy(db = pool, fresh = false) {
+  if (!fresh && Date.now() - crossPolicyCache.at < 15000) return crossPolicyCache.value;
+  const v = (await db.query(`SELECT value->>'policy' AS policy FROM app_settings WHERE key='cross_location_access'`)).rows[0]?.policy;
+  crossPolicyCache = { at: Date.now(), value: CROSS_LOCATION_POLICIES.includes(v) ? v : 'OPEN' };
+  return crossPolicyCache.value;
+}
+/** Whether the user gave a reason for this patient at this location in the last hours. */
+async function hasCrossLocationGrant(db, req, patientId) {
+  return (await db.query(
+    `SELECT 1 FROM audit_log WHERE user_id=$1 AND action='OPEN_OTHER_LOCATION_RECORD' AND record_id=$2 AND details->>'location'=$3
+        AND event_time > now() - make_interval(hours => $4) LIMIT 1`,
+    [req.auth.user_id, patientId, req.auth.location_id, CROSS_LOCATION_HOURS])).rowCount > 0;
+}
+/** The patient a /api/patients/:id path names (by id or number, following a merge), or null. */
+async function resolvePatient(db, idOrUhid) {
+  const r = (await db.query('SELECT patient_id, merged_into FROM patients WHERE patient_id::text=$1 OR uhid=$1', [idOrUhid])).rows[0];
+  return r ? (r.merged_into || r.patient_id) : null;
+}
+// Matched by hand rather than app.use('/api/patients/:id'): a mounted path would rewrite req.url, which breaks patient
+// numbers with an encoded slash (/api/patients/4170%2F2026).
+const PATIENT_PATH = /^\/api\/patients\/([^/]+)(?:\/|$)/;
+app.use(async (req, res, next) => {
+  const m = PATIENT_PATH.exec(req.path);
+  if (!m) return next();
+  try {
+    const policy = await crossLocationPolicy();
+    if (policy === 'OPEN') return next();
+    let idOrUhid;
+    try { idOrUhid = decodeURIComponent(m[1]); } catch { return next(); }
+    // Sign-in check first; when it answers (401) itself, the request ends here.
+    await new Promise((resolve, reject) => { res.once('finish', resolve); auth(req, res, e => (e ? reject(e) : resolve())).catch(reject); });
+    if (res.headersSent || !req.auth) return;
+    if (!req.auth.location_id || req.auth.roles.some(r => ALWAYS_CROSS_LOCATION.includes(r))) return next();
+    const patientId = await resolvePatient(pool, idOrUhid);
+    if (!patientId) return next(); // not a patient (e.g. /api/patients/export) or not found: the route answers
+    const info = await patientLocationInfo(pool, patientId, req.auth.location_id);
+    if (!info.otherLocation) return next();
+    const where = (await pool.query('SELECT name FROM locations WHERE location_id=$1', [info.patientLocation])).rows[0]?.name ?? 'another location';
+    if (policy === 'REASON') {
+      if (await hasCrossLocationGrant(pool, req, String(patientId))) return next();
+      return res.status(403).json({ error: `This patient is registered at ${where}. Give a reason to open the record.`, code: 'REASON_REQUIRED', patientId, patientLocation: where, reasons: CROSS_LOCATION_REASONS, hours: CROSS_LOCATION_HOURS });
+    }
+    await audit(req, 'REFUSE_OTHER_LOCATION_RECORD', 'patients', String(patientId), String(patientId));
+    return res.status(403).json({ error: `This patient is registered at ${where}. Only a Super Administrator or the Medical Director can open records from another location.`, code: 'OTHER_LOCATION', patientId, patientLocation: where });
+  } catch (e) { next(e); }
+});
+
+// GET / PUT /api/cross-location-access: the clinic's choice (read by everyone signed in, so the screens can explain it).
+app.get('/api/cross-location-access', auth, async (_req, res) => {
+  res.json({ policy: await crossLocationPolicy(pool, true), reasons: CROSS_LOCATION_REASONS, hours: CROSS_LOCATION_HOURS });
+});
+app.put('/api/cross-location-access', auth, requirePerm('users.manage'), async (req, res) => {
+  const policy = String(req.body?.policy || '');
+  if (!CROSS_LOCATION_POLICIES.includes(policy)) return res.status(400).json({ error: 'Choose Open, Ask for a reason or Restricted' });
+  await pool.query(`INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES('cross_location_access',$1,$2,now())
+                    ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [JSON.stringify({ policy }), req.auth.user_id]);
+  crossPolicyCache = { at: 0, value: 'OPEN' };
+  await audit(pool, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'SET_CROSS_LOCATION_ACCESS', tableName: 'app_settings', recordId: 'cross_location_access', req, details: { policy } });
+  res.json({ policy, reasons: CROSS_LOCATION_REASONS, hours: CROSS_LOCATION_HOURS });
+});
+// POST /api/cross-location-access/:patientId { reason, note }: give the reason to open a patient from another location.
+app.post('/api/cross-location-access/:patientId', auth, requirePerm('patients.view'), async (req, res) => {
+  const reason = String(req.body?.reason || ''), note = String(req.body?.note || '').trim().slice(0, 500);
+  if (!CROSS_LOCATION_REASONS.includes(reason)) return res.status(400).json({ error: 'Choose a reason' });
+  if (reason === 'Other' && !note) return res.status(400).json({ error: 'Write the reason' });
+  const patientId = await resolvePatient(pool, req.params.patientId);
+  if (!patientId) return res.status(404).json({ error: 'Patient not found' });
+  await audit(req, 'OPEN_OTHER_LOCATION_RECORD', 'patients', String(patientId), String(patientId), { reason, note: note || undefined });
+  res.status(201).json({ ok: true, hours: CROSS_LOCATION_HOURS });
+});
+
 registerChartSafety({ app, pool, auth, audit });
 registerIntake({ app, pool, auth, audit, storageDir: STORAGE_DIR });
 registerWafloAdmin({app,pool,auth});
@@ -459,12 +561,15 @@ app.post('/api/patients', auth, requirePerm('patients.register'), async (req, re
 app.get('/api/patients', auth, requirePerm('patients.view'), async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 100);
   const { rows } = await pool.query(
-    `SELECT patient_id,uhid,name,dob,sex,phone,registered_at FROM patients
-     WHERE archived_at IS NULL AND ($1='' OR uhid ILIKE $2 OR name ILIKE $2 OR phone ILIKE $2
+    `SELECT p.patient_id,p.uhid,p.name,p.dob,p.sex,p.phone,p.registered_at,
+            -- registered at another location than the one the user works in (shown as a label in the search)
+            CASE WHEN p.location_id IS DISTINCT FROM $3 THEN l.name END AS other_location
+     FROM patients p LEFT JOIN locations l ON l.location_id=p.location_id
+     WHERE p.archived_at IS NULL AND ($1='' OR p.uhid ILIKE $2 OR p.name ILIKE $2 OR p.phone ILIKE $2
        -- the number of a merged duplicate still finds the kept record
-       OR patient_id IN (SELECT merged_into FROM patients WHERE merged_into IS NOT NULL AND uhid ILIKE $2))
-     ORDER BY registered_at DESC LIMIT 100`,
-    [q, `%${q.replace(/[\\%_]/g, '\\$&')}%`]
+       OR p.patient_id IN (SELECT merged_into FROM patients WHERE merged_into IS NOT NULL AND uhid ILIKE $2))
+     ORDER BY p.registered_at DESC LIMIT 100`,
+    [q, `%${q.replace(/[\\%_]/g, '\\$&')}%`, req.auth.location_id]
   );
   res.json(rows);
 });
@@ -744,11 +849,26 @@ app.post('/api/patients/:id/prescriptions', auth, requirePerm('prescriptions.wri
   }
 });
 
+// Letters (referral, certificates…) written from a letter template; saved as written and printed on the letterhead.
+app.get('/api/patients/:id/letters', auth, requirePerm('clinical.read'), async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT l.letter_id, l.id, l.letter_type, l.recipient, l.subject, l.body, l.language, l.created_at, u.display_name AS author_name
+       FROM letters l LEFT JOIN users u ON u.user_id=COALESCE(l.author_id,l.authored_by) WHERE l.patient_id=$1 ORDER BY l.created_at DESC`, [req.params.id]);
+  await audit(req, 'VIEW_PATIENT_MODULE', 'patients', req.params.id, req.params.id, { module: 'letters' });
+  res.json(rows);
+});
+
 app.post('/api/patients/:id/letters', auth, requirePerm('discharge.write'), transactional(pool, async (req, res, c) => {
   const b = req.body || {};
+  const str = (v, max) => (typeof v === 'string' ? v.replace(/\r\n/g, '\n').trim().slice(0, max) : '');
+  const body = str(b.body, 10000), subject = str(b.subject, 200), recipient = str(b.recipient, 300), type = str(b.type, 100);
+  const language = b.language === 'me' ? 'me' : 'en';
+  if (!body) return res.status(400).json({ error: 'Write the text of the letter' });
+  if (typeof b.body === 'string' && b.body.length > 10000) return res.status(400).json({ error: 'The letter is too long (up to 10 000 characters)' });
+  if (!(await c.query('SELECT 1 FROM patients WHERE patient_id::text=$1', [req.params.id])).rowCount) return res.status(404).json({ error: 'Patient not found' });
   const { rows } = await c.query(
-    'INSERT INTO letters(patient_id,letter_type,recipient,subject,body,authored_by,author_id) VALUES($1,$2,$3,$4,$5,$6,$6) RETURNING *',
-    [req.params.id, b.type, b.recipient, b.subject, b.body, req.auth.user_id]
+    'INSERT INTO letters(patient_id,letter_type,recipient,subject,body,authored_by,author_id,language) VALUES($1,$2,$3,$4,$5,$6,$6,$7) RETURNING *',
+    [req.params.id, type || null, recipient || null, subject || null, body, req.auth.user_id, language]
   );
   await audit(req, 'CREATE_LETTER', 'letters', rows[0].letter_id, req.params.id);
   res.status(201).json(rows[0]);
@@ -856,14 +976,20 @@ app.get('/api/audit', auth, requirePerm('audit.read'), async (req, res) => {
   const action = String(req.query.action || '').trim().slice(0, 60);
   const day = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
   const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 5000);
+  const other = req.query.otherLocation === '1';
   const { rows } = await pool.query(
-    `SELECT a.audit_id, a.event_time, a.action, a.table_name, a.record_id, a.ip_address, a.details, u.username, u.display_name
+    `SELECT a.audit_id, a.event_time, a.action, a.table_name, a.record_id, a.ip_address, a.details, u.username, u.display_name,
+            ls.name AS location_name, lp.name AS patient_location_name, p.uhid AS patient_uhid
      FROM audit_log a LEFT JOIN users u ON u.user_id=a.user_id
+     LEFT JOIN locations ls ON ls.location_id::text = a.details->>'location'
+     LEFT JOIN locations lp ON lp.location_id::text = a.details->>'patientLocation'
+     LEFT JOIN patients p ON p.patient_id::text = a.details->>'patientId'
      WHERE ($1='' OR a.action=$1)
+       AND (NOT $7 OR a.details->>'otherLocation' = 'true')
        AND ($2='' OR u.username ILIKE $3 OR a.action ILIKE $3 OR a.table_name ILIKE $3 OR a.record_id ILIKE $3)
        AND ($4::date IS NULL OR a.event_time >= $4::date) AND ($5::date IS NULL OR a.event_time < $5::date + 1)
      ORDER BY a.event_time DESC, a.audit_id DESC LIMIT $6`,
-    [action, q, `%${q.replace(/[\\%_]/g, '\\$&')}%`, day(req.query.from), day(req.query.to), limit]);
+    [action, q, `%${q.replace(/[\\%_]/g, '\\$&')}%`, day(req.query.from), day(req.query.to), limit, other]);
   res.json(rows);
 });
 

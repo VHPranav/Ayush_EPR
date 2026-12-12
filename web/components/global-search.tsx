@@ -106,7 +106,7 @@ export function GlobalSearch() {
                   <Avatar name={p.name} size={32} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-ink">{p.name}</span>
-                    <span className="block truncate text-xs text-muted">{p.uhid}{p.phone ? ` · ${p.phone}` : ""}</span>
+                    <span className="block truncate text-xs text-muted">{p.uhid}{p.phone ? ` · ${p.phone}` : ""}{p.other_location ? ` · ${p.other_location}` : ""}</span>
                   </span>
                 </button>
               </li>

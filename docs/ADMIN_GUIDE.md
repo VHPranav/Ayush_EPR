@@ -1,7 +1,20 @@
 # Ayush EPR — Administrator guide
 
-For the clinic's EPR administrator (Super Administrator role). Installation, HTTPS and backups are in
+For the clinic's EPR administrator (Super Administrator role). Installation, updates and backups are in
 [DEPLOYMENT.md](../DEPLOYMENT.md); who may do what is in [PERMISSIONS.md](PERMISSIONS.md).
+
+Menu names below are from the left sidebar. Settings and who may change them:
+
+| Setting | Where | Who may change it |
+|---|---|---|
+| Users, roles, locations, departments of staff | Administration → Users | Super Administrator |
+| Locations, departments, records from other locations | Administration → Locations & departments | Super Administrator |
+| Prescription letterhead and doctor line | Clinical → Prescription → Prescription settings | Super Administrator |
+| Invoice details per location | Front desk → Billing → Invoice settings | Super Administrator |
+| Treatments, categories, prices, scales | Pharmacy & catalogue → Treatment Master | Super Administrator and doctors |
+| Document, discharge and letter templates | Clinical → Doctor (or Documents) → Clinical documents | Super Administrator and doctors |
+| KPI targets and meaningful change | Front desk → Reports → KPI targets | Super Administrator, Manager, Medical Director |
+| Online booking hours, Waflo connector | Administration → Waflo integration | Super Administrator, Manager |
 
 ## Users and roles
 
@@ -9,13 +22,17 @@ For the clinic's EPR administrator (Super Administrator role). Installation, HTT
 - Create one account per person; never shared accounts. Give the roles they need (a person may have several).
 - Choose the locations each user works at. Super Administrators may use every location.
 - Deactivate leavers on their last day (their history stays). Reset a password from the user's row.
+- Give each user their **departments** too; the location overview lists staff with them.
+- The header under a user's name shows only "Super Administrator" for Super Administrators (hover for all their roles).
+- Only users with a role that may record treatment sessions (therapists, see PERMISSIONS.md) and who work at the
+  location can be chosen as the therapist of a session there.
 - Roles: Super Administrator, Medical Director (oversight, read-only clinical), Doctor / Ayurveda Physician / Modern
   Medical Consultant, Nurse, Panchakarma / Yoga Therapist, Physiotherapist, Dietitian, Pharmacist, Reception, Finance,
   Manager, Auditor. The full matrix is generated from the code in PERMISSIONS.md.
 
 ## Locations
 
-**Administration → Locations**: add a clinic (name, code, address, country). **Invoice series** sets that location's
+**Administration → Locations & departments**: add a clinic (name, code, address, country). **Invoice series** sets that location's
 invoice prefix (e.g. `PR-LDN`); the main location uses `PR`. Closing a location stops sign-in there; its records stay.
 
 Per-location settings:
@@ -23,12 +40,64 @@ Per-location settings:
 - **Invoice details** (seller, bank, footer): Billing → Invoice settings → "Only <location>" to give a location its own
   details, or "All locations" for the shared ones.
 - **Stock** is held per location; purchases and dispensing use the signed-in location.
+- **Services offered**: Treatment Master → a treatment → offered at each location. A service not offered at a location
+  is not listed in prescriptions, programmes or sessions there.
+
+**View** on a location opens its overview: staff (with roles and departments), rooms, and each service with the clinic
+rate, the location price and whether it is offered. It only shows; change staff on the Users page and services and
+prices in Treatment Master.
+
+**Departments** (same page): add, rename, close or reopen. They are the same at every location. Put staff in them on
+the Users page; give rooms and services a department in Treatment Master.
+
+**Records from other locations** (same page). Patient records are shared by all locations. This setting decides what
+happens when someone opens a patient registered at another location, unless the patient has an appointment or session
+at the user's own location:
+
+| Choice | What happens |
+|---|---|
+| Open (default) | The record opens. The Audit log marks it "Patient at <location>". |
+| Ask for a reason | The user picks a reason (continuing care, emergency, administration, other + note). It is kept in the Audit log and lasts 12 hours for that user and patient. |
+| Super Administrator and Medical Director only | Everyone else is refused; the refusal is in the Audit log. |
+
+A patient at the user's own location always opens. Changing the setting is in the Audit log.
 
 ## Catalogue and clinical settings
 
 - **Treatment Master**: treatments, prices, and the **assessment scales** used on Progress (name, range, unit, whether
   higher is better). Retire a scale instead of deleting it. **Review weeks** sets the standard review schedule (e.g. 2, 4, 12).
-- **Retreats & programmes**, **Herbal products**, exam templates and prescription settings.
+- **Treatment categories.** Give every therapy one of these categories, spelled exactly:
+  **Panchakarma**, **Yoga** or **Physiotherapy**. The Treatment plan page suggests therapies by category; sessions get
+  their type (and the yoga or physio fields) from it; Reports count sessions by it. Other categories (e.g.
+  Consultation) are fine for other services. Remove "TEST …" therapies once the real ones are in.
+- **Retreats & programmes**, **Herbal products**, exam templates.
+- **Prescription settings** (Clinical → Prescription, Super Administrator): the letterhead lines and doctor line, in
+  English and Montenegrin. Prescriptions, clinical documents, discharge summaries and letters all print with it.
+
+## Templates
+
+Clinical → Doctor (or Documents) → **Clinical documents**:
+- **Edit templates**: title, opening and closing of the Consultation report, Treatment plan and **Discharge summary**,
+  in English and Crnogorski.
+- **Letter templates**: Referral letter, Medical certificate, Sick leave / fitness for work and To whom it may concern
+  to start with. Add, change or remove templates. Words in braces are filled in from the record when a letter is
+  written: {patient_name}, {dob}, {uhid}, {sex}, {date}, {doctor}, {diagnosis}, {recipient}. Removing a template does
+  not remove letters already written.
+
+The Montenegrin texts supplied with the EPR are a starting point; have them checked by the clinic.
+Template changes are in the Audit log.
+
+## Reports and KPI targets
+
+**Reports** (Super Administrator, Manager, Finance, Medical Director) shows clinician and therapist utilisation, room
+use, programme completion, an outcome summary and, for users with more than one location, all locations side by side.
+
+**Reports → KPI targets** (Super Administrator, Manager, Medical Director):
+- Switch each KPI on or off and set its target (attendance, no-show rate, utilisation, programme completion,
+  patients improved, new patients, money received). The KPI tiles at the top of Reports show each one as Met or Not met.
+- **Meaningful change** per outcome scale: how many points a score must move to count as improved (e.g. Pain 2).
+  Blank counts any change.
+The targets supplied with the EPR are examples; set the clinic's own.
 
 ## Monitoring — Administration → System health
 
@@ -44,6 +113,9 @@ and time. No patient details or query strings are logged.
 
 ## Backups
 
+**Live system on Render:** see DEPLOYMENT.md §10 (Render database backups, an export before each deploy with a
+migration, and the documents disk). The rest of this section is for an own-server installation.
+
 Daily encrypted backup (`deploy/scripts/backup.sh`), copied off the server, and checked after every run:
 
 ```sh
@@ -56,7 +128,9 @@ Rehearse a full restore on a separate machine at least twice a year (DEPLOYMENT.
 
 ## Audit and privacy
 
-- **Administration → Audit**: who opened or changed which record, printed what, exported what. Auditors can read it.
+- **Administration → Audit**: who opened or changed which record, printed what, exported what, and from which
+  location. **Only records opened from another location** lists those openings (with the reason, when one was asked).
+  Export CSV for a period. Auditors can read it.
 - **Subject access request**: open the patient → Red flags & privacy → Download all data. Send uploaded documents
   separately. The export is logged.
 - Patient privacy preferences are on the same page. Deletion of a patient record is a legal decision; it is not done in the EPR.
@@ -68,7 +142,7 @@ Rehearse a full restore on a separate machine at least twice a year (DEPLOYMENT.
 
 ## Updates
 
-Back up first, then update (DEPLOYMENT.md §7). Database changes are applied automatically on start. After an update,
+Back up first, then update (Render: DEPLOYMENT.md §9; own server: §7). Database changes are applied automatically on start. After an update,
 check System health, sign in as a test user of each main role and run the smoke steps in [TEST_PLAN.md](TEST_PLAN.md).
 
 ## Reference documents

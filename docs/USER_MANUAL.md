@@ -15,8 +15,8 @@ in the audit log under your name, so never share your login.
 
 - **Search** at the top (Ctrl+K): name, phone or patient number (e.g. `4080/2026`).
 - **Patients** (Front desk) lists today's and recent patients; **New patient** registers one.
-- An opened patient appears as a tab at the top; you can keep several open and switch between them. The patient card on
-  the right shows age, contacts, **red flags** (red box) and **allergies**. Always check them.
+- An opened patient appears as a tab at the top; you can keep several open and switch between them. The patient header
+  above the pages shows the name, patient number, age, **red flags** and **allergies** (red bar). Always check them.
 - Patient pages: Record, Initial exam, Doctor, Prescription, Treatments, Billing, Documents, Clinical history summary and, under **More**,
   Ayurveda assessment, Treatment plan, Progress & reviews, Red flags & privacy, Clinical modules, Timeline, Discharge, Visits & corrections.
 - If you leave a form unsaved and switch patient, the EPR asks first. Unsaved text is not kept.
@@ -45,14 +45,22 @@ last name (letters only), the full date of birth (not in the future) and the mob
 weight (2 to 400 kg) and hours of sleep (0 to 24) must look right when given; answering Yes to allergies, smoking,
 alcohol or drugs needs the details. A problem is shown in red under the question, in English and Montenegrin.
 
-**Appointments**: Calendar view (click a day in Month view, or a free slot in Week or Day view, to book with a doctor or a therapist; click an appointment for details; each card shows its time, patient, type, doctor and reason, and where several share a time, **Show N more** lists them all). Past days and times can be booked too, e.g. to record a visit that already took place: you are asked to confirm first, and the audit log marks it as backdated or List view (book for
-the open patient). **Book an appointment** (top of the calendar) opens the booking window on the next free time. In the booking window, **New patient** registers
-a patient who is not yet in the EPR with only a **Name** (required) and, if known, **Mobile number**, **Age** and **Location** (town or city) and books
-the slot in one step; you are warned first if the name or number may already be registered. The mobile number is checked
-as you type (a Montenegrin mobile has 8 digits and starts with 6, e.g. 69 123 456; other countries 6 to 13 digits).
-If the time is already taken (the doctor already has a patient then, the same patient is already booked then, or, with
-**Any available**, another patient is already booked at that time) a warning names who is booked and asks **Book anyway?** The date of birth is then
-marked *estimated* (from the age) until the patient gives the real date on the tablet form or staff correct it.
+**Appointments** has a Calendar view and a List view.
+- **Calendar**: click a day in Month view, or a free slot in Week or Day view, to book with a doctor or a therapist;
+  click an appointment for details. Each card shows its time, patient, type, doctor and reason; where several share a
+  time, **Show N more** lists them all. **List** view books for the open patient.
+- **Book an appointment** (top of the calendar) opens the booking window on the next free time.
+- Past days and times can be booked too, e.g. to record a visit that already took place: you are asked to confirm
+  first, and the audit log marks it as backdated.
+- **New patient** (in the booking window) registers a patient who is not yet in the EPR and books the slot in one step.
+  Only the **Name** is required; add the **Mobile number**, **Age** and **Location** (town or city) if known. You are
+  warned first if the name or number may already be registered. The mobile number is checked as you type (a
+  Montenegrin mobile has 8 digits and starts with 6, e.g. 69 123 456; other countries 6 to 13 digits). When an age is
+  given, the date of birth is marked *estimated* until the patient gives the real date on the tablet form or staff
+  correct it.
+- If the time is already taken (the doctor already has a patient then, the same patient is already booked then, or,
+  with **Any available**, another patient is booked at that time), a warning names who is booked and asks **Book anyway?**
+
 Types: New exam, Follow-up, Treatment, Consultation, and **Meeting** / **Lunch** for staff time (for one
 person, or the whole clinic when no one is chosen; patients cannot then be booked into it without a warning, and online
 booking does not offer it). Choose the **Length**; a 60-minute visit fills the whole hour. **Repeat** books every day or
@@ -134,7 +142,8 @@ date); click a group to see only those invoices, click a patient to open their b
   save to Documents**: it is filed under the patient's Documents as a REPORT with today's date and opens on screen.
   Empty sections are left out. Doctors can change the title, opening and closing text of each document under **Edit
   templates**; the letterhead is the one under Prescription settings. Therapists can preview but not save.
-- **Prescription**: medicines and therapies. The pharmacy sees it for dispensing; it can be printed.
+- **Prescription**: medicines, herbal therapy (elixirs, powders, herbal capsules, herbal tablets, oil capsules and oils) and
+  treatments. The pharmacy sees it for dispensing. **Print** in English or Montenegrin on the clinic letterhead.
 - **Treatments** (formerly Therapy sessions): record each session given. Each session has a **Session type**: Panchakarma,
   Yoga, Physiotherapy or Other. It is filled in from the therapy's Treatment Master category (or the therapist's role) and
   can be changed. A **Yoga** session also records asanas, pranayama, meditation / relaxation, modifications and home
@@ -151,7 +160,8 @@ date); click a group to see only those invoices, click a patient to open their b
   30 days) or **Stop the programme** (every session still to come is cancelled and the programme shows "Stopped by
   doctor"). Changes apply only to sessions from today on. Each review is kept with the day of the programme and what it
   changed, and cannot be edited; the last one shows on the programme.
-- **Clinical modules**: problems, outcomes, investigations, referrals, care plans.
+- **Clinical modules** (under **More**): vitals, allergies / ADR, medication reconciliation, problems, outcomes,
+  investigations, referrals and care plans.
 - **Progress & reviews**:
   - *Record scores* on the scales (pain 0–10, sleep, stress, WHO-5, weight, blood pressure…), choose the timepoint
     (baseline, during, end, follow-up) and whether the patient reported it.
@@ -160,6 +170,20 @@ date); click a group to see only those invoices, click a patient to open their b
   - The charts show each scale over time.
 - **Discharge**: discharge summary for the patient and their doctor. **Print / PDF** prints a saved summary on the
   clinic letterhead (choose "Save as PDF" in the print dialog for a file); the print is recorded in the audit log.
+  Choose **English** or **Crnogorski** above the saved summaries: headings and patient details print in that language.
+  The title, opening text and closing text come from the **Discharge summary** template (Doctor > Clinical documents >
+  **Edit templates**, in both languages); the letterhead is the one in Prescription settings.
+- **Letter templates** (Doctor or Documents > Clinical documents > **Letter templates**, for doctors): the clinic's
+  letters: Referral letter, Medical certificate, Sick leave / fitness for work and To whom it may concern to start with.
+  Each has a name and a subject and text in English and Crnogorski (an empty Crnogorski text uses the English one).
+  Words in braces are filled in from the record when a letter is written: {patient_name}, {dob}, {uhid}, {sex},
+  {date}, {doctor}, {diagnosis}, {recipient}. Add a template with **Add template**; remove one with **Remove this
+  template** (letters already written are kept).
+- **Letters** (Discharge page > **Write a letter**, for doctors): choose a letter template and English or Crnogorski;
+  the subject and text are filled in from the patient's record (name, date of birth, patient number, latest diagnosis,
+  your name). Add the recipient, change the text as needed and press **Sign & Save Letter**. Saved letters are listed
+  under **Saved letters** with **Print / PDF**: the letter prints on the clinic letterhead in the language it was
+  written in. Letters also appear on the Clinical history summary.
 - **Timeline**: everything about the patient in date order.
 
 ## 5. Red flags and privacy
@@ -203,7 +227,15 @@ Open the patient → More → **Red flags & privacy**.
 
 The **Dashboard** shows today's appointments, red flags, reviews due, open invoices and stock alerts for your role.
 Administrators also see when the **last backup** was written (green when within a day; details in System health).
-**Reports** (managers, finance, medical director): appointments and attendance, sessions, new patients, revenue,
+**Today's treatments** (staff who see appointments): every treatment session booked today at your location, in time
+order, with the patient, therapy, room, therapist, programme and status (Planned, Done, Missed; cancelled ones are
+left out), and how many are done and still to come. Therapists with sessions today can tick **Only mine**. Click a
+row to open the patient's Treatments page; **Open room schedule** shows the full day.
+**Ongoing programmes** (staff who read clinical records): every programme running at your location: the patient, the
+programme and its dates, **Day N of M**, sessions done of those booked (and missed), sessions today and the last doctor
+review. A programme past its end date that is still open shows **Ended, not closed**: complete or stop it on the
+patient's Treatments page. Click a row to open that page.
+**Reports** (Super Administrators, managers, finance, medical director): appointments and attendance, sessions, new patients, revenue,
 programme sales, therapist and room use, outcomes — for any period up to a year, printable.
 **Clinician utilisation** shows each doctor: appointments booked with them (attended, no-show, cancelled, upcoming),
 hours booked against the hours available (their weekly hours from the online booking set-up, else 8 h days Mon–Sat,
@@ -213,11 +245,44 @@ session type (Panchakarma, Yoga, Physio, Other) and shows the average physiother
 **Programme completion** lists each programme running in the period: enrolments active, completed, stopped by the
 doctor and cancelled; completion (completed out of those that ended, i.e. completed or stopped); sessions done of
 those booked, missed sessions and attendance.
+**Outcome summary** takes, for each scale, every patient with a baseline (first) score and a later score in the
+period: how many improved, stayed the same or got worse (by the scale's direction), the average baseline → latest,
+the same split by the kind of sessions the patient had (Panchakarma, Yoga, Physiotherapy, Other) and by programme,
+and the list of patients (names only for staff who may read clinical records). On the same day a score "after a
+session" counts as later than the one "before" it.
+**KPI targets** (link at the top of Reports; managers, the medical director and Super Admin can change them):
+switch each key figure on or off and give its target (appointment attendance, no-show rate, clinician, therapist and
+room utilisation, programme completion and attendance, patients improved, new patients, money received). Below,
+give each outcome scale a **meaningful change**: a patient counts as improved or worse only when their score moved by
+at least that much (e.g. Pain 2), smaller changes count as unchanged. Empty means any change counts.
+The switched-on KPIs show at the top of Reports for the chosen period: the actual value, the target and **Met**,
+**Not met** or **No data** (with an icon), and how many are met; the print starts with the same table. Utilisation KPIs
+are total hours booked over total hours available (clinicians: only those with appointments); patients improved
+counts every scale that has a direction.
 
 ## 8. Locations and departments (administrators)
 
 - **Locations & departments** (menu): add a location, its short code and invoice series; close one that is no longer
   used. Patient records are shared by every location.
+- **Location overview** (same page, **View** on a location): the location at a glance: staff (with roles and
+  departments; Super Administrators work at every location), rooms, every service with the clinic rate, the price at
+  this location and whether it is offered here, and counts of patients registered there and upcoming appointments.
+  It only shows; change staff on the Users page and services or location prices in Treatment Master.
+- **Records from other locations** (Locations & departments): choose whether staff may open the record of a patient
+  registered at another location who has never been booked or treated at theirs. **Open** (default): yes, marked in
+  the Audit log. **Ask for a reason**: a window asks for the reason (Continuing care, Emergency, Administration or
+  Other with details); the record then opens and stays open to that person for 12 hours. **Super Administrator and
+  Medical Director only**: others are refused with a message. Super Administrators and the Medical Director can always
+  open them. Patients from another location show its name in the patient search.
+- **Records opened from another location** (Audit log): every entry shows the location the user was working in.
+  When someone opens a patient registered at another location who was never booked or treated at their own, the entry
+  is marked "Patient at {location}". Tick **Only records opened from another location** to list just those; the CSV
+  export has the same columns.
+- **All locations** (Reports, last card): for someone who works at more than one location (a Super Administrator
+  works at all of them): every location side by side for the same period: appointments, attendance, no-show rate, new
+  patients, therapy sessions, clinician / therapist / room utilisation, programmes, patients improved, invoiced,
+  received, outstanding and how many KPI targets were met. The other cards stay for the location you work in; it is
+  also in the print.
 - **Departments** (same page): add the clinic's departments, e.g. Consultation, Panchakarma, Yoga, Physiotherapy. They
   are the same at every location. The list shows how many staff, rooms at your location and services each has. A
   closed department can no longer be chosen; reopen it if needed.

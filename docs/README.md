@@ -4,7 +4,7 @@
 |---|---|
 | [USER_MANUAL.md](USER_MANUAL.md) | Clinic staff: day-to-day use by role |
 | [ADMIN_GUIDE.md](ADMIN_GUIDE.md) | EPR administrator: users, locations, settings, monitoring, backups |
-| [../DEPLOYMENT.md](../DEPLOYMENT.md) | Hosting operator: install, HTTPS, backups, restore, monitoring, updates |
+| [../DEPLOYMENT.md](../DEPLOYMENT.md) | Hosting operator: Render (live) and own-server installs, updates, rollback, backups, restore, monitoring |
 | [SECURITY_AND_DATA_PROTECTION.md](SECURITY_AND_DATA_PROTECTION.md) | Encryption, access control, GDPR, incidents |
 | [TEST_PLAN.md](TEST_PLAN.md) | Automated checks, deployment smoke test, role and acceptance tests |
 | [PERMISSIONS.md](PERMISSIONS.md) | Permission matrix (generated) |

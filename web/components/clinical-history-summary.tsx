@@ -10,6 +10,7 @@ import { TREATMENT_PLAN_SECTION, planRows, readPlan } from "@/lib/treatment-plan
 import { usePatient } from "@/lib/patient";
 import { SESSION_TYPES, detailRows, sessionTypeLabel } from "@/lib/session-types";
 import type { ClinicalRecord, MedRec, TreatmentSession } from "@/lib/types";
+import type { SavedLetter } from "@/lib/print";
 import { useFetch } from "@/lib/use-fetch";
 import { Card, Pill } from "@/components/ui";
 
@@ -120,6 +121,7 @@ export function ClinicalHistorySummary() {
     <AyurvedaHistory records={records.filter(r => r.section === AYURVEDA_SECTION)} />
     <ExamHistory records={records.filter(r => r.section === "INITIAL_EXAM")} />
     <VitalsHistory rows={allVitals} />
+    <LetterHistory patientId={patient!.patient_id} />
     </>
   );
 }
@@ -189,6 +191,23 @@ function PlanHistory({ records }: { records: ClinicalRecord[] }) {
 }
 
 /** Completed treatment sessions (Panchakarma, Yoga, Physiotherapy…) with their notes and type-specific fields. */
+/** Letters written for the patient (Discharge page), newest first. */
+function LetterHistory({ patientId }: { patientId: string }) {
+  const { data, error, loading } = useFetch<SavedLetter[]>(`/api/patients/${patientId}/letters`);
+  return (
+    <Card title="Letters" aside={<span className="flex items-center gap-3"><Pill tone="gray">{data?.length ?? 0}</Pill><Link href="/discharge" className="text-xs font-semibold text-brand hover:underline">Open Discharge &amp; letters</Link></span>}>
+      {error ? <None>Could not load: {error}</None> : loading && !data ? <None>Loading…</None> : !data?.length ? <None>No letters yet.</None> : data.map((l, i) => (
+        <details key={l.id} open={i === 0} className="border-b border-line py-3 last:border-0">
+          <summary className="cursor-pointer text-sm"><b>{fmtDate(l.created_at)}</b>{l.author_name ? ` · ${l.author_name}` : ""} — {l.subject || l.letter_type || "Letter"}</summary>
+          <div className="mt-3">
+            <Fields rows={[["Template", l.letter_type], ["Recipient", l.recipient], ["Text", l.body]]} />
+          </div>
+        </details>
+      ))}
+    </Card>
+  );
+}
+
 function SessionHistory({ patientId }: { patientId: string }) {
   const { data, error, loading } = useFetch<TreatmentSession[]>(`/api/patients/${patientId}/treatment-sessions`);
   const done = (data ?? []).filter(s => s.status === "COMPLETED");

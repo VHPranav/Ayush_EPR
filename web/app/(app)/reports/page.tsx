@@ -2,11 +2,14 @@
 
 // Management reports for a period at the current location: attendance, revenue, programme sales and completion,
 // pharmacy, outstanding invoices, therapist and room utilisation and outcome summaries. Printable.
+import Link from "next/link";
+import { CircleCheck, CircleMinus, CircleX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, money } from "@/lib/format";
 import { printReport } from "@/lib/print";
 import { useToast } from "@/lib/toast";
+import { sessionTypeLabel } from "@/lib/session-types";
 import { useFetch } from "@/lib/use-fetch";
 import { Button, Card, Empty, Field, Input, PageHead, Pill, StatCard, Table, Td, ViewOnly } from "@/components/ui";
 
@@ -26,6 +29,15 @@ interface ProgrammeCompletion {
   name: string; enrolments: number; active: number; completed: number; stopped: number; cancelled: number;
   sessions_done: number; sessions_missed: number; sessions_total: number; completionRate: number | null; attendanceRate: number | null;
 }
+/** Outcome figures for a group of patients (all, one programme or one kind of session). */
+interface OutcomeGroup { grp?: string; patients: number; avg_baseline: number; avg_latest: number; avg_change: number; improved: number; unchanged: number; worse: number; improvedRate: number | null }
+interface OutcomeScale extends OutcomeGroup {
+  scale_id: string; name: string; unit: string | null; higher_is_better: boolean | null; meaningfulChange?: number | null;
+  byProgramme: OutcomeGroup[]; byType: OutcomeGroup[];
+  patientList: { patient_id: string; uhid: string; name?: string; baseline: number; latest: number; change: number; baseline_date: string; latest_date: string }[];
+}
+/** A KPI switched on under KPI targets, with its value for the period (null: no data). */
+interface KpiResult { id: string; label: string; unit: string; better: "higher" | "lower"; target: number; actual: number | null; met: boolean | null }
 interface Kpis {
   from: string; to: string; workingDays: number; hoursPerDay: number;
   appointments: { total: number; attended: number; noShow: number; cancelled: number; scheduled: number; attendanceRate: number | null };
@@ -39,13 +51,32 @@ interface Kpis {
   outstanding: { invoices: number; owed: number; overdue: number };
   therapists: Utilisation[];
   clinicians?: Clinician[];
+  kpis?: KpiResult[];
   rooms: Utilisation[];
-  outcomes: { name: string; unit: string | null; higher_is_better: boolean | null; patients: number; avg_change: number; improved: number; unchanged: number; worse: number }[];
+  outcomes: { name: string; unit: string | null; higher_is_better: boolean | null; patients: number; avg_change: number; improved: number; unchanged: number; worse: number; improvedRate?: number | null }[];
 }
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const pct = (v: number | null) => (v === null ? "—" : `${v}%`);
+const kpiValue = (k: KpiResult, v: number | null) => (v === null ? "—" : k.unit === "%" ? `${v}%` : k.unit === "€" ? money(v) : `${v} ${k.unit}`);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const signed = (v: number, unit?: string | null) => `${v > 0 ? "+" : ""}${v}${unit ? ` ${unit}` : ""}`;
+
+/** One location's key figures for the period, from GET /api/reports/locations. */
+interface LocationRow {
+  id: string; name: string; code: string; current: boolean;
+  appointments: { total: number; attended: number; noShow: number; attendanceRate: number | null };
+  sessions: { completed: number; missed: number };
+  newPatients: number;
+  revenue: { invoiced: string | number; received: string | number };
+  outstanding: { owed: string | number; invoices: number };
+  programmes: { running: number; completed: number; stopped: number; attendanceRate: number | null; completionRate: number | null };
+  noShowRate: number | null; patientsImproved: number | null;
+  clinicians: { hours: number; utilisation: number | null };
+  therapists: { hours: number; utilisation: number | null };
+  rooms: { hours: number; utilisation: number | null };
+  kpisMet: number; kpisWithData: number; kpis: KpiResult[];
+}
 
 export default function ReportsPage() {
   const { can, user } = useAuth();
@@ -63,6 +94,10 @@ export default function ReportsPage() {
   const allowed = can("reports.read");
   const valid = !!from && !!to && from <= to;
   const { data, error, loading } = useFetch<Kpis>(allowed && valid ? `/api/reports/kpis?from=${from}&to=${to}` : null);
+  const outcomes = useFetch<{ scales: OutcomeScale[] }>(allowed && valid ? `/api/reports/outcomes?from=${from}&to=${to}` : null);
+  // Locations side by side: only for someone who works at more than one (a Super Administrator works at all of them).
+  const multi = (user?.locations?.length ?? 0) > 1;
+  const byLocation = useFetch<{ locations: LocationRow[] }>(allowed && valid && multi ? `/api/reports/locations?from=${from}&to=${to}` : null);
   const preset = (months: number) => {
     const now = new Date();
     setFrom(iso(new Date(now.getFullYear(), now.getMonth() - months + 1, 1)));
@@ -73,6 +108,10 @@ export default function ReportsPage() {
     if (!data) return;
     const d = data;
     const ok = printReport(`Reports · ${fmtDate(from)} – ${fmtDate(to)}`, user?.location?.name ?? "", [
+      ...(byLocation.data?.locations.length ? [{ heading: "All locations", head: ["Location", ...LOCATION_ROWS.map(r => r.label)],
+        rows: byLocation.data.locations.map(l => [l.name, ...LOCATION_ROWS.map(r => r.text(l))]) }] : []),
+      ...(d.kpis?.length ? [{ heading: "KPI targets", head: ["Key figure", "Actual", "Target", "Status"],
+        rows: d.kpis.map(k => [k.label, kpiValue(k, k.actual), `${k.better === "higher" ? "≥" : "≤"} ${kpiValue(k, k.target)}`, k.met === null ? "No data" : k.met ? "Met" : "Not met"]) }] : []),
       { heading: "Key figures", head: ["", "Value"], rows: [
         ["Appointments (attended / no-show)", `${d.appointments.total} (${d.appointments.attended} / ${d.appointments.noShow})`],
         ["Appointment attendance", pct(d.appointments.attendanceRate)],
@@ -93,6 +132,13 @@ export default function ReportsPage() {
         rows: d.therapists.map(t => [t.name, String(t.done), String(t.missed ?? 0), String(t.hours), pct(t.utilisation), `${t.panchakarma ?? 0} / ${t.yoga ?? 0} / ${t.physio ?? 0} / ${t.other ?? 0}`, painText(t)]) },
       { heading: "Room utilisation", head: ["Room", "Sessions done", "Hours booked", "Utilisation"], rows: d.rooms.map(r => [r.name, String(r.done), String(r.hours), pct(r.utilisation)]) },
       { heading: "Outcomes (baseline → latest score in the period)", head: ["Scale", "Patients", "Improved", "Unchanged", "Worse", "Average change"], rows: d.outcomes.map(o => [o.name, String(o.patients), String(o.improved), String(o.unchanged), String(o.worse), `${o.avg_change > 0 ? "+" : ""}${o.avg_change}${o.unit ? ` ${o.unit}` : ""}`]) },
+      ...(outcomes.data?.scales ?? []).flatMap(o => [
+        { heading: `Outcome summary: ${o.name} (${plural(o.patients, "patient")}, ${pct(o.improvedRate)} improved, ${o.avg_baseline} → ${o.avg_latest})`, head: ["Group", "Patients", "Improved", "Unchanged", "Worse", "Average change"],
+          rows: [...o.byType.map(g => [`Sessions: ${sessionTypeLabel(g.grp)}`, g]), ...o.byProgramme.map(g => [`Programme: ${g.grp}`, g])].map(([label, g]) => {
+            const x = g as OutcomeGroup;
+            return [label as string, String(x.patients), `${x.improved} (${pct(x.improvedRate)})`, String(x.unchanged), String(x.worse), signed(x.avg_change, o.unit)];
+          }) },
+      ]),
       { heading: "Daily attendance", head: ["Date", "Appointments", "Sessions done", "Patients seen"], rows: d.days.filter(x => x.appointments || x.sessions || x.patients).map(x => [fmtDate(x.date), String(x.appointments), String(x.sessions), String(x.patients)]) },
     ]);
     if (!ok) toast("Allow pop-ups for this site to print");
@@ -102,7 +148,7 @@ export default function ReportsPage() {
   return (
     <>
       <PageHead title="Reports" subtitle={`Attendance, revenue, programmes, utilisation and outcomes${user?.location ? ` at ${user.location.name}` : ""}.`} />
-      <Card title="Period" aside={<Button onClick={print} disabled={!data}>Print</Button>}>
+      <Card title="Period" aside={<span className="flex items-center gap-3"><Link href="/reports/targets" className="text-sm font-semibold text-brand hover:underline">KPI targets</Link><Button onClick={print} disabled={!data}>Print</Button></span>}>
         <div className="flex flex-wrap items-end gap-3">
           <Field label="From"><Input type="date" value={from} onChange={e => setFrom(e.target.value)} /></Field>
           <Field label="To"><Input type="date" value={to} onChange={e => setTo(e.target.value)} /></Field>
@@ -112,14 +158,54 @@ export default function ReportsPage() {
         </div>
         {!valid && from && to && <p className="m-0 text-sm text-red-600">The period ends before it starts.</p>}
       </Card>
-      {error ? <Card><Empty>Could not load: {error}</Empty></Card> : loading || !data ? <Card><Empty>Loading…</Empty></Card> : <Report d={data} />}
+      {error ? <Card><Empty>Could not load: {error}</Empty></Card> : loading || !data ? <Card><Empty>Loading…</Empty></Card> : <Report d={data} outcomes={outcomes.data?.scales ?? null} outcomesError={outcomes.error} />}
+      {multi && <LocationComparison rows={byLocation.data?.locations ?? null} error={byLocation.error} />}
     </>
   );
 }
 
-function Report({ d }: { d: Kpis }) {
+/** The figures compared across locations, in order; each as text for the screen and the print. */
+const LOCATION_ROWS: { label: string; text: (l: LocationRow) => string }[] = [
+  { label: "Appointments", text: l => String(l.appointments.total) },
+  { label: "Attendance", text: l => pct(l.appointments.attendanceRate) },
+  { label: "No-show rate", text: l => pct(l.noShowRate) },
+  { label: "New patients", text: l => String(l.newPatients) },
+  { label: "Therapy sessions done / missed", text: l => `${l.sessions.completed} / ${l.sessions.missed}` },
+  { label: "Clinician utilisation", text: l => `${pct(l.clinicians.utilisation)} (${l.clinicians.hours} h)` },
+  { label: "Therapist utilisation", text: l => `${pct(l.therapists.utilisation)} (${l.therapists.hours} h)` },
+  { label: "Room utilisation", text: l => `${pct(l.rooms.utilisation)} (${l.rooms.hours} h)` },
+  { label: "Programmes running / completed", text: l => `${l.programmes.running} / ${l.programmes.completed}` },
+  { label: "Programme completion", text: l => pct(l.programmes.completionRate) },
+  { label: "Programme session attendance", text: l => pct(l.programmes.attendanceRate) },
+  { label: "Patients improved", text: l => pct(l.patientsImproved) },
+  { label: "Invoiced", text: l => money(l.revenue.invoiced) },
+  { label: "Received (net of refunds)", text: l => money(l.revenue.received) },
+  { label: "Outstanding", text: l => `${money(l.outstanding.owed)} (${l.outstanding.invoices})` },
+  { label: "KPI targets met", text: l => (l.kpis.length ? `${l.kpisMet} of ${l.kpis.length}${l.kpisWithData < l.kpis.length ? ` (${l.kpis.length - l.kpisWithData} no data)` : ""}` : "—") },
+];
+
+/** Every location the user works at side by side for the period. The rest of the page is the current location only. */
+function LocationComparison({ rows, error }: { rows: LocationRow[] | null; error: string | null }) {
+  return (
+    <Card title="All locations" aside={<span className="text-xs text-muted">Same period, side by side · the cards above are for the location you are working in</span>}>
+      {error ? <Empty>Could not load: {error}</Empty> : rows === null ? <Empty>Loading…</Empty> : (
+        <Table head={["", ...rows.map(l => (l.current ? `${l.name} (current)` : l.name))]}>
+          {LOCATION_ROWS.map(r => (
+            <tr key={r.label}>
+              <Td><span className="text-ink-2">{r.label}</span></Td>
+              {rows.map(l => <Td key={l.id}>{r.text(l)}</Td>)}
+            </tr>
+          ))}
+        </Table>
+      )}
+    </Card>
+  );
+}
+
+function Report({ d, outcomes, outcomesError }: { d: Kpis; outcomes: OutcomeScale[] | null; outcomesError: string | null }) {
   return (
     <>
+      {!!d.kpis?.length && <KpiTiles kpis={d.kpis} />}
       <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Appointments" value={d.appointments.total} hint={`${d.appointments.attended} attended${d.appointments.attendanceRate === null ? "" : ` (${d.appointments.attendanceRate}%)`} · ${plural(d.appointments.noShow, "no-show")}`} />
         <StatCard label="Therapy sessions done" value={d.sessions.completed} hint={`${plural(d.sessions.patients, "patient")} · ${d.sessions.missed} missed`} />
@@ -169,7 +255,7 @@ function Report({ d }: { d: Kpis }) {
               {d.outcomes.map(o => (
                 <tr key={o.name}>
                   <Td>{o.name}</Td><Td>{o.patients}</Td>
-                  <Td>{o.higher_is_better === null ? "—" : <span className="font-semibold text-ink">{o.improved}</span>}</Td>
+                  <Td>{o.higher_is_better === null ? "—" : <><span className="font-semibold text-ink">{o.improved}</span>{o.improvedRate != null && <span className="text-xs text-muted"> ({o.improvedRate}%)</span>}</>}</Td>
                   <Td>{o.unchanged}</Td>
                   <Td>{o.higher_is_better === null ? "—" : o.worse}</Td>
                   <Td>{o.avg_change > 0 ? "+" : ""}{o.avg_change}{o.unit ? ` ${o.unit}` : ""}</Td>
@@ -180,10 +266,63 @@ function Report({ d }: { d: Kpis }) {
         </Card>
       </div>
 
+      <Card title="Outcome summary" aside={<span className="text-xs text-muted">Baseline (first score) → latest score in the period, per scale; by kind of session and programme</span>}>
+        {outcomesError ? <Empty>Could not load: {outcomesError}</Empty> : !outcomes ? <Empty>Loading…</Empty> : <OutcomeSummary scales={outcomes} />}
+      </Card>
+
       <Card title="Programme completion" aside={<span className="text-xs text-muted">Programmes running in the period · completion = completed of those that ended (completed or stopped)</span>}>
         <ProgrammeCompletionTable rows={d.programmes.byProgramme ?? []} />
       </Card>
     </>
+  );
+}
+
+function OutcomeSummary({ scales }: { scales: OutcomeScale[] }) {
+  if (!scales.length) return <Empty>No patient has a baseline and a later score in this period.</Empty>;
+  return (
+    <div className="divide-y divide-line">
+      {scales.map(o => {
+        const groups = [...o.byType.map(g => ({ ...g, label: `${sessionTypeLabel(g.grp)} sessions` })), ...o.byProgramme.map(g => ({ ...g, label: g.grp ?? "" }))];
+        return (
+          <section key={o.scale_id} className="py-4 first:pt-0 last:pb-0">
+            <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h3 className="m-0 text-base font-semibold text-ink">{o.name}</h3>
+              <span className="text-sm text-ink-2">{plural(o.patients, "patient")} · average {o.avg_baseline} → {o.avg_latest}{o.unit ? ` ${o.unit}` : ""} ({signed(o.avg_change, o.unit)})</span>
+              {o.higher_is_better !== null && <Pill tone={o.improvedRate !== null && o.improvedRate >= 50 ? "green" : "amber"}>{`${pct(o.improvedRate)} improved`}</Pill>}
+              <span className="text-xs text-muted">{o.improved} improved · {o.unchanged} unchanged · {o.worse} worse{o.meaningfulChange ? ` · counts a change of ${o.meaningfulChange} or more` : ""}</span>
+            </div>
+            {groups.length > 0 && (
+              <Table head={["Group", "Patients", "Improved", "Unchanged", "Worse", "Baseline → latest", "Average change"]}>
+                {groups.map(g => (
+                  <tr key={g.label}>
+                    <Td>{g.label}</Td><Td>{g.patients}</Td>
+                    <Td>{o.higher_is_better === null ? "—" : <>{g.improved}<span className="text-xs text-muted"> ({pct(g.improvedRate)})</span></>}</Td>
+                    <Td>{g.unchanged}</Td><Td>{o.higher_is_better === null ? "—" : g.worse}</Td>
+                    <Td>{g.avg_baseline} → {g.avg_latest}</Td><Td>{signed(g.avg_change, o.unit)}</Td>
+                  </tr>
+                ))}
+              </Table>
+            )}
+            <details className="mt-2">
+              <summary className="cursor-pointer text-sm font-semibold text-brand">Patients ({o.patientList.length})</summary>
+              <Table head={["Patient", "Baseline", "Latest", "Change"]}>
+                {o.patientList.map(p => {
+                  const better = o.higher_is_better === null || p.change === 0 ? null : (p.change > 0) === o.higher_is_better;
+                  return (
+                    <tr key={p.patient_id}>
+                      <Td>{p.name ? <>{p.name} <span className="text-xs text-muted">{p.uhid}</span></> : p.uhid}</Td>
+                      <Td>{p.baseline}<span className="block text-xs text-muted">{fmtDate(p.baseline_date)}</span></Td>
+                      <Td>{p.latest}<span className="block text-xs text-muted">{fmtDate(p.latest_date)}</span></Td>
+                      <Td><span className={better === null ? "" : better ? "font-semibold text-ink" : "text-danger"}>{signed(p.change, o.unit)}</span>{better !== null && <span className="text-xs text-muted"> {better ? "better" : "worse"}</span>}</Td>
+                    </tr>
+                  );
+                })}
+              </Table>
+            </details>
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
@@ -228,6 +367,29 @@ function UtilisationTable({ rows, label, empty, byType }: { rows: Utilisation[];
         </tr>
       ))}
     </Table>
+  );
+}
+
+function KpiTiles({ kpis }: { kpis: KpiResult[] }) {
+  const met = kpis.filter(k => k.met).length, measured = kpis.filter(k => k.met !== null).length;
+  return (
+    <Card title="KPI targets" aside={<span className="flex items-center gap-3 text-xs text-muted">{met} of {measured} met<Link href="/reports/targets" className="font-semibold text-brand hover:underline">Change targets</Link></span>}>
+      <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-4">
+        {kpis.map(k => {
+          const [Icon, label, tone] = k.met === null ? [CircleMinus, "No data", "text-muted"] : k.met ? [CircleCheck, "Met", "text-brand"] : [CircleX, "Not met", "text-danger"];
+          return (
+            <li key={k.id} className="rounded-xl border border-line px-4 py-3">
+              <div className="text-sm text-ink-2">{k.label}</div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-2xl font-semibold text-ink">{kpiValue(k, k.actual)}</span>
+                <span className="text-xs text-muted">target {k.better === "higher" ? "≥" : "≤"} {kpiValue(k, k.target)}</span>
+              </div>
+              <div className={`mt-1 flex items-center gap-1.5 text-sm font-semibold ${tone}`}><Icon size={16} aria-hidden /> {label}</div>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
   );
 }
 

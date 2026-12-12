@@ -507,6 +507,94 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       await assert.rejects(pool.query('TRUNCATE chart_changes'), /append-only/);
       await assert.rejects(pool.query('TRUNCATE audit_log'), /append-only/);
     });
+    await t.test('location access: own locations only, per-location records and records from other locations', async () => {
+      // Calls as another signed-in user (token) without touching the administrator's token.
+      const as = async (tok, method, route, body) => {
+        const response = await fetch(base + route, { method,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+          body: body === undefined ? undefined : JSON.stringify(body) });
+        return { status: response.status, body: await response.json().catch(() => ({})) };
+      };
+      const signIn = async username => (await call('POST', '/api/auth/login', { username, password: 'Location-Test-Password-1!' })).body.token;
+      const adminToken = token;
+      const main = (await call('GET', '/api/locations')).body.find(l => l.is_default).location_id;
+      const second = await call('POST', '/api/locations', { name: 'Test Second Site', code: 'TST2' });
+      assert.equal(second.status, 201);
+      const other = second.body.location_id;
+      const user = async (username, locationIds) => {
+        const created = await call('POST', '/api/users', { username, displayName: username, password: 'Location-Test-Password-1!', roles: ['DOCTOR'] });
+        assert.equal(created.status, 201);
+        const id = created.body.user_id ?? (await call('GET', '/api/users')).body.find(u => u.username === username).user_id;
+        assert.equal((await call('PUT', `/api/users/${id}/locations`, { locationIds })).status, 200);
+      };
+      await user('loc.one', [main]);
+      await user('loc.two', [main, other]);
+      const one = await signIn('loc.one'), two = await signIn('loc.two');
+      // A user cannot switch to a location they are not given.
+      assert.equal((await as(one, 'POST', '/api/auth/location', { locationId: other })).status, 403);
+      assert.equal((await as(two, 'POST', '/api/auth/location', { locationId: other })).status, 200);
+
+      // A patient registered at the main location, with a planned session there.
+      const p = (await call('POST', '/api/patients', { name: 'Test Location Patient' })).body.patient_id;
+      const session = await call('POST', `/api/patients/${p}/treatment-sessions`, { status: 'PLANNED', procedureNotes: 'Test session', sessionDate: '2030-01-07' });
+      assert.equal(session.status, 201, JSON.stringify(session.body));
+      // Records kept per location: a session at the main location cannot be changed from the second one.
+      const patched = await as(two, 'PATCH', `/api/treatment-sessions/${session.body.id}`, { status: 'CANCELLED' });
+      assert.equal(patched.status, 403);
+      assert.match(patched.body.error, /another location/);
+
+      const policy = async value => assert.equal((await call('PUT', '/api/cross-location-access', { policy: value })).status, 200);
+      assert.equal((await call('PUT', '/api/cross-location-access', { policy: 'NONE' })).status, 400);
+      try {
+        // OPEN (default): the record opens, and the audit log marks it as opened from another location.
+        assert.equal((await call('GET', '/api/cross-location-access')).body.policy, 'OPEN');
+        assert.equal((await as(two, 'GET', `/api/patients/${p}`)).status, 200);
+        const marked = (await call('GET', '/api/audit?otherLocation=1&action=VIEW_PATIENT')).body;
+        assert.ok(marked.some(e => e.username === 'loc.two' && e.details.patientId === p && e.location_name === 'Test Second Site'));
+        // The search shows where the patient is registered.
+        assert.ok((await as(two, 'GET', '/api/patients?q=Test%20Location%20Patient')).body[0].other_location);
+
+        // RESTRICTED: refused for a doctor, also on a module; a Super Administrator still opens it.
+        await policy('RESTRICTED');
+        const refused = await as(two, 'GET', `/api/patients/${p}`);
+        assert.equal(refused.status, 403);
+        assert.equal(refused.body.code, 'OTHER_LOCATION');
+        assert.equal((await as(two, 'GET', `/api/patients/${p}/allergies`)).status, 403);
+        assert.equal((await as(one, 'GET', `/api/patients/${p}`)).status, 200, 'at the patient\'s own location');
+        assert.equal((await as(adminToken, 'POST', '/api/auth/location', { locationId: other })).status, 200);
+        assert.equal((await as(adminToken, 'GET', `/api/patients/${p}`)).status, 200);
+        // A patient booked at the second location belongs there as well.
+        const q = (await as(adminToken, 'POST', '/api/patients', { name: 'Test Location Patient Two' })).body.patient_id;
+        await pool.query('UPDATE patients SET location_id=$1 WHERE patient_id=$2', [main, q]);
+        const booked = await as(adminToken, 'POST', `/api/patients/${q}/appointments`, { appointmentAt: '2030-01-08T09:00:00Z', durationMinutes: 30, type: 'CONSULTATION' });
+        assert.equal(booked.status, 201, JSON.stringify(booked.body));
+        assert.equal((await as(two, 'GET', `/api/patients/${q}`)).status, 200);
+        assert.equal((await as(adminToken, 'POST', '/api/auth/location', { locationId: main })).status, 200);
+
+        // REASON: a reason is asked first; "Other" needs details; afterwards the record opens.
+        await policy('REASON');
+        const asked = await as(two, 'GET', `/api/patients/${p}/timeline`);
+        assert.equal(asked.status, 403);
+        assert.equal(asked.body.code, 'REASON_REQUIRED');
+        assert.ok(asked.body.reasons.includes('Emergency'));
+        assert.equal((await as(two, 'POST', `/api/cross-location-access/${p}`, { reason: 'Other' })).status, 400);
+        assert.equal((await as(two, 'POST', `/api/cross-location-access/${p}`, { reason: 'Nope' })).status, 400);
+        assert.equal((await as(two, 'POST', `/api/cross-location-access/${p}`, { reason: 'Continuing care', note: 'Test follow-up' })).status, 201);
+        assert.equal((await as(two, 'GET', `/api/patients/${p}`)).status, 200);
+        const given = (await call('GET', '/api/audit?action=OPEN_OTHER_LOCATION_RECORD')).body.find(e => e.username === 'loc.two');
+        assert.equal(given.details.reason, 'Continuing care');
+        assert.equal(given.location_name, 'Test Second Site');
+        // Only the user who gave the reason is let in.
+        const three = await (async () => { await user('loc.three', [main, other]); const tok = await signIn('loc.three'); await as(tok, 'POST', '/api/auth/location', { locationId: other }); return tok; })();
+        assert.equal((await as(three, 'GET', `/api/patients/${p}`)).status, 403);
+        // Sign-in still comes first.
+        assert.equal((await fetch(base + `/api/patients/${p}`)).status, 401);
+      } finally {
+        token = adminToken;
+        await call('POST', '/api/auth/location', { locationId: main });
+        await policy('OPEN');
+      }
+    });
     await t.test('all 15 roles pass the end-to-end permission smoke suite', async () => {
       const smoke = spawn(process.execPath, ['role-smoke.mjs'], { cwd: import.meta.dirname,
         env: { ...process.env, BASE_URL: base, SMOKE_ADMIN_USER: 'regression', SMOKE_ADMIN_PASSWORD: 'Regression-Only-Password!' },

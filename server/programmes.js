@@ -94,6 +94,28 @@ export function registerProgrammes({ app, pool, auth, audit }) {
     res.json((await c.query(`${PROGRAMME_SELECT} WHERE p.programme_id=$1`, [req.params.id])).rows[0]);
   }));
 
+  // ── Programmes running now at this location (Dashboard) ─────────────────────
+  // Active enrolments that have started; one that is past its end date but not yet closed is listed too (ended: true).
+  app.get('/api/programmes/ongoing', auth, requirePerm('clinical.read'), async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT e.enrolment_id, e.patient_id, p.name AS patient_name, p.uhid, e.name AS programme_name,
+              to_char(e.start_date,'YYYY-MM-DD') AS start_date, to_char(e.end_date,'YYYY-MM-DD') AS end_date,
+              (CURRENT_DATE - e.start_date + 1)::int AS day_number, (e.end_date - e.start_date + 1)::int AS days,
+              (e.end_date < CURRENT_DATE) AS ended,
+              count(ts.id) FILTER (WHERE ts.status<>'CANCELLED')::int AS total,
+              count(ts.id) FILTER (WHERE ts.status='COMPLETED')::int AS completed,
+              count(ts.id) FILTER (WHERE ts.status='MISSED')::int AS missed,
+              count(ts.id) FILTER (WHERE ts.status<>'CANCELLED' AND ts.session_date=CURRENT_DATE)::int AS today,
+              (SELECT json_build_object('reviewed_at',pr.reviewed_at,'decision',pr.decision,'reviewed_by_name',u.display_name)
+                 FROM programme_reviews pr LEFT JOIN users u ON u.user_id=pr.reviewed_by WHERE pr.enrolment_id=e.enrolment_id ORDER BY pr.reviewed_at DESC LIMIT 1) AS last_review
+         FROM patient_programmes e JOIN patients p ON p.patient_id=e.patient_id
+         LEFT JOIN treatment_sessions ts ON ts.enrolment_id=e.enrolment_id
+        WHERE e.status='ACTIVE' AND e.start_date<=CURRENT_DATE AND e.location_id=$1
+        GROUP BY e.enrolment_id, p.name, p.uhid ORDER BY e.end_date, p.name`, [req.auth.location_id]);
+    await audit(pool, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'VIEW_ONGOING_PROGRAMMES', tableName: 'patient_programmes', req, details: { programmes: rows.length } });
+    res.json(rows);
+  });
+
   // ── A patient's programmes ──────────────────────────────────────────────────
   app.get('/api/patients/:id/programmes', auth, requirePerm('clinical.read'), async (req, res) => {
     const { rows } = await pool.query(

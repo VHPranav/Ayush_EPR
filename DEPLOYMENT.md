@@ -1,5 +1,9 @@
 # AYUSH EPR — Client deployment guide
 
+Two ways to host the EPR:
+- **Render** (the current live system): sections 8–10. Render builds the app from GitHub.
+- **The clinic's own server with Docker Compose**: sections 1–7.
+
 ## 1. Install (once)
 Docker Desktop / Docker Engine on the server. Copy this folder to it.
 
@@ -92,12 +96,94 @@ are not automatically deleted or merged because they have no reliable source-rec
 
 After restoring an older backup, restart the API (`docker compose restart server`) so pending migrations run before staff resume work.
 
+## 8. Render hosting (current live system)
+
+The live EPR runs on Render, set up from `render.yaml` (a Render Blueprint). It has two parts:
+
+| Render part | What it is |
+|---|---|
+| Database `ayush-epr-db` | PostgreSQL 16, Frankfurt |
+| Web service `ayush-epr-api` | One container built from `Dockerfile.render`. `deploy/render/start.mjs` starts the API (127.0.0.1:4000, private) and the web app (Render's public port 10000) together. The web app passes `/api` to the API. If either stops, the service stops and Render restarts it. |
+
+The public address is the service's custom domain (Render → service → Settings → Custom Domains).
+Render's health check calls `/api/health`, which goes through the web app and the API to the database.
+
+**Environment variables** (Render → service → Environment):
+
+| Variable | Value | Note |
+|---|---|---|
+| `DATABASE_URL` | from the database | Set by the Blueprint |
+| `PASSWORD_SALT` | random, generated once | **Never change or regenerate it.** Every password stops working. Keep a private copy with the other secrets. |
+| `PORT` / `API_PORT` | 10000 / 4000 | |
+| `NODE_ENV` | production | |
+| `TRUST_PROXY` | 2 | Render's proxy plus the web app |
+| `SESSION_HOURS` | 8 | Sign-in lasts this long |
+| `MAX_UPLOAD_MB` | 20 | |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | first administrator | Only for the first sign-in. Delete `ADMIN_PASSWORD` afterwards. |
+| `INTEGRATION_ENCRYPTION_KEY` | 32 random bytes, base64 | Needed for the Waflo connector. Keep it with the secrets; changing it breaks the stored connector keys. |
+
+**Plan.** `render.yaml` uses the free plan, which is for demos only. On it the service sleeps after 15 minutes
+(the next visit waits about a minute), the database expires after 30 days, and uploaded documents are lost on every
+restart or deploy. **Before real patient data is kept**, check in the Render dashboard that:
+- the web service is on a paid plan;
+- a disk is mounted at `/app/api/storage`;
+- the database is on a paid plan with backups.
+
+## 9. Updating the Render system
+
+Render deploys `feature/clinic-requests-2` automatically on every push. If auto-deploy is off: Render → service →
+Manual Deploy → Deploy latest commit.
+
+Before pushing:
+1. Run the automated checks in [docs/TEST_PLAN.md](docs/TEST_PLAN.md) §1.
+2. **A new server file must be copied into the container.** `Dockerfile.render` (and `Dockerfile`) list each
+   `server/*.js` file by name. A file missing from the list still builds, but the API stops at start with
+   `ERR_MODULE_NOT_FOUND` and the service goes down. Check with:
+
+   ```sh
+   for f in $(grep -ho "from '\./[a-z-]*\.js'" $(ls server/*.js | grep -v "test\|gen-docs\|smoke") | sort -u | sed "s/from '\.\///;s/'//"); do
+     grep -q "server/$f" Dockerfile.render || echo "missing in Dockerfile.render: $f"
+     grep -q "server/$f" Dockerfile || echo "missing in Dockerfile: $f"
+   done
+   ```
+
+   It prints nothing when both lists are complete.
+3. **If the change has a new migration** (`server/migrations/0NN_*.sql`), back up the database first (section 10).
+
+After pushing, watch Render → service → Events / Logs:
+- `Applied database migration: 0NN_….sql` for each new migration;
+- `AYUSH EPR API listening on port 4000`;
+- `Your service is live`.
+
+While the service starts, a line like `Failed to proxy http://127.0.0.1:4000/api/health … ECONNREFUSED` can appear
+once: the web app was ready a few seconds before the API. It is harmless if "API listening" and "live" follow.
+`[start] api stopped` means the API crashed: read the lines above it.
+
+Then sign in, press Ctrl+Shift+R once to load the new version, and run the smoke test in TEST_PLAN.md §2.
+
+**Rollback.** Render → service → Events → an earlier successful deploy → Rollback. A rollback does not undo a
+migration that has run. If the new version changed the database, restore the backup taken before the deploy, or fix
+forward with a new commit.
+
+## 10. Backups on Render
+
+`deploy/scripts/backup.sh` (section 5) needs Docker Compose and does not run on Render. Instead:
+- **Database:** on a paid database plan, Render keeps daily backups (Render → database → Recovery). Before a deploy with
+  a migration, also take a manual export (Render → database → Export, or `pg_dump -Fc` with the database's
+  *External Database URL* from an approved, encrypted machine). Store exports encrypted and off Render.
+- **Documents:** uploaded files are on the service's disk at `/app/api/storage`. Without a disk they are lost on every
+  deploy. Copy them with the database export.
+- Never copy live data to a development or test system.
+
 ## Roles
 Defined in `server/permissions.js`; run `npm --prefix server test` after changing them, and `npm --prefix server run docs:generate`
 to refresh `docs/PERMISSIONS.md`, `docs/API.md` and `docs/DATA_DICTIONARY.md`. Staff and administrator guides are in `docs/`.
 
 ## Verification status of this update
-The current source changes are checked with isolated PostgreSQL/API regressions, role checks, frontend static checks,
+Each change on `feature/clinic-requests-2` is checked with the unit and integration tests (TEST_PLAN.md §1), web type
+check and lint, and local browser tests with synthetic patients, then deployed to Render. Clinic acceptance (TEST_PLAN.md
+§4) is done by the clinic and is not yet complete.
+Earlier note: the source changes were checked with isolated PostgreSQL/API regressions, role checks, frontend static checks,
 builds and local browser exercises. The new backup encryption format has round-trip, wrong-key and tamper tests.
 Docker is unavailable in the current development environment: the updated Compose stack and new backup/restore scripts
 still require a complete target-host rehearsal. Previous container tests recorded for an earlier revision do not certify

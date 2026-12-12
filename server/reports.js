@@ -2,6 +2,8 @@
 // per day), revenue, programme (package) sales and completion, pharmacy sales, outstanding invoices, therapist and
 // room utilisation, and outcome summaries (how many patients improved on each scale).
 import { requirePerm } from './permissions.js';
+import { userLocations } from './locations.js';
+import { transactional } from './transaction.js';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const round = (n, d = 2) => Math.round(Number(n || 0) * 10 ** d) / 10 ** d;
@@ -17,14 +19,105 @@ function workingDays(from, to) {
   return n;
 }
 
-export function registerReports({ app, pool, auth, audit }) {
-  app.get('/api/reports/kpis', auth, requirePerm('reports.read'), async (req, res) => {
-    const from = String(req.query.from || ''), to = String(req.query.to || '');
-    if (!DATE.test(from) || !DATE.test(to) || to < from) return res.status(400).json({ error: 'Choose a valid period' });
-    if ((new Date(to) - new Date(from)) / 864e5 > 366) return res.status(400).json({ error: 'Choose a period of at most a year' });
-    const loc = req.auth.location_id;
+// For each patient and scale: the baseline (a BASELINE score, else the first score) and the latest score in the
+// period ($2..$3), for this location's patients ($1). On the same day a score "after a session" counts as later
+// than the one "before" it (they are saved together). A patient needs two different scores to be counted.
+const OUTCOME_PAIRS = `sc AS (
+             SELECT o.id, o.patient_id, o.scale_id, o.score::float AS score, o.assessment_date, o.created_at,
+                    row_number() OVER (PARTITION BY o.patient_id, o.scale_id
+                      ORDER BY (o.timepoint='BASELINE') DESC, o.assessment_date, (o.timepoint='AFTER'), o.created_at, o.id) AS first_rank,
+                    row_number() OVER (PARTITION BY o.patient_id, o.scale_id
+                      ORDER BY o.assessment_date DESC, (o.timepoint='AFTER') DESC, o.created_at DESC, o.id DESC) AS last_rank
+               FROM outcomes o JOIN patients pt ON pt.patient_id=o.patient_id
+              WHERE o.scale_id IS NOT NULL AND o.score IS NOT NULL AND pt.location_id=$1 AND o.assessment_date <= $3),
+           pairs AS (
+             SELECT b.patient_id, b.scale_id, b.score AS baseline, l.score AS latest, b.assessment_date AS baseline_date, l.assessment_date AS latest_date
+               FROM sc b JOIN sc l ON l.patient_id=b.patient_id AND l.scale_id=b.scale_id
+              WHERE b.first_rank=1 AND l.last_rank=1 AND l.assessment_date BETWEEN $2 AND $3 AND l.id <> b.id)`;
+// Counts per group of pairs: improved / unchanged / worse (by the scale's direction) and averages.
+// A change only counts as improved / worse when it is at least the scale's meaningful change ($4: jsonb of
+// scale_id -> points, set under KPI targets); smaller changes count as unchanged. Without one, any change counts.
+const GAIN = `(CASE WHEN s.higher_is_better THEN latest - baseline ELSE baseline - latest END)`;
+const MCID = `GREATEST(COALESCE(($4::jsonb->>s.scale_id::text)::float, 0), 0.000001)`;
+const OUTCOME_COUNTS = `count(*)::int AS patients,
+                round(avg(baseline)::numeric, 2)::float AS avg_baseline, round(avg(latest)::numeric, 2)::float AS avg_latest,
+                round(avg(latest - baseline)::numeric, 2)::float AS avg_change,
+                count(*) FILTER (WHERE s.higher_is_better IS NOT NULL AND ${GAIN} >= ${MCID})::int AS improved,
+                count(*) FILTER (WHERE CASE WHEN s.higher_is_better IS NULL THEN latest = baseline ELSE abs(${GAIN}) < ${MCID} END)::int AS unchanged,
+                count(*) FILTER (WHERE s.higher_is_better IS NOT NULL AND -${GAIN} >= ${MCID})::int AS worse`;
+
+// KPIs the clinic can switch on and give a target (KPI targets page). "unit" is how the value is shown; "better"
+// says whether a value at or above the target (higher) or at or below it (lower) meets it.
+export const KPI_CATALOGUE = [
+  { id: 'appointmentAttendance', label: 'Appointment attendance', unit: '%', better: 'higher', target: 90 },
+  { id: 'noShowRate', label: 'No-show rate', unit: '%', better: 'lower', target: 10 },
+  { id: 'clinicianUtilisation', label: 'Clinician utilisation (average)', unit: '%', better: 'higher', target: 60 },
+  { id: 'therapistUtilisation', label: 'Therapist utilisation (average)', unit: '%', better: 'higher', target: 60 },
+  { id: 'roomUtilisation', label: 'Room utilisation (average)', unit: '%', better: 'higher', target: 50 },
+  { id: 'programmeCompletion', label: 'Programme completion', unit: '%', better: 'higher', target: 80 },
+  { id: 'programmeAttendance', label: 'Programme session attendance', unit: '%', better: 'higher', target: 90 },
+  { id: 'patientsImproved', label: 'Patients improved (all scales)', unit: '%', better: 'higher', target: 70 },
+  { id: 'newPatients', label: 'New patients', unit: 'patients', better: 'higher', target: 20 },
+  { id: 'revenueReceived', label: 'Received (net of refunds)', unit: '€', better: 'higher', target: null },
+];
+const KPI_IDS = KPI_CATALOGUE.map(k => k.id);
+
+/** The saved KPI settings merged over the defaults: { kpis: { id: { enabled, target } }, meaningfulChange: { scale_id: points } }. */
+export async function kpiSettings(db) {
+  const saved = (await db.query("SELECT value FROM app_settings WHERE key='kpi_targets'")).rows[0]?.value ?? {};
+  const kpis = {};
+  for (const k of KPI_CATALOGUE) {
+    const s = saved.kpis?.[k.id] ?? {};
+    kpis[k.id] = { enabled: s.enabled ?? k.target !== null, target: s.target === undefined ? k.target : s.target };
+  }
+  return { kpis, meaningfulChange: saved.meaningfulChange ?? {} };
+}
+const withRate = r => ({ ...r, improvedRate: r.higher_is_better === null || !r.patients ? null : round((r.improved / r.patients) * 100, 1) });
+
+/** Every KPI's actual value for a report (null when there is no data), whether or not it is switched on. */
+function kpiActuals(d, workingDayCount) {
+  const ratio = (a, b) => (b > 0 ? round((a / b) * 100, 1) : null);
+  const sum = (rows, k) => rows.reduce((n, r) => n + (Number(r[k]) || 0), 0);
+  const staffAvailable = rows => rows.reduce((n, r) => n + Math.max(0, workingDayCount - (r.leave_days ?? r.closed_days ?? 0)) * HOURS_PER_DAY, 0);
+  const booked = d.clinicians.filter(c => c.total > 0);
+  const directional = d.outcomes.filter(o => o.higher_is_better !== null);
+  return {
+    appointmentAttendance: d.appointments.attendanceRate,
+    noShowRate: ratio(d.appointments.noShow, d.appointments.attended + d.appointments.noShow),
+    clinicianUtilisation: ratio(sum(booked, 'hours'), sum(booked, 'available')),
+    therapistUtilisation: ratio(sum(d.therapists, 'hours'), staffAvailable(d.therapists)),
+    roomUtilisation: ratio(sum(d.rooms, 'hours'), staffAvailable(d.rooms)),
+    programmeCompletion: ratio(d.programmes.completed, d.programmes.completed + (d.programmes.stopped ?? 0)),
+    programmeAttendance: d.programmes.attendanceRate,
+    patientsImproved: ratio(sum(directional, 'improved'), sum(directional, 'patients')),
+    newPatients: d.newPatients,
+    revenueReceived: d.revenue.received,
+  };
+}
+
+/** The switched-on KPIs for a report: actual value, target and whether it is met (null when there is no data). */
+function kpiResults(d, settings, workingDayCount) {
+  const actual = kpiActuals(d, workingDayCount);
+  return KPI_CATALOGUE.filter(k => settings.kpis[k.id]?.enabled && settings.kpis[k.id].target !== null).map(k => {
+    const target = settings.kpis[k.id].target, value = actual[k.id] ?? null;
+    return { id: k.id, label: k.label, unit: k.unit, better: k.better, target, actual: value,
+      met: value === null ? null : k.better === 'higher' ? value >= target : value <= target };
+  });
+}
+
+/** The period from ?from&to, or an error message. */
+function readPeriod(query) {
+  const from = String(query.from || ''), to = String(query.to || '');
+  if (!DATE.test(from) || !DATE.test(to) || to < from) return { error: 'Choose a valid period' };
+  if ((new Date(to) - new Date(from)) / 864e5 > 366) return { error: 'Choose a period of at most a year' };
+  return { from, to };
+}
+
+/** The full report of one location for a period, with its KPI results. */
+async function buildReport(pool, loc, from, to, settings) {
     const p = [loc, from, to];
     const q = (sql, params = p) => pool.query(sql, params).then(r => r.rows);
+    const thresholds = JSON.stringify(settings.meaningfulChange);
 
     const [appts, sessions, days, revenue, programmes, progStatus, pharmacy, owed, therapists, rooms, outcomes, newPatients, clinicians, progByName] = await Promise.all([
       q(`SELECT status, count(*)::int AS n FROM appointments WHERE location_id=$1 AND appointment_at >= $2::date AND appointment_at < $3::date + 1 GROUP BY status`),
@@ -81,20 +174,9 @@ export function registerReports({ app, pool, auth, audit }) {
            FROM treatment_rooms r LEFT JOIN treatment_sessions s ON s.room_id=r.room_id AND s.session_date BETWEEN $2 AND $3 AND upper(s.status)<>'CANCELLED'
           WHERE r.location_id=$1 AND r.active GROUP BY r.room_id, r.name, r.sort_order ORDER BY r.sort_order, r.name`),
       // For each scale: patients with a baseline (first score) and a later score in the period; did they improve?
-      q(`WITH sc AS (
-             SELECT o.patient_id, o.scale_id, o.score::float AS score, o.assessment_date, o.created_at,
-                    row_number() OVER (PARTITION BY o.patient_id, o.scale_id ORDER BY (o.timepoint='BASELINE') DESC, o.assessment_date, o.created_at) AS first_rank,
-                    row_number() OVER (PARTITION BY o.patient_id, o.scale_id ORDER BY o.assessment_date DESC, o.created_at DESC) AS last_rank
-               FROM outcomes o JOIN patients pt ON pt.patient_id=o.patient_id
-              WHERE o.scale_id IS NOT NULL AND o.score IS NOT NULL AND pt.location_id=$1 AND o.assessment_date <= $3),
-           pairs AS (
-             SELECT b.patient_id, b.scale_id, b.score AS baseline, l.score AS latest FROM sc b JOIN sc l ON l.patient_id=b.patient_id AND l.scale_id=b.scale_id
-              WHERE b.first_rank=1 AND l.last_rank=1 AND l.assessment_date BETWEEN $2 AND $3 AND (l.assessment_date > b.assessment_date OR l.created_at > b.created_at))
-         SELECT s.name, s.unit, s.higher_is_better, count(*)::int AS patients, round(avg(latest - baseline)::numeric, 2)::float AS avg_change,
-                count(*) FILTER (WHERE s.higher_is_better IS NOT NULL AND ((latest > baseline) = s.higher_is_better) AND latest <> baseline)::int AS improved,
-                count(*) FILTER (WHERE latest = baseline)::int AS unchanged,
-                count(*) FILTER (WHERE s.higher_is_better IS NOT NULL AND ((latest > baseline) <> s.higher_is_better) AND latest <> baseline)::int AS worse
-           FROM pairs JOIN assessment_scales s ON s.scale_id=pairs.scale_id GROUP BY s.scale_id, s.name, s.unit, s.higher_is_better, s.sort_order ORDER BY s.sort_order, s.name`),
+      q(`WITH ${OUTCOME_PAIRS}
+         SELECT s.scale_id, s.name, s.unit, s.higher_is_better, ${OUTCOME_COUNTS}
+           FROM pairs JOIN assessment_scales s ON s.scale_id=pairs.scale_id GROUP BY s.scale_id, s.name, s.unit, s.higher_is_better, s.sort_order ORDER BY s.sort_order, s.name`, [...p, thresholds]),
       q(`SELECT count(*)::int AS n FROM patients WHERE location_id=$1 AND registered_at >= $2::date AND registered_at < $3::date + 1`),
       // Clinicians: everyone with appointments here in the period, and doctors who wrote assessments, exams or
       // prescriptions for this location's patients. Available hours come from the doctor's weekly hours (online
@@ -191,9 +273,133 @@ export function registerReports({ app, pool, auth, audit }) {
           utilisation: available > 0 ? round((c.hours / available) * 100, 1) : null,
           attendanceRate: c.attended + c.no_show ? round((c.attended / (c.attended + c.no_show)) * 100, 1) : null };
       }),
-      outcomes,
+      outcomes: outcomes.map(withRate),
     };
+    summary.kpis = kpiResults(summary, settings, wd);
+    summary.actuals = kpiActuals(summary, wd);
+    return summary;
+}
+
+export function registerReports({ app, pool, auth, audit }) {
+  app.get('/api/reports/kpis', auth, requirePerm('reports.read'), async (req, res) => {
+    const { error, from, to } = readPeriod(req.query);
+    if (error) return res.status(400).json({ error });
+    const summary = await buildReport(pool, req.auth.location_id, from, to, await kpiSettings(pool));
     await audit(pool, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'VIEW_REPORTS', tableName: 'reports', req, details: { from, to } });
     res.json(summary);
+  });
+
+  // GET /api/reports/locations?from&to: the key figures of every location the user works at, side by side.
+  // A Super Administrator sees every open location; others only the ones assigned to them.
+  app.get('/api/reports/locations', auth, requirePerm('reports.read'), async (req, res) => {
+    const { error, from, to } = readPeriod(req.query);
+    if (error) return res.status(400).json({ error });
+    const locations = await userLocations(pool, req.auth.user_id, req.auth.roles);
+    const settings = await kpiSettings(pool);
+    const rows = [];
+    // One location at a time: each report runs a dozen queries, so this keeps the pool free for other requests.
+    for (const l of locations) {
+      const r = await buildReport(pool, l.id, from, to, settings);
+      const hours = list => round(list.reduce((n, x) => n + (Number(x.hours) || 0), 0), 1);
+      rows.push({
+        id: l.id, name: l.name, code: l.code, current: l.id === req.auth.location_id,
+        appointments: r.appointments, sessions: r.sessions, newPatients: r.newPatients, revenue: r.revenue,
+        outstanding: r.outstanding,
+        programmes: { running: r.programmes.running, completed: r.programmes.completed, stopped: r.programmes.stopped,
+          attendanceRate: r.programmes.attendanceRate, completionRate: r.actuals.programmeCompletion },
+        // Utilisation as on the KPI tiles: hours booked against hours available, over all staff (or rooms) of the location.
+        noShowRate: r.actuals.noShowRate, patientsImproved: r.actuals.patientsImproved,
+        clinicians: { hours: hours(r.clinicians.filter(c => c.total > 0)), utilisation: r.actuals.clinicianUtilisation },
+        therapists: { hours: hours(r.therapists), utilisation: r.actuals.therapistUtilisation },
+        rooms: { hours: hours(r.rooms), utilisation: r.actuals.roomUtilisation },
+        kpis: r.kpis,
+        kpisMet: r.kpis.filter(k => k.met === true).length, kpisWithData: r.kpis.filter(k => k.met !== null).length,
+      });
+    }
+    await audit(pool, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'VIEW_LOCATION_REPORTS', tableName: 'reports', req, details: { from, to, locations: rows.length } });
+    res.json({ from, to, locations: rows });
+  });
+
+  // KPI targets and the meaningful change of each outcome scale.
+  app.get('/api/reports/kpi-settings', auth, requirePerm('reports.read'), async (req, res) => {
+    const settings = await kpiSettings(pool);
+    const scales = (await pool.query('SELECT scale_id, name, unit, min_score, max_score, higher_is_better FROM assessment_scales WHERE active ORDER BY sort_order, name')).rows;
+    res.json({ catalogue: KPI_CATALOGUE, ...settings, scales });
+  });
+
+  app.put('/api/reports/kpi-settings', auth, requirePerm('reports.manage'), transactional(pool, async (req, res, c) => {
+    const b = req.body || {};
+    if (!b.kpis || typeof b.kpis !== 'object' || Array.isArray(b.kpis)) return res.status(400).json({ error: 'KPI settings are not valid' });
+    const kpis = {};
+    for (const [id, v] of Object.entries(b.kpis)) {
+      if (!KPI_IDS.includes(id) || !v || typeof v !== 'object') return res.status(400).json({ error: 'Unknown KPI' });
+      const target = v.target === null || v.target === '' || v.target === undefined ? null : Number(v.target);
+      if (target !== null && (!Number.isFinite(target) || target < 0)) return res.status(400).json({ error: 'A target must be a number of 0 or more' });
+      const kpi = KPI_CATALOGUE.find(k => k.id === id);
+      if (kpi.unit === '%' && target !== null && target > 100) return res.status(400).json({ error: `${kpi.label}: a percentage target cannot be above 100` });
+      if (v.enabled && target === null) return res.status(400).json({ error: `${kpi.label}: give a target to show it` });
+      kpis[id] = { enabled: !!v.enabled, target };
+    }
+    const meaningfulChange = {};
+    const scales = new Map((await c.query('SELECT scale_id, name, min_score, max_score FROM assessment_scales')).rows.map(r => [r.scale_id, r]));
+    for (const [id, v] of Object.entries(b.meaningfulChange ?? {})) {
+      if (v === null || v === '') continue;
+      const sc = scales.get(id);
+      const n = Number(v);
+      if (!sc) return res.status(400).json({ error: 'Unknown scale' });
+      if (!Number.isFinite(n) || n <= 0 || n > Number(sc.max_score) - Number(sc.min_score))
+        return res.status(400).json({ error: `${sc.name}: the meaningful change must be more than 0 and at most the scale's range` });
+      meaningfulChange[id] = n;
+    }
+    const value = { kpis, meaningfulChange };
+    await c.query(`INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES('kpi_targets',$1,$2,now())
+      ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [JSON.stringify(value), req.auth.user_id]);
+    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'UPDATE_KPI_TARGETS', tableName: 'app_settings', recordId: 'kpi_targets', req });
+    res.json(await kpiSettings(c));
+  }));
+
+  // GET /api/reports/outcomes?from&to: the outcome summary in detail. For each scale: the totals, split by the
+  // programme the patient was on in the period and by the kind of sessions they had (Panchakarma, Yoga…), and the
+  // patients themselves (names only for users who may read clinical records). A patient can be in several groups.
+  app.get('/api/reports/outcomes', auth, requirePerm('reports.read'), async (req, res) => {
+    const from = String(req.query.from || ''), to = String(req.query.to || '');
+    if (!DATE.test(from) || !DATE.test(to) || to < from) return res.status(400).json({ error: 'Choose a valid period' });
+    if ((new Date(to) - new Date(from)) / 864e5 > 366) return res.status(400).json({ error: 'Choose a period of at most a year' });
+    const settings = await kpiSettings(pool);
+    const p = [req.auth.location_id, from, to, JSON.stringify(settings.meaningfulChange)];
+    const q = sql => pool.query(sql, p).then(r => r.rows);
+    const [scales, byProgramme, byType, patients] = await Promise.all([
+      q(`WITH ${OUTCOME_PAIRS}
+         SELECT s.scale_id, s.name, s.unit, s.higher_is_better, ${OUTCOME_COUNTS}
+           FROM pairs JOIN assessment_scales s ON s.scale_id=pairs.scale_id GROUP BY s.scale_id, s.name, s.unit, s.higher_is_better, s.sort_order ORDER BY s.sort_order, s.name`),
+      q(`WITH ${OUTCOME_PAIRS}
+         SELECT s.scale_id, s.higher_is_better, e.name AS grp, ${OUTCOME_COUNTS}
+           FROM pairs JOIN assessment_scales s ON s.scale_id=pairs.scale_id
+           JOIN (SELECT DISTINCT patient_id, name FROM patient_programmes
+                  WHERE location_id=$1 AND status<>'CANCELLED' AND start_date <= $3 AND end_date >= $2) e ON e.patient_id=pairs.patient_id
+          GROUP BY s.scale_id, s.higher_is_better, e.name ORDER BY s.scale_id, count(*) DESC, e.name`),
+      q(`WITH ${OUTCOME_PAIRS}
+         SELECT s.scale_id, s.higher_is_better, t.kind AS grp, ${OUTCOME_COUNTS}
+           FROM pairs JOIN assessment_scales s ON s.scale_id=pairs.scale_id
+           JOIN (SELECT DISTINCT patient_id, COALESCE(session_type,'OTHER') AS kind FROM treatment_sessions
+                  WHERE location_id=$1 AND upper(status)='COMPLETED' AND session_date BETWEEN $2 AND $3) t ON t.patient_id=pairs.patient_id
+          GROUP BY s.scale_id, s.higher_is_better, t.kind ORDER BY s.scale_id, t.kind`),
+      q(`WITH ${OUTCOME_PAIRS}
+         SELECT pairs.scale_id, pt.patient_id, pt.uhid, pt.name, pairs.baseline, pairs.latest, round((pairs.latest - pairs.baseline)::numeric, 2)::float AS change,
+                to_char(pairs.baseline_date,'YYYY-MM-DD') AS baseline_date, to_char(pairs.latest_date,'YYYY-MM-DD') AS latest_date
+           FROM pairs JOIN patients pt ON pt.patient_id=pairs.patient_id WHERE $4::jsonb IS NOT NULL ORDER BY pairs.scale_id, pt.name`),
+    ]);
+    const names = req.auth.permissions.includes('clinical.read');
+    // Rows of one scale, without the scale columns.
+    const part = (rows, id) => rows.filter(r => r.scale_id === id).map(r => { const { scale_id: _id, higher_is_better: _hib, ...rest } = withRate(r); return rest; });
+    await audit(pool, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'VIEW_OUTCOME_REPORT', tableName: 'reports', req, details: { from, to } });
+    res.json({
+      from, to,
+      scales: scales.map(s => ({ ...withRate(s), meaningfulChange: settings.meaningfulChange[s.scale_id] ?? null,
+        byProgramme: part(byProgramme, s.scale_id),
+        byType: part(byType, s.scale_id),
+        patientList: patients.filter(r => r.scale_id === s.scale_id).map(({ scale_id: _id, name, ...r }) => (names ? { ...r, name } : r)),
+      })),
+    });
   });
 }

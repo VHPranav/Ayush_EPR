@@ -10,7 +10,7 @@ export const PATIENT_TABS_KEY = "AYUSH_PATIENT_TABS";
 export const EXPIRED_KEY = "AYUSH_EXPIRED";
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number) {
+  constructor(message: string, public status: number, public data?: unknown) {
     super(message);
   }
 }
@@ -52,6 +52,8 @@ export const session = {
 
 // Fired on any 401 from an authenticated call so the app shell can send the user to /login.
 export const UNAUTHORIZED_EVENT = "ayush:unauthorized";
+/** Fired with the 403 body when a record from another location needs a reason before it opens. */
+export const CROSS_LOCATION_EVENT = "ayush:cross-location";
 
 function authHeaders(): Record<string, string> {
   const t = session.getToken();
@@ -65,7 +67,9 @@ async function parse<T>(r: Response): Promise<T> {
   try { data = await r.json(); } catch {}
   if (!r.ok) {
     if (r.status === 401 && session.getToken()) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
-    throw new ApiError((data as { error?: string })?.error || "Request failed", r.status);
+    // A patient from another location whose record needs a reason first: the shell asks for it (CrossLocationGate).
+    if (r.status === 403 && (data as { code?: string })?.code === "REASON_REQUIRED") window.dispatchEvent(new CustomEvent(CROSS_LOCATION_EVENT, { detail: data }));
+    throw new ApiError((data as { error?: string })?.error || "Request failed", r.status, data);
   }
   return data as T;
 }

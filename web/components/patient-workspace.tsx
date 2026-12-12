@@ -504,7 +504,7 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
     body = people.error ? <p className="px-2 text-sm text-muted">Could not load: {people.error}</p>
       : people.loading ? <p className="px-2 text-sm text-muted">Loading…</p>
       : !people.data?.length ? <p className="px-2 text-sm text-muted">{searching ? "No patient found." : "No patients yet."}</p>
-      : <ul className="space-y-0.5">{people.data.slice(0, 50).map(p => row(p.patient_id, p.name, [p.uhid, p.sex, ageOf(p.dob) !== null ? `${ageOf(p.dob)}y` : null, p.phone].filter(Boolean).join(" · ")))}</ul>;
+      : <ul className="space-y-0.5">{people.data.slice(0, 50).map(p => row(p.patient_id, p.name, [p.uhid, p.sex, ageOf(p.dob) !== null ? `${ageOf(p.dob)}y` : null, p.phone, p.other_location].filter(Boolean).join(" · ")))}</ul>;
   } else {
     const list = (today.data ?? []).filter(a => a.status !== "CANCELLED");
     body = today.error ? <p className="px-2 text-sm text-muted">Could not load: {today.error}</p>
