@@ -50,6 +50,10 @@ alcohol or drugs needs the details. A problem is shown in red under the question
   click an appointment for details. Each card shows its time, patient, type, doctor and reason; where several share a
   time, **Show N more** lists them all. **List** view books for the open patient.
 - **Book an appointment** (top of the calendar) opens the booking window on the next free time.
+- **Room** (optional, in the booking window, when editing an appointment and on the patient's Appointments page): the
+  consultation or treatment room. A room is never double-booked: if another appointment or a therapy session already
+  uses it at that time you see "… is already booked 10:00–10:30" and must choose another room or time. A cancelled or
+  no-show appointment frees its room. The appointment details show the room.
 - Past days and times can be booked too, e.g. to record a visit that already took place: you are asked to confirm
   first, and the audit log marks it as backdated.
 - **New patient** (in the booking window) registers a patient who is not yet in the EPR and books the slot in one step.
@@ -81,7 +85,9 @@ card. Doctors can filter to **Only my patients**. The list refreshes itself ever
 opens a full-screen view for a TV in the waiting room: it shows only initials and patient numbers, never full names.
 The Dashboard shows how many are waiting now. The same steps are available from an appointment in the calendar.
 
-**Room schedule**: therapy rooms and therapists by day; book and move sessions.
+**Room schedule**: therapy rooms and therapists by day; book and move sessions. Appointments booked in a room show in
+its column in blue ("Appointment · consultation"); click one to open the patient's appointments. The calendar cards, the
+appointment details and the dashboard's upcoming appointments also show the room.
 
 **Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it.
 - **Take payment** records a payment (cash, card, bank transfer…) and prints a receipt number (`R n/year`).
@@ -106,6 +112,15 @@ date); click a group to see only those invoices, click a patient to open their b
 
 - **Initial exam** and **Doctor**: assessments, diagnosis and plan. Saved records are signed and cannot be silently
   changed; corrections are made as amendments with a reason (Visits & corrections).
+  - **Automatic draft (Doctor page, Initial exam, Ayurveda assessment, Treatment plan and a new Clinical note):** while you type, the form is saved on the server as your **unsigned draft**
+    about 2 seconds after each change. The bar at the bottom shows "Saving draft…", then "Draft saved 10:42 · not
+    signed yet". If the tab closes, the connection drops or you continue on another computer, open the patient's
+    Doctor page again: "Your unsigned draft from … was restored" and the text is back. A draft is only yours (other
+    staff do not see it) and is **not** part of the record: press **Sign and save clinical record** to make it the
+    signed record (the draft is then removed). **Discard draft** throws it away and shows the last signed record again.
+    If the bar says "Draft not saved … Retrying", keep the page open until it says "Draft saved".
+    A correction of an older note is not kept as a draft. The Dashboard card **Unsigned drafts** lists all your drafts
+    (patient, which form, when last saved); click one to continue and sign it.
   - The **Clinical history summary** tab (next to Documents) shows the patient's active allergies, current medicines
     (the latest Initial exam's *Existing medicines* and the *Medication Reconciliation* list) and the latest vitals (from
     Clinical Modules or a doctor's assessment, with date and who recorded them). Below that it shows the full history:
@@ -162,6 +177,19 @@ date); click a group to see only those invoices, click a patient to open their b
   changed, and cannot be edited; the last one shows on the programme.
 - **Clinical modules** (under **More**): vitals, allergies / ADR, medication reconciliation, problems, outcomes,
   investigations, referrals and care plans.
+- **Investigations** (Clinical modules): **Request an investigation** with the test, type (e.g. Blood test, MRI), the
+  clinical information / reason, **Routine** or **Urgent**, and the laboratory or imaging centre (optional). Each request
+  shows **Requested**, **Result received**, **Reviewed** or **Cancelled**. **Print request** prints it on the clinic
+  letterhead (English or Crnogorski, chosen above the list) with the patient's details and allergies, to hand to the lab
+  or save as PDF. **Cancel request** (with a reason) while it is still waiting for its result.
+  When the result comes back, **Add result**: the result date, a summary, **Abnormal result** if it is outside the
+  normal range, and the report. The report must first be uploaded on the patient's **Documents** page; it then appears
+  in the **Report (from Documents)** list. The request shows **Result received** and a link to open the report. Until a
+  doctor has reviewed it, **Correct result** changes it. A doctor then presses **Mark reviewed**, with an optional note
+  (e.g. "discussed with patient, repeat in 3 months"); it shows "Reviewed by … on …" and can no longer be changed.
+  Nurses may enter results; only doctors mark them reviewed. Every investigation also shows in the **Clinical history
+  summary** ("Investigations", with request, result, report and review) and in the **Patient record** (filter
+  **Investigations**, on the day it was requested).
 - **Progress & reviews**:
   - *Record scores* on the scales (pain 0–10, sleep, stress, WHO-5, weight, blood pressure…), choose the timepoint
     (baseline, during, end, follow-up) and whether the patient reported it.
@@ -235,6 +263,16 @@ row to open the patient's Treatments page; **Open room schedule** shows the full
 programme and its dates, **Day N of M**, sessions done of those booked (and missed), sessions today and the last doctor
 review. A programme past its end date that is still open shows **Ended, not closed**: complete or stop it on the
 patient's Treatments page. Click a row to open that page.
+**Investigations** (doctors and nurses): investigations still open for patients registered at your location. Results
+waiting for a doctor's review come first (**To review**, abnormal ones at the top), then requests still **Awaiting
+result** (urgent first, then the oldest), with who requested it and how many days it has been waiting. **Only mine**
+shows only those you requested. Click a row to open the patient's Clinical modules, where you add the result or mark
+it reviewed. Reviewed and cancelled investigations leave the list.
+**Prescriptions awaiting dispensing** (pharmacist and Super Administrator): the prescriptions still to be dispensed, oldest first: the patient, the prescription number, the prescriber, how many medicines and how long it has been waiting. The label shows the pharmacist's review (Not reviewed, Validated, or Queried with the query note) and a red **Allergies** label when the patient has active allergies (hover to see them). Click a row or **Open dispensing** to dispense.
+**Your prescriptions waiting** (doctors): your own prescriptions that the pharmacy has not dispensed yet. Any the pharmacist has **Queried** come first, with who queried and the note, and the card shows how many are queried; click the row to open the patient's Prescription page, for example to write a corrected prescription, and let the pharmacist know. The card is hidden when nothing of yours is waiting.
+**Outstanding** and **Open invoices** (reception, finance, managers): Outstanding is what is still owed on open invoices at your location (invoice totals less payments, plus refunds), the same figure as on Billing. The Open invoices card starts with **Received today**: the money taken today after refunds, split by Cash, Card and Bank, with a link to the Finance page's daily receipts; its list shows each invoice's total and what is still owed on it.
+**Recent activity** (Super Administrators, managers, the medical director and auditors): the latest entries of the audit log: when, who, what (for example Opened patient chart, Dispensed prescription, Signed in), the patient's number, the location and details. The header shows how many events and failed sign-ins there were in the last 24 hours. Use **Patient records**, **Changes** or **Sign-ins** to narrow it, and **Open audit log** for everything, with search and export. Looking at a screen with no patient (a list, a report, the dashboard itself) is recorded in the audit log but left out of this feed.
+**Your recent activity** (everyone who can open patients): the patients you worked on in the last 14 days, most recent first: the last thing you changed for them (for example Wrote letter, Took payment, Booked appointment) or, if you only looked, the last screen you opened, and how many actions. Click a patient to pick up where you left off. It is built from your own audit entries only; nobody else's work shows here.
 **Reports** (Super Administrators, managers, finance, medical director): appointments and attendance, sessions, new patients, revenue,
 programme sales, therapist and room use, outcomes — for any period up to a year, printable.
 **Clinician utilisation** shows each doctor: appointments booked with them (attended, no-show, cancelled, upcoming),

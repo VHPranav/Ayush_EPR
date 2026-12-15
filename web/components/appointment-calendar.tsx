@@ -3,7 +3,7 @@
 // visit (meetings and lunch). In week and day views an appointment can be dragged to another time or day (or, in the day
 // view, another doctor's column) and its bottom edge dragged to make it longer or shorter. Bookings can repeat every day
 // or every weekday; an appointment booked by mistake can be deleted (alone or with the rest of its series).
-import { CalendarDays, ChevronLeft, ChevronRight, Clock, MessageSquareText, Plus, Repeat, Search, Stethoscope, UserPlus, Users } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Clock, DoorOpen, MessageSquareText, Plus, Repeat, Search, Stethoscope, UserPlus, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, ApiError } from "@/lib/api";
@@ -14,7 +14,7 @@ import { DEFAULT_COUNTRY_CODE, joinPhone, phoneProblem } from "@/lib/intake-form
 import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { useToast } from "@/lib/toast";
-import type { CalAppt, CalendarBlock, Patient, PatientSummary } from "@/lib/types";
+import type { CalAppt, CalendarBlock, Patient, PatientSummary, TreatmentRoom } from "@/lib/types";
 import { announcePatientsChanged, useFetch } from "@/lib/use-fetch";
 import { Button, Field, Input, Modal, Pill, Select } from "./ui";
 
@@ -476,7 +476,7 @@ export function AppointmentCalendar() {
                   </div>
                   <div className="min-h-0 flex-1 space-y-0.5 px-1.5 pb-1.5 pt-1">
                     {visible.map(a => (
-                      <button key={a.appointment_id} type="button" onClick={e => { e.stopPropagation(); setSelected(a); }} title={`${hhmm(new Date(a.appointment_at))} ${a.name}${a.provider_name ? ` · ${a.provider_name}` : ""}${a.status === "NO_SHOW" ? " · no-show" : ""}`}
+                      <button key={a.appointment_id} type="button" onClick={e => { e.stopPropagation(); setSelected(a); }} title={`${hhmm(new Date(a.appointment_at))} ${a.name}${a.provider_name ? ` · ${a.provider_name}` : ""}${a.room_name ? ` · ${a.room_name}` : ""}${a.status === "NO_SHOW" ? " · no-show" : ""}`}
                         className={`flex w-full overflow-hidden rounded-md text-left text-xs leading-tight ring-1 ring-black/5 hover:shadow-xs ${cardOf(a.type).body} ${markStyle(a)}`}>
                         <span className={`shrink-0 px-1.5 py-0.5 font-semibold ${cardOf(a.type).head}`}>{hhmm(new Date(a.appointment_at))}</span>
                         <span className="min-w-0 truncate px-1.5 py-0.5 font-medium">{a.name}</span>
@@ -557,11 +557,11 @@ export function AppointmentCalendar() {
                           const range = `${hhmm(s)} – ${hhmm(endOf(a))}`;
                           // The type unless the name already says it (a block called "Lunch").
                           const kind = typeLabel(a.type).toLowerCase();
-                          const sub = [a.name.toLowerCase() === kind ? null : kind, view === "week" || a.block ? a.provider_name : null, a.status === "NO_SHOW" ? "no-show" : null].filter(Boolean).join(" · ");
+                          const sub = [a.name.toLowerCase() === kind ? null : kind, view === "week" || a.block ? a.provider_name : null, a.room_name, a.status === "NO_SHOW" ? "no-show" : null].filter(Boolean).join(" · ");
                           const dragging = drag?.moved && drag.a.appointment_id === a.appointment_id;
                           const canDrag = canWrite && movable(a);
                           return (
-                            <div key={a.appointment_id} role="button" tabIndex={0} title={`${hhmm(s)} ${a.name}${a.provider_name ? ` · ${a.provider_name}` : ""}${canDrag ? " · drag to move" : ""}`}
+                            <div key={a.appointment_id} role="button" tabIndex={0} title={`${hhmm(s)} ${a.name}${a.provider_name ? ` · ${a.provider_name}` : ""}${a.room_name ? ` · ${a.room_name}` : ""}${canDrag ? " · drag to move" : ""}`}
                               onPointerDown={e => (canDrag ? startDrag(e, a, "move", c.key) : undefined)}
                               onClick={e => { e.stopPropagation(); if (!canDrag) setSelected(a); }}
                               onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(a); } }}
@@ -623,7 +623,7 @@ export function AppointmentCalendar() {
             <li key={a.appointment_id}>
               <button type="button" onClick={() => { setCrowd(null); setSelected(a); }} className="flex w-full items-center gap-3 px-1 py-2.5 text-left hover:bg-subtle">
                 <span className="w-12 shrink-0 text-sm font-semibold text-ink">{hhmm(new Date(a.appointment_at))}</span>
-                <span className="min-w-0 flex-1"><b className="block truncate text-sm">{a.name}</b><span className="block truncate text-xs text-muted">{[typeLabel(a.type).toLowerCase(), a.provider_name].filter(Boolean).join(" · ")}</span></span>
+                <span className="min-w-0 flex-1"><b className="block truncate text-sm">{a.name}</b><span className="block truncate text-xs text-muted">{[typeLabel(a.type).toLowerCase(), a.provider_name, a.room_name].filter(Boolean).join(" · ")}</span></span>
                 {!a.block && <Pill tone={statusTone(a.status)}>{statusLabel(a.status)}</Pill>}
               </button>
             </li>
@@ -640,6 +640,17 @@ export function AppointmentCalendar() {
 function LengthSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const opts = LENGTHS.includes(Number(value)) || !value ? LENGTHS : [...LENGTHS, Number(value)].sort((a, b) => a - b);
   return <Select value={value} onChange={e => onChange(e.target.value)}>{opts.map(m => <option key={m} value={m}>{m < 60 || m % 60 ? `${m} min` : `${m / 60} h`}{m > 60 && m % 60 ? ` (${Math.floor(m / 60)} h ${m % 60})` : ""}</option>)}</Select>;
+}
+
+/** The room for an appointment: this location's rooms in use (Treatment Master > Rooms), or none. */
+function RoomSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { data: rooms } = useFetch<TreatmentRoom[]>("/api/rooms");
+  return (
+    <Select value={value} onChange={e => onChange(e.target.value)}>
+      <option value="">No room</option>
+      {rooms?.map(r => <option key={r.room_id} value={r.room_id}>{r.name}</option>)}
+    </Select>
+  );
 }
 
 /** Repeat choice for a new booking: once, every day, or every weekday, a number of times. */
@@ -665,7 +676,7 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
   const { open } = usePatient();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [f, setF] = useState({ date: "", time: "", minutes: "30", provider: "", type: "", reason: "", title: "", status: "" });
+  const [f, setF] = useState({ date: "", time: "", minutes: "30", provider: "", type: "", reason: "", title: "", status: "", room: "" });
   const block = appt?.block;
   const writer = can("appointments.write");
   const canWrite = writer && !!appt && (!!block || appt.status === "SCHEDULED");
@@ -679,7 +690,7 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
     const s = new Date(appt.appointment_at);
     const t = setTimeout(() => {
       setEditing(false); setDeleting(false);
-      setF({ date: ymd(s), time: hhmm(s), minutes: String(appt.duration_minutes), provider: appt.provider_user ?? "", type: appt.type ?? "", reason: appt.reason ?? "", title: appt.block?.title ?? "", status: appt.status });
+      setF({ date: ymd(s), time: hhmm(s), minutes: String(appt.duration_minutes), provider: appt.provider_user ?? "", type: appt.type ?? "", reason: appt.reason ?? "", title: appt.block?.title ?? "", status: appt.status, room: appt.room_id ?? "" });
     }, 0);
     return () => clearTimeout(t);
   }, [appt]);
@@ -716,7 +727,7 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
     if (block) return put({ startsAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, kind: f.type, title: f.title, allowPast: changed && isPast(at) }, "Changes saved");
     const newStatus = f.status && f.status !== appt!.status ? f.status : undefined;
     if (newStatus && !window.confirm(`Change ${appt!.name} from ${statusLabel(appt!.status)} to ${statusLabel(newStatus)}?`)) return;
-    put({ appointmentAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, type: f.type || undefined, reason: f.reason, status: newStatus, allowPast: changed && isPast(at) }, "Changes saved");
+    put({ appointmentAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, type: f.type || undefined, reason: f.reason, status: newStatus, roomId: f.room || null, allowPast: changed && isPast(at) }, "Changes saved");
   }
 
   async function openPatient() {
@@ -755,6 +766,7 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
           [CalendarDays, "Date", s.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })],
           [Clock, "Time", `${hhmm(s)} – ${hhmm(endOf(appt))} · ${appt.duration_minutes} min`],
           block ? [Users, "For", block.provider_user ? block.provider_name || "—" : "Whole clinic"] : [Stethoscope, "Doctor / therapist", appt.provider_name || "Not set"],
+          ...(block ? [] : [[DoorOpen, "Room", appt.room_name || "Not set"]]),
           [MessageSquareText, block ? "Note" : "Reason", appt.reason || "—"],
         ] as [typeof Clock, string, string][]).map(([Icon, label, value]) => (
           <div key={label} className="flex items-start gap-3 rounded-xl bg-subtle px-4 py-3">
@@ -792,6 +804,7 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
             {block
               ? <Field label="Title"><Input value={f.title} onChange={e => setF(x => ({ ...x, title: e.target.value }))} placeholder={typeLabel(block.kind)} /></Field>
               : <Field label="Reason"><Input value={f.reason} onChange={e => setF(x => ({ ...x, reason: e.target.value }))} /></Field>}
+            {!block && <Field label="Room"><RoomSelect value={f.room} onChange={v => setF(x => ({ ...x, room: v }))} /></Field>}
             {/* A completed visit marked by mistake can be moved to another status here. */}
             {!block && appt.status === "COMPLETED" && (
               <Field label="Status">
@@ -828,13 +841,13 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
   const [phoneSeen, setPhoneSeen] = useState(false);
   const [saving, setSaving] = useState(false);
   const canRegister = can("patients.register");
-  const [f, setF] = useState({ date: "", time: "", minutes: "30", type: "CONSULTATION", provider: "", reason: "", title: "", every: "", count: "5" });
+  const [f, setF] = useState({ date: "", time: "", minutes: "30", type: "CONSULTATION", provider: "", reason: "", title: "", every: "", count: "5", room: "" });
   const isBlock = (BLOCK_TYPES as readonly string[]).includes(f.type);
 
   useEffect(() => {
     if (!slot) return;
     const t = setTimeout(() => {
-      setF({ date: slot.date, time: slot.time, minutes: "30", type: "CONSULTATION", provider: slot.provider, reason: "", title: "", every: "", count: "5" });
+      setF({ date: slot.date, time: slot.time, minutes: "30", type: "CONSULTATION", provider: slot.provider, reason: "", title: "", every: "", count: "5", room: "" });
       setPicked(patient && !slot.newPatient ? { id: patient.patient_id, name: patient.name, uhid: patient.uhid } : null);
       setNp(slot.newPatient ? { ...BLANK_PATIENT } : null);
       setPhoneSeen(false);
@@ -890,7 +903,7 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
       }
       const r = isBlock
         ? await withClashCheck(c => api<{ created: number }>("/api/calendar-blocks", { body: { kind: f.type, title: f.title, startsAt: when.toISOString(), durationMinutes: Number(f.minutes), providerUser: f.provider || null, note: f.reason, alsoAt, allowPast, confirmClash: c } }))
-        : await withClashCheck(c => api<{ created: number }>(`/api/patients/${who!.id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(f.minutes), type: f.type, reason: f.reason, providerUser: f.provider || null, alsoAt, allowPast, confirmClash: c } }));
+        : await withClashCheck(c => api<{ created: number }>(`/api/patients/${who!.id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(f.minutes), type: f.type, reason: f.reason, providerUser: f.provider || null, roomId: f.room || null, alsoAt, allowPast, confirmClash: c } }));
       if (r === undefined) { if (registered) toast(`Registered ${who!.name} (${who!.uhid}); choose another time to book`); return; }
       toast(`${isBlock ? (f.title || typeLabel(f.type)) : `${registered ? `Registered ${who!.name} (${who!.uhid}) and booked` : `Booked ${who!.name}`}`} · ${f.time}${r.created > 1 ? ` · ${r.created} days` : ""}`);
       announcePatientsChanged();
@@ -967,6 +980,7 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
             {docs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
           </Select>
         </Field>
+        {!isBlock && <Field label="Room"><RoomSelect value={f.room} onChange={v => setF(x => ({ ...x, room: v }))} /></Field>}
       </div>
       <RepeatFields every={f.every} count={f.count} onChange={(every, count) => setF(x => ({ ...x, every, count }))} />
       <Field label={isBlock ? "Note" : "Reason"}><Input value={f.reason} onChange={e => setF(x => ({ ...x, reason: e.target.value }))} /></Field>

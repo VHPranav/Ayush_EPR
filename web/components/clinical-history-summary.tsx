@@ -9,7 +9,8 @@ import { fmtDate, fmtDateTime } from "@/lib/format";
 import { TREATMENT_PLAN_SECTION, planRows, readPlan } from "@/lib/treatment-plan";
 import { usePatient } from "@/lib/patient";
 import { SESSION_TYPES, detailRows, sessionTypeLabel } from "@/lib/session-types";
-import type { ClinicalRecord, MedRec, TreatmentSession } from "@/lib/types";
+import { INV_STATUS } from "@/lib/investigations";
+import type { ClinicalRecord, Investigation, MedRec, TreatmentSession } from "@/lib/types";
 import type { SavedLetter } from "@/lib/print";
 import { useFetch } from "@/lib/use-fetch";
 import { Card, Pill } from "@/components/ui";
@@ -118,6 +119,7 @@ export function ClinicalHistorySummary() {
     <AssessmentHistory records={records.filter(r => r.section === "INTEGRATED_CLINICAL_ASSESSMENT")} />
     <PlanHistory records={records.filter(r => r.section === TREATMENT_PLAN_SECTION)} />
     <SessionHistory patientId={patient!.patient_id} />
+    <InvestigationHistory patientId={patient!.patient_id} />
     <AyurvedaHistory records={records.filter(r => r.section === AYURVEDA_SECTION)} />
     <ExamHistory records={records.filter(r => r.section === "INITIAL_EXAM")} />
     <VitalsHistory rows={allVitals} />
@@ -186,6 +188,38 @@ function PlanHistory({ records }: { records: ClinicalRecord[] }) {
           <Fields rows={planRows(r.payload)} />
         </Entry>
       ))}
+    </Card>
+  );
+}
+
+/** Investigations: requests, results and the doctor's review, newest first. */
+function InvestigationHistory({ patientId }: { patientId: string }) {
+  const { data, error, loading } = useFetch<Investigation[]>(`/api/patients/${patientId}/investigations`);
+  const open = (data ?? []).filter(i => i.status === "REQUESTED" || i.status === "RESULTED").length;
+  return (
+    <Card title="Investigations" aside={<span className="flex items-center gap-3"><Pill tone="gray">{data?.length ?? 0}</Pill>{!!open && <Pill tone="amber">{`${open} open`}</Pill>}<Link href="/clinical" className="text-xs font-semibold text-brand hover:underline">Open Clinical Modules</Link></span>}>
+      {error ? <None>Could not load: {error}</None> : loading && !data ? <None>Loading…</None> : !data?.length ? <None>No investigations yet.</None> : data.map((x, i) => {
+        const st = INV_STATUS[x.status ?? (x.result_summary ? "RESULTED" : "REQUESTED")];
+        return (
+          <details key={x.id} open={i === 0} className="border-b border-line py-3 last:border-0">
+            <summary className="cursor-pointer text-sm">
+              <b>{fmtDate(x.result_date ?? x.requested_date ?? x.created_at ?? null)}</b> — {x.test_name}
+              <span className="ml-2"><Pill tone={st.tone}>{st.label}</Pill></span>
+              {x.urgency === "URGENT" && <span className="ml-1"><Pill tone="red">Urgent</Pill></span>}
+              {x.abnormal_flag && <span className="ml-1"><Pill tone="red">Abnormal</Pill></span>}
+            </summary>
+            <div className="mt-3">
+              <Fields rows={[
+                ["Type", x.investigation_type], ["Requested", [fmtDate(x.requested_date ?? null), x.ordered_by_name, x.lab].filter(Boolean).join(" · ")],
+                ["Reason", x.reason], ["Result", x.result_summary ? `${x.result_date ? `${fmtDate(x.result_date)}: ` : ""}${x.result_summary}` : null],
+                ["Report", x.document_title || x.document_file_name],
+                ["Reviewed", x.status === "REVIEWED" ? [x.reviewed_by_name, x.reviewed_at ? fmtDate(x.reviewed_at) : null, x.review_note].filter(Boolean).join(" · ") : null],
+                ["Cancelled", x.status === "CANCELLED" ? [x.cancelled_by_name, x.cancel_reason].filter(Boolean).join(": ") : null],
+              ]} />
+            </div>
+          </details>
+        );
+      })}
     </Card>
   );
 }

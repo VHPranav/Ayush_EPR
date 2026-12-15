@@ -11,6 +11,12 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 "Access" is the permission needed (see PERMISSIONS.md); "signed in" means any staff session. Patient data reads and every change are written to the audit log.
 
 
+## activity
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/activity/mine` | signed in | GET /api/activity/mine: the patients the signed-in user worked on in the last 14 days (from their own audit entries), most recent first, with the last thing they changed (or looked at). Any signed-in user; only their own entries. |
+
 ## alerts
 
 | Method | Path | Access | Notes |
@@ -109,6 +115,12 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | GET | `/api/documents/:id/download` | `documents.read` |  |
 
+## drafts
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/drafts/mine` | `clinical.write` | GET /api/drafts/mine: the signed-in user's unsigned drafts on every patient, newest first (dashboard). |
+
 ## exam-templates
 
 | Method | Path | Access | Notes |
@@ -144,6 +156,15 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | POST | `/api/intake-forms` | `intake.write` | POST /api/intake-forms  { patientId?, answers, signature } Without patientId a new patient is registered from the answers (needs patients.register as well). |
+
+## investigations
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| POST | `/api/investigations/:id/cancel` | `chart.write` | POST /api/investigations/:id/cancel { reason }: a request no longer needed (only while waiting for its result). |
+| POST | `/api/investigations/:id/result` | `chart.write` | POST /api/investigations/:id/result { resultDate, summary, abnormal, documentId }: the result of a request (or a correction of it before a doctor has reviewed it). The report is a document already on the patient's record. |
+| POST | `/api/investigations/:id/review` | `investigations.review` | POST /api/investigations/:id/review { note }: a doctor has seen the result. |
+| GET | `/api/investigations/pending` | `clinical.read` | GET /api/investigations/pending: for the dashboard, investigations still open for patients registered at this location: requests waiting for their result (oldest first) and results waiting for a doctor's review (abnormal first). |
 
 ## letter-templates
 
@@ -227,6 +248,9 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | POST | `/api/patients/:id/discharge-summaries` | `discharge.write` |  |
 | GET | `/api/patients/:id/documents` | `documents.read` |  |
 | POST | `/api/patients/:id/documents` | `documents.write` |  |
+| GET | `/api/patients/:id/drafts` | `clinical.write` |  |
+| DELETE | `/api/patients/:id/drafts/:section` | `clinical.write` |  |
+| PUT | `/api/patients/:id/drafts/:section` | `clinical.write` |  |
 | GET | `/api/patients/:id/encounters` | `clinical.read` |  |
 | POST | `/api/patients/:id/encounters` | `chart.write` |  |
 | POST | `/api/patients/:id/encounters/:recordId/close` | `chart.write` |  |
@@ -295,6 +319,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | POST | `/api/prescriptions/:id/dispense` | `pharmacy.write` |  |
 | POST | `/api/prescriptions/:id/review` | `pharmacy.write` | POST /api/prescriptions/:id/review { decision: VALIDATED \| QUERIED, note }: the pharmacist's check before dispensing. A query needs a note for the prescriber. Validating again after a query clears it. |
+| GET | `/api/prescriptions/mine/waiting` | `prescriptions.write` | GET /api/prescriptions/mine/waiting: the signed-in prescriber's prescriptions not yet dispensed, those the pharmacist queried first (then oldest first), for the doctor's dashboard. Read-only: an issued prescription cannot be edited, so the doctor answers a query by writing a corrected one. |
 
 ## programmes
 
@@ -372,6 +397,12 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | PATCH | `/api/reviews/:id` | `outcomes.write` | PATCH /api/reviews/:id { status?, notes?, dueDate? } |
 | GET | `/api/reviews/due` | `appointments.read` | GET /api/reviews/due?days=14: reviews still to do at this location, overdue first. |
+
+## room-appointments
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/room-appointments` | `appointments.read` | GET /api/room-appointments?date=YYYY-MM-DD: appointments booked in a room at this location on that (clinic) day, with their clinic-local start and end, for the Room schedule. |
 
 ## rooms
 

@@ -8,6 +8,8 @@ import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
 import { INTAKE_FIELDS } from "@/lib/intake-form";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
+import { useDraft } from "@/lib/use-draft";
+import { DiscardDraftButton, DraftBanner, DraftStatus } from "@/components/draft-status";
 import type { ClinicalPayload, ClinicalRecord, Patient } from "@/lib/types";
 import { AGNI, AMA, ASHTAVIDHA, KOSHTA, NIDRA, OJAS, PRAKRITI } from "@/lib/ayurveda";
 import { AreaField, Button, Card, Empty, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, ViewOnly } from "@/components/ui";
@@ -86,16 +88,31 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
   const canWrite = can("clinical.write");
   const toast = useToast();
   // Vitals a nurse recorded after the last assessment pre-fill the form (the doctor can still edit them).
-  const [f, setF] = useState<Form>(() => {
+  const initial = (): Form => {
     const base = fromRecord(latest?.payload ?? {});
     if (nurseVitals && (!latest || nurseVitals.created_at > latest.created_at)) {
       const v = (nurseVitals.payload ?? {}) as Record<string, string>;
       for (const k of ["bp", "pulse", "temp", "spo2", "height", "weight", "bmi", "rr"] as const) if (v[k]) base[k] = v[k];
     }
     return base;
-  });
+  };
+  const [f, setF] = useState<Form>(initial);
   const [dirty, setDirty] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  // Typing is kept as an unsigned draft on the server, so nothing is lost before signing.
+  const draft = useDraft<{ form: Form }>({
+    patientId: patient.patient_id, section: "INTEGRATED_CLINICAL_ASSESSMENT", value: { form: f }, dirty, enabled: canWrite,
+    signedAt: latest?.created_at, onRestore: d => { if (d.form) { setF({ ...initial(), ...d.form }); setDirty(true); } },
+  });
+  async function discardDraft() {
+    if (!window.confirm("Discard your unsigned draft? The form goes back to the last signed record.")) return;
+    try {
+      await draft.discard();
+      setF(initial());
+      setDirty(false);
+      toast("Draft discarded");
+    } catch (e) { toast(errMsg(e)); }
+  }
   const set = (k: keyof Form) => (v: string) => {
     setDirty(true);
     setF(s => {
@@ -110,8 +127,10 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
   };
 
   async function save() {
+    await draft.beforeSign();
     try {
       await api(`/api/patients/${patient.patient_id}/clinical-records`, { body: { encounterId: patient!.encounters?.find(e => e.status === "OPEN")?.encounter_id, section: "INTEGRATED_CLINICAL_ASSESSMENT", payload: toPayload(f) } });
+      draft.signed();
       setDirty(false);
       setSavedAt(new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false }));
       await refresh();
@@ -123,6 +142,7 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
         toast("Clinical record saved centrally");
       }
     } catch (e) {
+      draft.resume();
       toast(errMsg(e));
     }
   }
@@ -130,6 +150,7 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
   return (
     <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
       {!canWrite && <ViewOnly what="the clinical record" />}
+      <DraftBanner draft={draft} signedBy={latest?.author_name} onDiscard={discardDraft} />
       <Card title="Clinical Assessment">
         <AreaField className={NOTE_BOX} label="Chief complaints" value={f.cc} onChange={set("cc")} />
         <Grid cols={2}>
@@ -185,9 +206,12 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
       {canWrite && (
         <div className="sticky bottom-0 z-10 -mx-1 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white/95 px-5 py-3 shadow-pop backdrop-blur">
           <span className="text-sm text-muted">
-            {dirty ? <b className="text-warn">Unsaved changes</b> : savedAt ? <>Saved at {savedAt}</> : latest ? <>Last saved {fmtDateTime(latest.created_at)}{latest.author_name ? ` by ${latest.author_name}` : ""}</> : "Not saved yet"}
+            <DraftStatus draft={draft} fallback={dirty ? <b className="text-warn">Unsaved changes</b> : savedAt ? <>Saved at {savedAt}</> : latest ? <>Last saved {fmtDateTime(latest.created_at)}{latest.author_name ? ` by ${latest.author_name}` : ""}</> : "Not saved yet"} />
           </span>
-          <Button variant="primary" onClick={save}>Sign and save clinical record</Button>
+          <span className="flex flex-wrap gap-2">
+            <DiscardDraftButton draft={draft} onDiscard={discardDraft} />
+            <Button variant="primary" onClick={save}>Sign and save clinical record</Button>
+          </span>
         </div>
       )}
     </fieldset>

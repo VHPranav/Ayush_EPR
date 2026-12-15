@@ -13,6 +13,8 @@ import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
+import { useDraft } from "@/lib/use-draft";
+import { DiscardDraftButton, DraftBanner, DraftStatus } from "@/components/draft-status";
 import type { ClinicalRecord } from "@/lib/types";
 import { Button, Card, Empty, Field, Input, PageHead, Pill, RequirePatient, Select, Textarea, ViewOnly } from "@/components/ui";
 
@@ -133,7 +135,22 @@ function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone:
   const [time, setTime] = useState("10:00");
   const [book, setBook] = useState(canBook);
   const [busy, setBusy] = useState(false);
-  const set = <K extends keyof Note>(k: K, v: Note[K]) => { setN(s => ({ ...s, [k]: v })); markDirty(); };
+  const [dirty, setDirty] = useState(false);
+  const set = <K extends keyof Note>(k: K, v: Note[K]) => { setN(s => ({ ...s, [k]: v })); setDirty(true); markDirty(); };
+  // A new note is kept as an unsigned draft on the server while it is written (not a correction of an old note).
+  const draft = useDraft<{ note: Note }>({
+    patientId: patient!.patient_id, section: "NOTE", value: { note: n }, dirty, enabled: canWrite && !editing,
+    onRestore: d => { if (d.note) { setN({ ...blank(), ...d.note }); setDirty(true); } },
+  });
+  async function discardDraft() {
+    if (!window.confirm("Discard your unsigned draft of this note?")) return;
+    try {
+      await draft.discard();
+      setN(blank(n.type));
+      setDirty(false);
+      toast("Draft discarded");
+    } catch (e) { toast(errMsg(e)); }
+  }
 
   async function save() {
     const text = noteText(n);
@@ -145,6 +162,7 @@ function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone:
       if (amendmentReason.length < 5) return toast("Write a reason of at least 5 characters");
     }
     setBusy(true);
+    if (!editing) await draft.beforeSign();
     try {
       const payload = { ...n, text };
       await api(`/api/patients/${patient!.patient_id}/clinical-records`, {
@@ -169,12 +187,15 @@ function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone:
           booked = `, but the follow-up was not booked: ${errMsg(e)}`;
         }
       }
+      if (!editing) draft.signed();
+      setDirty(false);
       await refresh();
       toast(editing ? "Correction saved" : `Note saved${booked}`);
       setN(blank(n.type));
       onDone();
       if (n.therapyChanged && !editing) router.push("/prescription");
     } catch (e) {
+      if (!editing) draft.resume();
       toast(errMsg(e));
     } finally {
       setBusy(false);
@@ -184,6 +205,7 @@ function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone:
   if (!canWrite) return <ViewOnly what="clinical notes" />;
   return (
     <Card title={editing ? `Correct note of ${fmtDateTime(editing.created_at)}` : "New note"} aside={editing ? <Button onClick={onDone}>Cancel correction</Button> : <Pill tone="gray">{fmtDate(new Date().toISOString().slice(0, 10))}</Pill>}>
+      {!editing && <DraftBanner draft={draft} onDiscard={discardDraft} />}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {TYPES.map(t => (
           <button key={t} type="button" aria-pressed={n.type === t} className={chip(n.type === t)}
@@ -238,8 +260,14 @@ function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone:
         )}
       </div>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <span className="text-sm text-muted">Saving signs the note under your name. {editing ? "The original stays in the history." : "Corrections keep the original."}</span>
-        <Button variant="primary" onClick={save} disabled={busy}>{busy ? "Saving…" : editing ? "Sign and save correction" : "Sign and save note"}</Button>
+        <span className="text-sm text-muted">
+          {!editing && <><DraftStatus draft={draft} fallback={null} />{draft.status.state !== "idle" && " · "}</>}
+          Saving signs the note under your name. {editing ? "The original stays in the history." : "Corrections keep the original."}
+        </span>
+        <span className="flex flex-wrap gap-2">
+          {!editing && <DiscardDraftButton draft={draft} onDiscard={discardDraft} />}
+          <Button variant="primary" onClick={save} disabled={busy}>{busy ? "Saving…" : editing ? "Sign and save correction" : "Sign and save note"}</Button>
+        </span>
       </div>
     </Card>
   );

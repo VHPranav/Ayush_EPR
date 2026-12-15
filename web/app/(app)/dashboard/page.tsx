@@ -4,13 +4,14 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AreaChart, Delta, type Point } from "@/components/charts";
 import { Avatar, Button, Card, Empty, PageHead, Pill, StatCard, Table, Td } from "@/components/ui";
+import { actionLabel, detailText } from "@/lib/audit-labels";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDate, fmtDateTime, money as fmtMoney } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { roleLabel } from "@/lib/roles";
 import { useToast } from "@/lib/toast";
-import type { AuditEntry, ActiveAlert, DueReview, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, ScheduledSession, StockItem } from "@/lib/types";
+import type { AuditEntry, ActiveAlert, DailyReceipts, PayMethod, DueReview, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, ScheduledSession, StockItem } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 import { useQueue } from "@/lib/queue";
 
@@ -47,6 +48,19 @@ const SESSION_STATUS: Record<string, { label: string; tone: "green" | "amber" | 
 };
 
 /** A programme running now at this location (GET /api/programmes/ongoing). */
+/** An investigation still open at this location (GET /api/investigations/pending). */
+/** One of my unsigned drafts (GET /api/drafts/mine). */
+interface MyDraft { patient_id: string; patient_name: string; uhid: string; section: string; created_at: string; updated_at: string }
+const DRAFT_FORM: Record<string, { label: string; href: string }> = {
+  INTEGRATED_CLINICAL_ASSESSMENT: { label: "Doctor assessment", href: "/doctor" }, INITIAL_EXAM: { label: "Initial exam", href: "/exam" },
+  AYURVEDA_ASSESSMENT: { label: "Ayurveda assessment", href: "/ayurveda" }, TREATMENT_PLAN: { label: "Treatment plan", href: "/treatment-plan" },
+  NOTE: { label: "Clinical note", href: "/notes" },
+};
+interface PendingInvestigation {
+  id: string; patient_id: string; patient_name: string; uhid: string; test_name: string; investigation_type: string | null;
+  status: "REQUESTED" | "RESULTED"; urgency: "ROUTINE" | "URGENT"; lab: string | null; abnormal_flag: boolean;
+  requested_date: string | null; result_date: string | null; days_waiting: number; ordered_by_name: string | null; mine: boolean;
+}
 interface OngoingProgramme {
   enrolment_id: string; patient_id: string; patient_name: string; uhid: string; programme_name: string;
   start_date: string; end_date: string; day_number: number; days: number; ended: boolean;
@@ -54,6 +68,48 @@ interface OngoingProgramme {
   last_review: { reviewed_at: string; decision: string; reviewed_by_name: string | null } | null;
 }
 const DECISION: Record<string, string> = { CONTINUE: "continue", MODIFY: "modified", STOP: "stopped" };
+
+/** A prescription waiting at the pharmacy (GET /api/pharmacy/queue, oldest first). */
+interface WaitingRx {
+  prescription_id: string; prescription_no: string; prescribed_at: string; patient_id: string; name: string; uhid: string;
+  prescriber_name: string | null; allergies: string[]; medicines: unknown[];
+  review_status: "VALIDATED" | "QUERIED" | null; review_note: string | null;
+}
+/** One of the signed-in doctor's prescriptions not yet dispensed (GET /api/prescriptions/mine/waiting). */
+interface MyWaitingRx {
+  prescription_id: string; prescription_no: string; prescribed_at: string; patient_id: string; name: string; uhid: string;
+  review_status: "VALIDATED" | "QUERIED" | null; review_note: string | null; reviewed_at: string | null; reviewed_by_name: string | null; medicines: number;
+}
+const REVIEW: Record<string, { label: string; tone: "green" | "amber" | "gray" }> = {
+  VALIDATED: { label: "Validated", tone: "green" }, QUERIED: { label: "Queried", tone: "amber" },
+};
+/** "35 min", "3 h", "2 days": how long a prescription has been waiting. */
+const waited = (iso: string, now: number) => {
+  const m = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h} h` : `${Math.floor(h / 24)} day${h < 48 ? "" : "s"}`;
+};
+
+const PAY_METHOD: Record<PayMethod, string> = { CASH: "Cash", CARD: "Card", BANK: "Bank", OTHER: "Other" };
+
+/** Recent activity filters: sign-ins, looks at patient records, and everything that changed something. Looking at a
+ * screen with no patient (a list, a report, this dashboard's own cards) stays in the audit log but not in this feed. */
+type ActivityKind = "all" | "records" | "changes" | "signins";
+const SIGN_IN = new Set(["LOGIN_SUCCESS", "LOGIN_FAILURE", "LOGOUT", "PASSWORD_CHANGED", "RESET_PASSWORD", "VERIFY_PASSWORD_FAILURE", "SWITCH_LOCATION"]);
+const activityKind = (e: AuditEntry): Exclude<ActivityKind, "all"> | null => {
+  if (SIGN_IN.has(e.action)) return "signins";
+  if (/^(VIEW|PRINT|EXPORT|SEARCH|LIST)_/.test(e.action)) return e.patient_uhid ? "records" : null;
+  return "changes";
+};
+const ACTIVITY_TABS: [ActivityKind, string][] = [["all", "All"], ["records", "Patient records"], ["changes", "Changes"], ["signins", "Sign-ins"]];
+const FAILED = new Set(["LOGIN_FAILURE", "VERIFY_PASSWORD_FAILURE", "REFUSE_OTHER_LOCATION_RECORD"]);
+
+/** A patient the signed-in user worked on lately (GET /api/activity/mine). */
+interface MyActivity {
+  patient_id: string; name: string; uhid: string; last_at: string; events: number;
+  last_action: string; last_change: string | null; last_change_at: string | null;
+}
 
 const COLS: Record<number, string> = { 1: "xl:grid-cols-1", 2: "xl:grid-cols-2", 3: "xl:grid-cols-3", 4: "xl:grid-cols-4" };
 
@@ -86,7 +142,7 @@ export default function DashboardPage() {
   const stats = useFetch<{ total: number; months: { month: string; n: number }[] }>(showPatients ? "/api/stats/patients" : null);
   const followups = useFetch<FollowUp[]>(showAppts ? "/api/reception/followups?days=14" : null);
   const stock = useFetch<StockItem[]>(showStock ? "/api/pharmacy/stock" : null);
-  const queue = useFetch<unknown[]>(dispenser ? "/api/pharmacy/queue" : null);
+  const queue = useFetch<WaitingRx[]>(dispenser ? "/api/pharmacy/queue" : null);
   const money = useFetch<{ summary: InvoiceSummary; invoices: InvoiceRow[] }>(showMoney ? "/api/billing/invoices?status=OPEN" : null);
   const audit = useFetch<AuditEntry[]>(showAudit ? "/api/audit" : null);
   const reviews = useFetch<DueReview[]>(showAppts && can("clinical.read") ? "/api/reviews/due?days=14" : null);
@@ -95,9 +151,17 @@ export default function DashboardPage() {
   const flags = useFetch<ActiveAlert[]>(can("clinical.read") ? "/api/alerts/active" : null);
   // Today's treatments at this location: the Room schedule's list for today (same permission).
   const today = now === null ? null : localDay(now);
+  // Money received today at this location (the Finance page's daily receipts).
+  const daily = useFetch<DailyReceipts>(showMoney && today ? `/api/finance/daily?date=${today}` : null);
   const todaySessions = useFetch<ScheduledSession[]>(showAppts && today ? `/api/therapy-schedule?date=${today}` : null);
+  const mine = useFetch<MyWaitingRx[]>(can("prescriptions.write") ? "/api/prescriptions/mine/waiting" : null);
+  const myActivity = useFetch<MyActivity[]>(can("patients.view") ? "/api/activity/mine" : null);
+  const [activity, setActivity] = useState<ActivityKind>("all");
   const [onlyMine, setOnlyMine] = useState(false);
   const ongoing = useFetch<OngoingProgramme[]>(can("clinical.read") ? "/api/programmes/ongoing" : null);
+  const investigations = useFetch<PendingInvestigation[]>(can("chart.write") ? "/api/investigations/pending" : null);
+  const [invMine, setInvMine] = useState(false);
+  const drafts = useFetch<MyDraft[]>(can("clinical.write") ? "/api/drafts/mine" : null);
   const waiting = useQueue(showAppts);
 
   const series = useMemo(() => (stats.data ? monthlySeries(stats.data.months, range) : null), [stats.data, range]);
@@ -143,7 +207,7 @@ export default function DashboardPage() {
   }
   if (showMoney) {
     const s = money.data?.summary;
-    cards.push(<StatCard key="out" label="Outstanding" value={num(money, s ? fmtMoney(s.open_total) : 0)} hint={s?.open_count ? <Link href="/billing" className="font-semibold text-brand hover:underline">{s.open_count} open invoice{s.open_count === 1 ? "" : "s"}</Link> : null} />);
+    cards.push(<StatCard key="out" label="Outstanding" value={num(money, s ? fmtMoney(s.open_owed ?? s.open_total) : 0)} hint={s?.open_count ? <Link href="/billing" className="font-semibold text-brand hover:underline">{s.open_count} open invoice{s.open_count === 1 ? "" : "s"}</Link> : null} />);
     cards.push(<StatCard key="inv" label="Invoiced this month" value={num(money, s ? fmtMoney(s.invoiced_month) : 0)} />);
   }
   if (dispenser) {
@@ -192,7 +256,7 @@ export default function DashboardPage() {
                 <Avatar name={a.name} size={34} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold text-ink">{a.name}</div>
-                  <div className="truncate text-xs text-muted">{fmtDateTime(a.appointment_at)} · {a.type || "Appointment"}</div>
+                  <div className="truncate text-xs text-muted">{fmtDateTime(a.appointment_at)} · {a.type || "Appointment"}{a.room_name ? ` · ${a.room_name}` : ""}</div>
                 </div>
                 {a.provider_user && a.provider_user === user?.id && <Pill>Yours</Pill>}
               </button>
@@ -271,6 +335,193 @@ export default function DashboardPage() {
     </Card>
   );
 
+  // My unsigned drafts: forms started and saved automatically but not signed yet. Hidden when there are none.
+  const draftsPanel = !!drafts.data?.length && (
+    <Card title={`Unsigned drafts · ${drafts.data.length}`} bodyClass="p-0" aside={<span className="text-xs text-muted">saved automatically, not in the record until signed</span>}>
+      <ul className="m-0 list-none divide-y divide-line p-0">
+        {drafts.data.slice(0, 10).map(d => {
+          const form = DRAFT_FORM[d.section] ?? { label: d.section, href: "/record" };
+          return (
+            <li key={d.patient_id + d.section}>
+              <button type="button" disabled={!can("patients.view")} onClick={async () => { try { await open(d.patient_id); router.push(form.href); } catch (err) { toast(errMsg(err)); } }}
+                className="flex w-full items-center gap-3 px-5 py-3 text-left enabled:hover:bg-subtle">
+                <Avatar name={d.patient_name} size={34} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold text-ink">{d.patient_name} <span className="font-normal text-muted">{d.uhid}</span></div>
+                  <div className="truncate text-xs text-muted">{form.label} · last saved {fmtDateTime(d.updated_at)}</div>
+                </div>
+                <Pill tone="amber">Not signed</Pill>
+              </button>
+            </li>
+          );
+        })}
+        {drafts.data.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {drafts.data.length - 10} more</li>}
+      </ul>
+    </Card>
+  );
+
+  // Investigations still open: results to review first (abnormal at the top), then requests waiting for their result.
+  const invShown = (investigations.data ?? []).filter(i => !invMine || i.mine);
+  const toReview = invShown.filter(i => i.status === "RESULTED").length;
+  const investigationsPanel = can("chart.write") && (
+    <Card title={`Investigations${investigations.data ? ` · ${investigations.data.length}` : ""}`} bodyClass="p-0"
+      aside={<span className="flex items-center gap-3">
+        {!!investigations.data?.some(i => i.mine) && (
+          <label className="flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" checked={invMine} onChange={e => setInvMine(e.target.checked)} /> Only mine</label>
+        )}
+        {investigations.data && <span className="text-xs text-muted">{toReview} to review · {invShown.length - toReview} awaiting result</span>}
+      </span>}>
+      {investigations.error ? <Empty>Could not load: {investigations.error}</Empty> : investigations.loading || !investigations.data ? <Empty>Loading…</Empty> : invShown.length ? (
+        <ul className="m-0 list-none divide-y divide-line p-0">
+          {invShown.slice(0, 10).map(i => (
+            <li key={i.id}>
+              <button type="button" disabled={!can("patients.view")} onClick={async () => { try { await open(i.patient_id); router.push("/clinical"); } catch (err) { toast(errMsg(err)); } }}
+                className="flex w-full items-center gap-3 px-5 py-3 text-left enabled:hover:bg-subtle">
+                <Avatar name={i.patient_name} size={34} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold text-ink">{i.test_name} <span className="font-normal text-muted">· {i.patient_name} {i.uhid}</span></div>
+                  <div className="truncate text-xs text-muted">
+                    {[i.ordered_by_name ? `requested by ${i.ordered_by_name}` : null, i.lab,
+                      i.status === "RESULTED" ? (i.result_date ? `result ${fmtDate(i.result_date)}` : "result received") : `waiting ${i.days_waiting === 0 ? "since today" : i.days_waiting === 1 ? "1 day" : `${i.days_waiting} days`}`].filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+                {i.urgency === "URGENT" && <Pill tone="red">Urgent</Pill>}
+                {i.abnormal_flag && <Pill tone="red">Abnormal</Pill>}
+                {i.status === "RESULTED" ? <Pill tone="sky">To review</Pill> : <Pill tone="amber">Awaiting result</Pill>}
+              </button>
+            </li>
+          ))}
+          {invShown.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {invShown.length - 10} more</li>}
+        </ul>
+      ) : <Empty>No investigations waiting for a result or a review.</Empty>}
+    </Card>
+  );
+
+  // Prescriptions waiting at the pharmacy, oldest first, for whoever dispenses (the Dispensing page's list).
+  const rxPanel = dispenser && (
+    <Card title={`Prescriptions awaiting dispensing${queue.data ? ` · ${queue.data.length}` : ""}`} bodyClass="p-0"
+      aside={<Link href="/dispensing" className="text-sm font-semibold text-brand hover:underline">Open dispensing</Link>}>
+      {queue.error ? <Empty>Could not load: {queue.error}</Empty> : queue.loading || !queue.data ? <Empty>Loading…</Empty> : queue.data.length ? (
+        <ul className="m-0 list-none divide-y divide-line p-0">
+          {queue.data.slice(0, 10).map(r => {
+            const review = r.review_status ? REVIEW[r.review_status] : { label: "Not reviewed", tone: "gray" as const };
+            return (
+              <li key={r.prescription_id}>
+                <Link href="/dispensing" className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-subtle">
+                  <Avatar name={r.name} size={34} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold text-ink">{r.name} <span className="font-normal text-muted">{r.uhid}</span></div>
+                    <div className="truncate text-xs text-muted">
+                      {[r.prescription_no, r.prescriber_name, r.medicines.length ? `${r.medicines.length} medicine${r.medicines.length === 1 ? "" : "s"}` : null,
+                        now === null ? null : `waiting ${waited(r.prescribed_at, now)}`,
+                        r.review_status === "QUERIED" && r.review_note ? `query: ${r.review_note}` : null].filter(Boolean).join(" · ")}
+                    </div>
+                  </div>
+                  <span className="flex shrink-0 gap-1.5">
+                    {r.allergies.length > 0 && <span title={r.allergies.join(", ")}><Pill tone="red">Allergies</Pill></span>}
+                    <Pill tone={review.tone}>{review.label}</Pill>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+          {queue.data.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {queue.data.length - 10} more</li>}
+        </ul>
+      ) : <Empty>No prescriptions waiting. Everything has been dispensed.</Empty>}
+    </Card>
+  );
+
+  // The doctor's own prescriptions still at the pharmacy; a query from the pharmacist comes first.
+  const queried = mine.data?.filter(r => r.review_status === "QUERIED").length ?? 0;
+  const myRxPanel = can("prescriptions.write") && !!mine.data?.length && (
+    <Card title={`Your prescriptions waiting · ${mine.data.length}`} bodyClass="p-0"
+      aside={queried ? <Pill tone="amber">{queried} queried by the pharmacist</Pill> : null}>
+      <ul className="m-0 list-none divide-y divide-line p-0">
+        {mine.data.slice(0, 8).map(r => {
+          const review = r.review_status ? REVIEW[r.review_status] : { label: "Not reviewed", tone: "gray" as const };
+          return (
+            <li key={r.prescription_id}>
+              <button type="button" disabled={!can("patients.view")} onClick={async () => { try { await open(r.patient_id); router.push("/prescription"); } catch (err) { toast(errMsg(err)); } }}
+                className="flex w-full items-center gap-3 px-5 py-3 text-left enabled:hover:bg-subtle">
+                <Avatar name={r.name} size={34} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold text-ink">{r.name} <span className="font-normal text-muted">{r.uhid}</span></div>
+                  <div className="truncate text-xs text-muted">
+                    {[r.prescription_no, r.medicines ? `${r.medicines} medicine${r.medicines === 1 ? "" : "s"}` : null,
+                      now === null ? null : `waiting ${waited(r.prescribed_at, now)}`,
+                      r.review_status === "QUERIED" ? `query${r.reviewed_by_name ? ` from ${r.reviewed_by_name}` : ""}: ${r.review_note || "no note"}` : null].filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+                <Pill tone={review.tone}>{review.label}</Pill>
+              </button>
+            </li>
+          );
+        })}
+        {mine.data.length > 8 && <li className="px-5 py-2.5 text-sm text-muted">and {mine.data.length - 8} more</li>}
+      </ul>
+    </Card>
+  );
+
+  // The latest audit entries (already loaded for the counts above), for those who may read the audit log.
+  const activityRows = (audit.data ?? []).filter(e => { const k = activityKind(e); return k !== null && (activity === "all" || k === activity); });
+  const activityPanel = showAudit && (
+    <Card title="Recent activity" bodyClass="p-0"
+      aside={<Link href="/audit" className="text-sm font-semibold text-brand hover:underline">Open audit log</Link>}>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 pb-3">
+        <div className="text-sm text-muted">
+          {audit.data && now !== null ? <>{recentAudit.length} event{recentAudit.length === 1 ? "" : "s"} in the last 24 h · {failedLogins
+            ? <span className="font-semibold text-red-700">{failedLogins} failed sign-in{failedLogins === 1 ? "" : "s"}</span> : "no failed sign-ins"}</> : null}
+        </div>
+        <div className="flex gap-1 text-sm font-medium" role="tablist" aria-label="Show">
+          {ACTIVITY_TABS.map(([k, label]) => (
+            <button key={k} type="button" role="tab" aria-selected={activity === k} onClick={() => setActivity(k)}
+              className={`whitespace-nowrap rounded-md px-2.5 py-1 ${activity === k ? "bg-hover text-ink" : "text-muted hover:text-ink"}`}>{label}</button>
+          ))}
+        </div>
+      </div>
+      {audit.error ? <Empty>Could not load: {audit.error}</Empty> : audit.loading || !audit.data ? <Empty>Loading…</Empty> : activityRows.length ? (
+        <Table head={["Time", "User", "Action", "Patient", "Location", "Details"]}>
+          {activityRows.slice(0, 10).map((e, i) => (
+            <tr key={e.audit_id ?? i}>
+              <Td>{fmtDateTime(e.event_time)}</Td>
+              <Td>{e.display_name || e.username || "—"}</Td>
+              <Td><span className="flex flex-wrap items-center gap-1.5">{actionLabel(e.action)}{FAILED.has(e.action) && <Pill tone="red">Failed</Pill>}</span></Td>
+              <Td>{e.patient_uhid || "—"}</Td>
+              <Td>
+                <span className="flex flex-wrap items-center gap-1.5">{e.location_name || "—"}
+                  {e.details?.otherLocation === true && <Pill tone="amber">Patient at {e.patient_location_name || "another location"}</Pill>}</span>
+              </Td>
+              <Td><span className="line-clamp-2 max-w-[28rem] text-xs text-muted">{detailText(e.details && { ...e.details, patientId: undefined }) || "—"}</span></Td>
+            </tr>
+          ))}
+        </Table>
+      ) : <Empty>Nothing of this kind in the latest entries.</Empty>}
+    </Card>
+  );
+
+  // The patients this user worked on lately, to pick up where they left off.
+  const myActivityPanel = can("patients.view") && !!myActivity.data?.length && (
+    <Card title="Your recent activity" bodyClass="p-0">
+      <ul className="m-0 list-none divide-y divide-line p-0">
+        {myActivity.data.map(a => (
+          <li key={a.patient_id}>
+            <button type="button" onClick={() => openPatient(a.patient_id)} className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-subtle">
+              <Avatar name={a.name} size={34} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold text-ink">{a.name} <span className="font-normal text-muted">{a.uhid}</span></div>
+                <div className="truncate text-xs text-muted">
+                  {a.last_change && a.last_change_at ? `${actionLabel(a.last_change)} · ${fmtDateTime(a.last_change_at)}` : `${actionLabel(a.last_action)} · ${fmtDateTime(a.last_at)}`}
+                  {a.last_change && a.last_change !== a.last_action ? ` · last opened ${fmtDateTime(a.last_at)}` : ""}
+                </div>
+              </div>
+              <span className="shrink-0 text-xs text-muted">{a.events} action{a.events === 1 ? "" : "s"}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+
   return (
     <div className="[&>section]:mb-3">
       <PageHead
@@ -313,9 +564,15 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {rxPanel}
+
+      {draftsPanel}
+      {myRxPanel}
+
       {treatmentsPanel}
 
       {programmesPanel}
+      {investigationsPanel}
 
       {!!flags.data?.length && (
         <Card title={`Red flags · ${flags.data.length}`} bodyClass="p-0">
@@ -357,6 +614,10 @@ export default function DashboardPage() {
         </Card>
       )}
 
+      {myActivityPanel}
+
+      {activityPanel}
+
       {showPatients && (
         <Card title="Recent patients" aside={<Link href="/reception" className="text-sm font-semibold text-brand hover:underline">View directory</Link>}>
           {patients.error ? <Empty>Could not load: {patients.error}</Empty> : patients.loading ? <Empty>Loading…</Empty> : patients.data?.length ? (
@@ -374,10 +635,22 @@ export default function DashboardPage() {
 
       {showMoney && (
         <Card title="Open invoices" aside={<Link href="/billing" className="text-sm font-semibold text-brand hover:underline">View all</Link>}>
+          {daily.data && (() => {
+            const t = daily.data.totals;
+            const methods = (Object.keys(PAY_METHOD) as PayMethod[]).filter(m => t.byMethod[m].payments || t.byMethod[m].refunds)
+              .map(m => `${PAY_METHOD[m]} ${fmtMoney(t.byMethod[m].payments - t.byMethod[m].refunds)}`);
+            return (
+              <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+                <span className="font-semibold text-ink">Received today {fmtMoney(t.net)}</span>
+                <span className="text-muted">{[...methods, t.refunds ? `refunds ${fmtMoney(t.refunds)}` : null].filter(Boolean).join(" · ") || "no payments yet"}</span>
+                {can("billing.read") && <Link href="/finance" className="font-semibold text-brand hover:underline">Daily receipts</Link>}
+              </div>
+            );
+          })()}
           {money.error ? <Empty>Could not load: {money.error}</Empty> : money.loading ? <Empty>Loading…</Empty> : money.data?.invoices.length ? (
-            <Table head={["Invoice", "Date", "Patient", "Total"]}>
+            <Table head={["Invoice", "Date", "Patient", "Total", "Owed"]}>
               {money.data.invoices.slice(0, 5).map(i => (
-                <tr key={i.id}><Td>{i.invoice_number}</Td><Td>{fmtDate(i.account_date)}</Td><Td>{i.name}</Td><Td>{fmtMoney(i.total)}</Td></tr>
+                <tr key={i.id}><Td>{i.invoice_number}</Td><Td>{fmtDate(i.account_date)}</Td><Td>{i.name}</Td><Td>{fmtMoney(i.total)}</Td><Td>{fmtMoney(Number(i.total) - Number(i.paid_net ?? 0))}</Td></tr>
               ))}
             </Table>
           ) : <Empty>No open invoices. Everything is paid.</Empty>}

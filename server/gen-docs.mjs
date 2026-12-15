@@ -77,7 +77,7 @@ const TABLES = {
   assessment_scales: 'Scored scales used to track progress (pain, sleep, WHO-5…), with ranges.', audit_log: 'Append-only log of who read or changed what, when and from where.',
   billing_accounts: 'Invoices: number/series, status, totals, location.', billing_items: 'Lines of an invoice.', care_plans: 'Care plans and goals.',
   chart_changes: 'Correction history of patient demographics, allergies and problems.', clinical_notes: 'Older free-text notes (kept for history).',
-  clinical_records: 'Signed clinical records: assessments, notes, vitals, with versions.', discharge_summaries: 'Discharge summaries.',
+  clinical_records: 'Signed clinical records: assessments, notes, vitals, with versions.', clinical_drafts: 'Unsigned drafts of the structured clinical forms, saved automatically; one per patient, form and author; removed when the record is signed.', discharge_summaries: 'Discharge summaries.',
   dispensing_items: 'Batches and quantities handed over per prescription line (stock ledger).', doctor_availability: 'Online-booking settings per doctor (speciality, fee).',
   doctor_hours: 'Weekly working hours per doctor.', doctor_leave: 'Leave and absences of doctors.', documents: 'Uploaded patient files (metadata; files are in document storage).',
   encounters: 'Visits (OPD/IPD) that clinical entries attach to.', enquiries: 'Enquiries and leads before registration.', exam_results: 'Results of examination templates.',

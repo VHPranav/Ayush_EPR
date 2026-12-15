@@ -9,6 +9,8 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = v => typeof v === 'string' && UUID.test(v);
 const TIME = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+/** The clinic's time zone (as set for online booking), in which session dates and times are written. */
+const CLINIC_TZ = "COALESCE((SELECT timezone FROM integration_settings LIMIT 1), current_setting('TimeZone'))";
 /** Session statuses. MISSED = the patient did not come (programme attendance). */
 export const STATUSES = ['COMPLETED', 'PLANNED', 'CANCELLED', 'MISSED'];
 /** Whether a session in this status takes its room and therapist. */
@@ -61,10 +63,64 @@ export async function checkBooking(c, { sessionDate, startTime, endTime, roomId,
         AND ($6::uuid IS NULL OR ts.id<>$6)
       ORDER BY ts.start_time LIMIT 1`,
     [sessionDate, startTime, endTime, roomId || null, therapistId || null, excludeId || null])).rows[0];
+  if (!clash && roomId) {
+    // An appointment (consultation) booked in the room at that time. Session times are the clinic's local time.
+    const appt = (await c.query(
+      `SELECT r.name AS room, to_char(a.appointment_at AT TIME ZONE ${CLINIC_TZ},'HH24:MI') AS s,
+              to_char((a.appointment_at + make_interval(mins => a.duration_minutes)) AT TIME ZONE ${CLINIC_TZ},'HH24:MI') AS e
+         FROM appointments a JOIN treatment_rooms r ON r.room_id=a.room_id
+        WHERE a.room_id=$1 AND a.status NOT IN ('CANCELLED','NO_SHOW')
+          AND a.appointment_at < ($2::date + $4::time) AT TIME ZONE ${CLINIC_TZ}
+          AND a.appointment_at + make_interval(mins => a.duration_minutes) > ($2::date + $3::time) AT TIME ZONE ${CLINIC_TZ}
+        ORDER BY a.appointment_at LIMIT 1`, [roomId, sessionDate, startTime, endTime])).rows[0];
+    if (appt) return `${appt.room} is already booked ${appt.s}–${appt.e} (appointment)`;
+  }
   if (!clash) return null;
   return roomId && clash.room_id === roomId
     ? `${clash.room} is already booked ${clash.s}–${clash.e}`
     : `${clash.therapist} already has a session ${clash.s}–${clash.e}`;
+}
+
+/**
+ * Checks the room of an appointment starting at `start` for `minutes`: it must be an active room at `locationId`, not
+ * blocked then, and not taken by another appointment or a therapy session. Returns an error message or null. Call inside
+ * the saving transaction (it takes the same per-day lock as session bookings).
+ */
+export async function checkAppointmentRoom(c, { roomId, start, minutes, locationId, excludeAppointment }) {
+  if (!roomId) return null;
+  if (!isUuid(roomId) || !(await c.query('SELECT 1 FROM treatment_rooms WHERE room_id=$1 AND active AND location_id=$2', [roomId, locationId])).rowCount)
+    return 'That room does not exist at this location or is no longer in use';
+  const end = new Date(start.getTime() + minutes * 60e3);
+  // The clinic-local day(s) and times of the appointment, to compare with sessions and room blocks.
+  const local = (await c.query(
+    `SELECT to_char(($1::timestamptz AT TIME ZONE ${CLINIC_TZ})::date,'YYYY-MM-DD') AS day,
+            to_char($1::timestamptz AT TIME ZONE ${CLINIC_TZ},'HH24:MI') AS s, to_char($2::timestamptz AT TIME ZONE ${CLINIC_TZ},'HH24:MI') AS e`,
+    [start.toISOString(), end.toISOString()])).rows[0];
+  await c.query("SELECT pg_advisory_xact_lock(hashtext('therapy-schedule:' || $1))", [local.day]);
+  const block = (await c.query(
+    `SELECT r.name AS room, to_char(b.start_time,'HH24:MI') AS s, to_char(b.end_time,'HH24:MI') AS e, b.reason
+       FROM resource_blocks b JOIN treatment_rooms r ON r.room_id=b.room_id
+      WHERE b.room_id=$1 AND b.block_date=$2::date
+        AND (b.start_time IS NULL OR ((b.block_date + b.start_time) AT TIME ZONE ${CLINIC_TZ} < $4::timestamptz
+                                      AND (b.block_date + b.end_time) AT TIME ZONE ${CLINIC_TZ} > $3::timestamptz))
+      ORDER BY b.start_time NULLS FIRST LIMIT 1`, [roomId, local.day, start.toISOString(), end.toISOString()])).rows[0];
+  if (block) return `${block.room} is not available ${block.s ? `${block.s}–${block.e}` : 'all day'}${block.reason ? ` (${block.reason})` : ''}`;
+  const taken = (await c.query(
+    `SELECT r.name AS room, x.s, x.e, x.what FROM (
+       SELECT a.room_id, a.appointment_at AS at, to_char(a.appointment_at AT TIME ZONE ${CLINIC_TZ},'HH24:MI') AS s,
+              to_char((a.appointment_at + make_interval(mins => a.duration_minutes)) AT TIME ZONE ${CLINIC_TZ},'HH24:MI') AS e, 'appointment' AS what
+         FROM appointments a
+        WHERE a.room_id=$1 AND a.status NOT IN ('CANCELLED','NO_SHOW') AND ($4::uuid IS NULL OR a.appointment_id<>$4)
+          AND a.appointment_at < $3::timestamptz AND a.appointment_at + make_interval(mins => a.duration_minutes) > $2::timestamptz
+       UNION ALL
+       SELECT ts.room_id, (ts.session_date + ts.start_time) AT TIME ZONE ${CLINIC_TZ}, to_char(ts.start_time,'HH24:MI'), to_char(ts.end_time,'HH24:MI'), 'therapy session'
+         FROM treatment_sessions ts
+        WHERE ts.room_id=$1 AND ts.status NOT IN ('CANCELLED','MISSED') AND ts.start_time IS NOT NULL AND ts.end_time IS NOT NULL
+          AND (ts.session_date + ts.start_time) AT TIME ZONE ${CLINIC_TZ} < $3::timestamptz
+          AND (ts.session_date + ts.end_time) AT TIME ZONE ${CLINIC_TZ} > $2::timestamptz
+     ) x JOIN treatment_rooms r ON r.room_id=x.room_id ORDER BY x.at LIMIT 1`,
+    [roomId, start.toISOString(), end.toISOString(), excludeAppointment || null])).rows[0];
+  return taken ? `${taken.room} is already booked ${taken.s}–${taken.e} (${taken.what})` : null;
 }
 
 const text = (v, max = 4000) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
@@ -129,6 +185,23 @@ export function registerTherapyRooms({ app, pool, auth, audit }) {
     res.json(rows);
   });
 
+  // GET /api/room-appointments?date=YYYY-MM-DD: appointments booked in a room at this location on that (clinic) day,
+  // with their clinic-local start and end, for the Room schedule.
+  app.get('/api/room-appointments', auth, requirePerm('appointments.read'), async (req, res) => {
+    const date = String(req.query.date || '');
+    if (!DATE.test(date)) return res.status(400).json({ error: 'Give a date as YYYY-MM-DD' });
+    const { rows } = await pool.query(
+      `SELECT a.appointment_id, a.patient_id, p.name AS patient_name, p.uhid, a.type, a.reason, a.status, a.room_id, r.name AS room_name,
+              u.display_name AS provider_name,
+              to_char(a.appointment_at AT TIME ZONE ${CLINIC_TZ},'HH24:MI') AS start_time,
+              to_char((a.appointment_at + make_interval(mins => a.duration_minutes)) AT TIME ZONE ${CLINIC_TZ},'HH24:MI') AS end_time
+         FROM appointments a JOIN patients p ON p.patient_id=a.patient_id JOIN treatment_rooms r ON r.room_id=a.room_id
+         LEFT JOIN users u ON u.user_id=a.provider_user
+        WHERE a.location_id=$2 AND (a.appointment_at AT TIME ZONE ${CLINIC_TZ})::date = $1::date
+        ORDER BY a.appointment_at`, [date, req.auth.location_id]);
+    res.json(rows);
+  });
+
   // Availability: times a room (maintenance, cleaning) or a therapist (leave, training) cannot be booked.
   // GET /api/resource-blocks?date=YYYY-MM-DD
   app.get('/api/resource-blocks', auth, requirePerm('appointments.read'), async (req, res) => {
@@ -172,6 +245,17 @@ export function registerTherapyRooms({ app, pool, auth, audit }) {
         WHERE ts.session_date BETWEEN $1 AND $2 AND ts.status='PLANNED' AND (ts.room_id=$3 OR ts.therapist_id=$4)
           AND ($5::time IS NULL OR (ts.start_time < $6::time AND ts.end_time > $5::time))
         ORDER BY ts.session_date, ts.start_time`, [from, to, roomId, userId, startTime, endTime])).rows;
+    // Appointments in the room (or with the staff member) then are listed the same way.
+    affected.push(...(await c.query(
+      `SELECT a.appointment_id AS id, p.name AS patient_name, to_char((a.appointment_at AT TIME ZONE ${CLINIC_TZ})::date,'YYYY-MM-DD') AS session_date,
+              to_char(a.appointment_at AT TIME ZONE ${CLINIC_TZ},'HH24:MI') AS start_time,
+              to_char((a.appointment_at + make_interval(mins => a.duration_minutes)) AT TIME ZONE ${CLINIC_TZ},'HH24:MI') AS end_time, true AS appointment
+         FROM appointments a JOIN patients p ON p.patient_id=a.patient_id
+        WHERE a.status='SCHEDULED' AND (a.room_id=$3 OR a.provider_user=$4)
+          AND (a.appointment_at AT TIME ZONE ${CLINIC_TZ})::date BETWEEN $1 AND $2
+          AND ($5::time IS NULL OR ((a.appointment_at AT TIME ZONE ${CLINIC_TZ})::time < $6::time
+               AND ((a.appointment_at + make_interval(mins => a.duration_minutes)) AT TIME ZONE ${CLINIC_TZ})::time > $5::time))
+        ORDER BY a.appointment_at`, [from, to, roomId, userId, startTime, endTime])).rows);
     await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'CREATE_RESOURCE_BLOCK', tableName: 'resource_blocks', req,
       details: { roomId, userId, from, to, startTime, endTime, reason, affected: affected.length } });
     res.status(201).json({ created: r.rowCount, affected });

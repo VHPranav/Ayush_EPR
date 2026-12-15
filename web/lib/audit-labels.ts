@@ -9,7 +9,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   CREATE_USER: "Created user", UPDATE_USER: "Updated user", DEACTIVATE_USER: "Deactivated user", ACTIVATE_USER: "Reactivated user",
   CREATE_PATIENT: "Registered patient", VIEW_TIMELINE: "Viewed patient timeline",
   CREATE_CLINICAL_RECORD: "Saved clinical record", CREATE_PROBLEM: "Added problem", CREATE_ALLERGY: "Added allergy",
-  RECONCILE_MEDICATION: "Reconciled medication", CREATE_OUTCOME: "Recorded outcome", CREATE_INVESTIGATION: "Recorded investigation",
+  RECONCILE_MEDICATION: "Reconciled medication", CREATE_OUTCOME: "Recorded outcome", CREATE_INVESTIGATION: "Recorded investigation", START_CLINICAL_DRAFT: "Started a draft", DISCARD_CLINICAL_DRAFT: "Discarded a draft", REQUEST_INVESTIGATION: "Requested investigation", CANCEL_INVESTIGATION: "Cancelled investigation request", RECORD_INVESTIGATION_RESULT: "Recorded investigation result", CORRECT_INVESTIGATION_RESULT: "Corrected investigation result", REVIEW_INVESTIGATION: "Reviewed investigation result",
   CREATE_EXAM: "Recorded examination", CREATE_EXAM_TEMPLATE: "Created examination template", CREATE_REFERRAL: "Created referral",
   CREATE_CARE_PLAN: "Created care plan", CREATE_TREATMENT_SESSION: "Recorded therapy session",
   CREATE_MEDICATION_ADMINISTRATION: "Recorded medication administration", CREATE_CONTACT: "Recorded patient contact",
@@ -41,7 +41,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   REJECT_REFUND: "Rejected refund request", CANCEL_REFUND_REQUEST: "Withdrew refund request", VIEW_DAILY_RECEIPTS: "Viewed daily receipts", VIEW_FINANCIAL_SUMMARY: "Viewed financial summary", VIEW_AGEING: "Viewed money owed by age",
   // Printing
   PRINT_INVOICE: "Printed invoice", PRINT_PRESCRIPTION: "Printed prescription", PRINT_LABELS: "Printed labels", PRINT_REPORT: "Printed report",
-  PRINT_RECEIPTS: "Printed receipts", PRINT_DISCHARGE: "Printed discharge summary", PRINT_LETTER: "Printed letter", PRINT_DOCUMENT: "Printed document", PRINT_OTHER: "Printed",
+  PRINT_RECEIPTS: "Printed receipts", PRINT_DISCHARGE: "Printed discharge summary", PRINT_LETTER: "Printed letter", PRINT_INVESTIGATION: "Printed investigation request", PRINT_DOCUMENT: "Printed document", PRINT_OTHER: "Printed",
   // Red flags, privacy, portal
   CREATE_ALERT: "Added red flag", RESOLVE_ALERT: "Resolved red flag", REOPEN_ALERT: "Reopened red flag", UPDATE_PRIVACY: "Changed privacy preferences",
   CREATE_PORTAL_LINK: "Created patient portal link", REVOKE_PORTAL_LINK: "Revoked patient portal link", PORTAL_VIEW: "Patient opened portal",
@@ -61,6 +61,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   SET_USER_LOCATIONS: "Changed user's locations", SWITCH_LOCATION: "Switched location",
   OPEN_OTHER_LOCATION_RECORD: "Gave a reason to open a record from another location", REFUSE_OTHER_LOCATION_RECORD: "Refused a record from another location",
   SET_CROSS_LOCATION_ACCESS: "Changed access to records from other locations", VIEW_LOCATION_REPORTS: "Viewed reports of all locations", VIEW_REPORTS: "Viewed reports",
+  VIEW_ONGOING_PROGRAMMES: "Viewed ongoing programmes", VIEW_PENDING_INVESTIGATIONS: "Viewed pending investigations",
 };
 export const actionLabel = (a: string) => AUDIT_ACTIONS[a] ?? a.replaceAll("_", " ").toLowerCase().replace(/^./, c => c.toUpperCase());
 

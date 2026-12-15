@@ -17,6 +17,7 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 - [`calendar_blocks`](#calendar_blocks): Staff time on the calendar that is not a patient visit (meeting, lunch) for one doctor/therapist or the whole clinic; it blocks bookings and online slots.
 - [`care_plans`](#care_plans): Care plans and goals.
 - [`chart_changes`](#chart_changes): Correction history of patient demographics, allergies and problems.
+- [`clinical_drafts`](#clinical_drafts): Unsigned drafts of the structured clinical forms, saved automatically; one per patient, form and author; removed when the record is signed.
 - [`clinical_notes`](#clinical_notes): Older free-text notes (kept for history).
 - [`clinical_records`](#clinical_records): Signed clinical records: assessments, notes, vitals, with versions.
 - [`departments`](#departments): Clinic-wide departments (Consultation, Panchakarma, Yoga…). Staff, treatment rooms and treatments can belong to one.
@@ -163,6 +164,7 @@ Booked visits per patient, location and doctor; series_id groups bookings made w
 | consultation_started_at | timestamp with time zone | yes |  |  |
 | completed_at | timestamp with time zone | yes |  |  |
 | series_id | uuid | yes |  |  |
+| room_id | uuid | yes |  | → treatment_rooms.room_id |
 
 ### assessment_scales
 
@@ -307,6 +309,20 @@ Correction history of patient demographics, allergies and problems.
 | reason | text |  |  |  |
 | changed_by | uuid |  |  | → users.user_id |
 | changed_at | timestamp with time zone |  | now() |  |
+
+### clinical_drafts
+
+Unsigned drafts of the structured clinical forms, saved automatically; one per patient, form and author; removed when the record is signed.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| draft_id | uuid |  | gen_random_uuid() | PK |
+| patient_id | uuid |  |  | → patients.patient_id |
+| section | text |  |  |  |
+| user_id | uuid |  |  | → users.user_id |
+| payload | jsonb |  |  |  |
+| created_at | timestamp with time zone |  | now() |  |
+| updated_at | timestamp with time zone |  | now() |  |
 
 ### clinical_notes
 
@@ -639,6 +655,18 @@ Lab and imaging orders and results.
 | abnormal_flag | boolean | yes | false |  |
 | ordered_by | uuid | yes |  | → users.user_id |
 | created_at | timestamp with time zone |  | now() |  |
+| status | text |  | 'REQUESTED'::text |  |
+| urgency | text |  | 'ROUTINE'::text |  |
+| reason | text | yes |  |  |
+| lab | text | yes |  |  |
+| document_id | uuid | yes |  | → documents.id |
+| result_by | uuid | yes |  | → users.user_id |
+| reviewed_by | uuid | yes |  | → users.user_id |
+| reviewed_at | timestamp with time zone | yes |  |  |
+| review_note | text | yes |  |  |
+| cancelled_by | uuid | yes |  | → users.user_id |
+| cancelled_at | timestamp with time zone | yes |  |  |
+| cancel_reason | text | yes |  |  |
 
 ### invoice_series_sequence
 

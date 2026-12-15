@@ -4,6 +4,8 @@
 // which doctor's and Ayurveda assessment it was based on; earlier plans stay listed below.
 import Link from "next/link";
 import { useState } from "react";
+import { useDraft } from "@/lib/use-draft";
+import { DiscardDraftButton, DraftBanner, DraftStatus } from "@/components/draft-status";
 import { Plus, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -64,6 +66,20 @@ function PlanForm({ latest }: { latest?: ClinicalRecord }) {
   const [f, setF] = useState<TreatmentPlan>(() => readPlan(latest?.payload));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Typing is kept as an unsigned draft on the server until the record is signed.
+  const draft = useDraft<{ form: TreatmentPlan }>({
+    patientId: patient!.patient_id, section: TREATMENT_PLAN_SECTION, value: { form: f }, dirty, enabled: canWrite,
+    signedAt: latest?.created_at, onRestore: d => { if (d.form) { setF(d.form); setDirty(true); } },
+  });
+  async function discardDraft() {
+    if (!window.confirm("Discard your unsigned draft? The form goes back to the last signed plan.")) return;
+    try {
+      await draft.discard();
+      setF(readPlan(latest?.payload));
+      setDirty(false);
+      toast("Draft discarded");
+    } catch (e) { toast(errMsg(e)); }
+  }
   const basis = currentBasis(patient!.clinicalRecords);
 
   const edit = (next: (p: TreatmentPlan) => TreatmentPlan) => { setF(next); setDirty(true); markDirty(); };
@@ -80,14 +96,17 @@ function PlanForm({ latest }: { latest?: ClinicalRecord }) {
       return toast("Add a therapy, diet, lifestyle advice or a goal first");
     }
     setBusy(true);
+    await draft.beforeSign();
     try {
       await api(`/api/patients/${patient!.patient_id}/clinical-records`, {
         body: { encounterId: patient!.encounters?.find(e => e.status === "OPEN")?.encounter_id, section: TREATMENT_PLAN_SECTION, payload },
       });
+      draft.signed();
       setDirty(false);
       await refresh();
       toast("Treatment plan saved");
     } catch (e) {
+      draft.resume();
       toast(errMsg(e));
     } finally {
       setBusy(false);
@@ -97,6 +116,7 @@ function PlanForm({ latest }: { latest?: ClinicalRecord }) {
   return (
     <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
       {!canWrite && <ViewOnly what="the treatment plan" />}
+      <DraftBanner draft={draft} signedBy={latest?.author_name} onDiscard={discardDraft} />
       <BasisCard basis={basis} />
 
       {PLAN_PARTS.map(part => (
@@ -129,9 +149,12 @@ function PlanForm({ latest }: { latest?: ClinicalRecord }) {
       {canWrite && (
         <div className="sticky bottom-0 z-10 -mx-1 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white/95 px-5 py-3 shadow-pop backdrop-blur">
           <span className="text-sm text-muted">
-            {dirty ? <b className="text-warn">Unsaved changes</b> : latest ? <>Last saved {fmtDateTime(latest.created_at)}{latest.author_name ? ` by ${latest.author_name}` : ""}</> : "Not saved yet"}
+            <DraftStatus draft={draft} fallback={dirty ? <b className="text-warn">Unsaved changes</b> : latest ? <>Last saved {fmtDateTime(latest.created_at)}{latest.author_name ? ` by ${latest.author_name}` : ""}</> : "Not saved yet"} />
           </span>
-          <Button variant="primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Sign and save treatment plan"}</Button>
+          <span className="flex flex-wrap gap-2">
+            <DiscardDraftButton draft={draft} onDiscard={discardDraft} />
+            <Button variant="primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Sign and save treatment plan"}</Button>
+          </span>
         </div>
       )}
     </fieldset>

@@ -1,10 +1,10 @@
 import { api } from "./api";
 import { currencySymbol } from "./format";
-import type { BillingAccount, BillingItem, Discharge, InvoiceParty, InvoiceSeller, Patient, Prescription, PrescriptionSettings } from "./types";
+import type { BillingAccount, BillingItem, Discharge, InvoiceParty, InvoiceSeller, Investigation, Patient, Prescription, PrescriptionSettings } from "./types";
 import { LABELS, prescriptionItems, segHtml, type Lang } from "./prescription-text";
 
 /** Records in the audit log that something was printed (who, what, for which patient). Never blocks printing. */
-export function logPrint(kind: "INVOICE" | "PRESCRIPTION" | "LABELS" | "REPORT" | "DISCHARGE" | "LETTER", info: { recordId?: string; patientId?: string; title?: string } = {}) {
+export function logPrint(kind: "INVOICE" | "PRESCRIPTION" | "LABELS" | "REPORT" | "DISCHARGE" | "LETTER" | "INVESTIGATION", info: { recordId?: string; patientId?: string; title?: string } = {}) {
   api("/api/audit/print", { body: { kind, ...info } }).catch(() => {});
 }
 
@@ -354,6 +354,61 @@ ${l.subject ? `<div class="subj">${esc(l.subject)}</div>` : ""}
 <div class="re">${esc(T.patient)}: ${esc(about)}</div>
 ${paras}
 <div class="sign"><div class="line">${esc(l.author_name ?? "")}<br>${esc(T.signature)}</div></div>
+<script>window.onload=()=>window.print()</script></body></html>`);
+  w.document.close();
+  return true;
+}
+
+
+const INVESTIGATION_TEXT = {
+  en: { title: "INVESTIGATION REQUEST", patient: "Patient", born: "Date of birth", number: "Patient no.", sex: "Sex", test: "Investigation", type: "Type",
+    reason: "Clinical information / reason", urgency: "Urgency", urgent: "URGENT", routine: "Routine", lab: "To", date: "Date", requestedBy: "Requested by", signature: "Signature", page: "Page",
+    allergies: "Allergies" },
+  me: { title: "UPUT ZA DIJAGNOSTIČKU PRETRAGU", patient: "Pacijent", born: "Datum rođenja", number: "Broj pacijenta", sex: "Pol", test: "Pretraga", type: "Vrsta",
+    reason: "Klinički podaci / razlog", urgency: "Hitnost", urgent: "HITNO", routine: "Redovno", lab: "Za", date: "Datum", requestedBy: "Uputio", signature: "Potpis", page: "Strana",
+    allergies: "Alergije" },
+};
+
+/**
+ * Opens an investigation request on the clinic letterhead, to hand to the laboratory or imaging centre, and starts the
+ * print dialog (also "Save as PDF"). Labels are in the chosen language; the request text is printed as written.
+ */
+export function printInvestigationRequest(patient: Patient, inv: Investigation, letterhead?: { letterhead: string; doctor: string } | null, lang: Lang = "en") {
+  const w = window.open("", "_blank", "width=900,height=1000");
+  if (!w) return false;
+  const T = INVESTIGATION_TEXT[lang];
+  logPrint("INVESTIGATION", { recordId: inv.id, patientId: patient.patient_id, title: inv.test_name });
+  const head = (letterhead?.letterhead ?? "").split("\n").map(x => x.trim()).filter(Boolean);
+  const doc = (letterhead?.doctor ?? "").split("\n").map(x => x.trim()).filter(Boolean);
+  const dob = patient.dob ? (patient.dob_estimated ? patient.dob.slice(0, 4) : dmy(patient.dob)) : "—";
+  const allergies = (patient.allergies ?? []).map(a => a.allergen).join(", ");
+  const row = (k: string, v: string) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`;
+  const footer = `${patient.uhid.split("/")[0]}-${patient.name} · ${T.title} · ${T.page} `;
+  w.document.write(`<!doctype html><html lang="${lang === "me" ? "sr-Latn-ME" : "en"}"><head><meta charset="utf-8"><title>${esc(T.title)} · ${esc(patient.name)}</title>
+<style>
+@page{size:A4;margin:16mm 18mm 18mm;@bottom-center{content:"${cssStr(footer)}" counter(page);font:10px Arial,sans-serif;color:#555}}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{font:12.5px/1.55 Calibri,Carlito,"Segoe UI",Arial,sans-serif;color:#111;margin:0}
+.lh{text-align:center;line-height:1.3;border-bottom:1px solid #808080;padding-bottom:8px;margin-bottom:18px}
+.lh .t1{font-size:16px;font-weight:700}.lnk{color:#0563c1;text-decoration:underline}.doc{margin-top:4px;font-weight:700}
+h1{font-size:16px;text-align:center;margin:0 0 14px;letter-spacing:.04em}
+table{border-collapse:collapse;width:100%;margin-bottom:14px}th,td{border:1px solid #999;padding:6px 8px;text-align:left;vertical-align:top}th{width:32%;background:#f2f2f2;font-weight:600}
+.urgent{color:#b00020;font-weight:700}.text{white-space:pre-line}
+.sign{margin-top:40px;display:flex;justify-content:space-between;align-items:flex-end}.sign .line{border-top:1px solid #111;padding-top:3px;min-width:220px;text-align:center}
+</style></head><body>
+${head.length ? `<div class="lh">${head.map((x, i) => `<div class="${i === 0 ? "t1" : ""}">${contactHtml(x)}</div>`).join("")}${doc.length ? `<div class="doc">${doc.map(esc).join("<br>")}</div>` : ""}</div>` : ""}
+<h1>${esc(T.title)}</h1>
+<table>
+${row(T.patient, esc(patient.name))}${row(T.number, esc(patient.uhid))}${row(T.born, esc(dob))}${patient.sex ? row(T.sex, esc(patient.sex)) : ""}
+${allergies ? row(T.allergies, esc(allergies)) : ""}
+</table>
+<table>
+${row(T.test, `<b>${esc(inv.test_name)}</b>`)}${inv.investigation_type ? row(T.type, esc(inv.investigation_type)) : ""}
+${row(T.urgency, inv.urgency === "URGENT" ? `<span class="urgent">${esc(T.urgent)}</span>` : esc(T.routine))}
+${inv.reason ? row(T.reason, `<span class="text">${esc(inv.reason)}</span>`) : ""}${inv.lab ? row(T.lab, esc(inv.lab)) : ""}
+${row(T.date, esc(dmy(inv.requested_date ?? inv.created_at ?? "")))}
+</table>
+<div class="sign"><div>${esc(T.requestedBy)}: ${esc(inv.ordered_by_name ?? "")}</div><div class="line">${esc(T.signature)}</div></div>
 <script>window.onload=()=>window.print()</script></body></html>`);
   w.document.close();
   return true;

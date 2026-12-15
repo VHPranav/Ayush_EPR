@@ -71,6 +71,10 @@ A patient at the user's own location always opens. Changing the setting is in th
   their type (and the yoga or physio fields) from it; Reports count sessions by it. Other categories (e.g.
   Consultation) are fine for other services. Remove "TEST …" therapies once the real ones are in.
 - **Retreats & programmes**, **Herbal products**, exam templates.
+- **Rooms** (Treatment Master → Rooms, per location): add every consultation room and treatment room. Rooms are used
+  for therapy sessions (Room schedule) and, optionally, for appointments; one room never holds two bookings at the same
+  time. Close a room instead of deleting it. Room and session times are compared in the clinic's time zone, the one set
+  for online booking (Administration → Integration), so keep that set to the clinic's zone (e.g. Europe/Podgorica).
 - **Prescription settings** (Clinical → Prescription, Super Administrator): the letterhead lines and doctor line, in
   English and Montenegrin. Prescriptions, clinical documents, discharge summaries and letters all print with it.
 

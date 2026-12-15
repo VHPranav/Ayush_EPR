@@ -236,7 +236,7 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const cases = [
         ['medication-reconciliation', { medicineName: 'Reconciled medicine' }, 'RECONCILE_MEDICATION'],
         ['outcomes', { domain: 'Pain', score: 2 }, 'CREATE_OUTCOME'],
-        ['investigations', { testName: 'CBC' }, 'CREATE_INVESTIGATION'],
+        ['investigations', { testName: 'CBC' }, 'REQUEST_INVESTIGATION'], // without a result it is a request
         ['exams', { findings: { observation: 'normal' } }, 'CREATE_EXAM'],
         ['referrals', { referredTo: 'Specialist' }, 'CREATE_REFERRAL'],
         ['care-plans', { goals: ['Recovery'] }, 'CREATE_CARE_PLAN'],
@@ -594,6 +594,152 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
         await call('POST', '/api/auth/location', { locationId: main });
         await policy('OPEN');
       }
+    });
+    await t.test('rooms: an appointment and a therapy session never share a room at the same time', async () => {
+      const room = (await call('POST', '/api/rooms', { name: 'IT Room ' + Date.now() })).body.room_id;
+      const other = (await call('POST', '/api/rooms', { name: 'IT Room B ' + Date.now() })).body.room_id;
+      assert.ok(room && other);
+      // Appointment times as the clinic's local time (the time zone online booking uses), like the session times.
+      const at = async local => (await pool.query("SELECT ($1::timestamp AT TIME ZONE (SELECT timezone FROM integration_settings LIMIT 1)) AS t", [local])).rows[0].t.toISOString();
+      const book = async (p, local, roomId, minutes = 30) => call('POST', `/api/patients/${p}/appointments`, { appointmentAt: await at(local), durationMinutes: minutes, type: 'CONSULTATION', roomId, confirmClash: true });
+      const first = await book(a, '2031-03-04 10:00', room);
+      assert.equal(first.status, 201);
+      assert.equal(first.body.room_id, room);
+      // Same room, overlapping: refused, and not something to confirm past.
+      const overlap = await book(b, '2031-03-04 10:15', room);
+      assert.equal(overlap.status, 409);
+      assert.match(overlap.body.error, /already booked 10:00–10:30 \(appointment\)/);
+      assert.ok(!overlap.body.clash);
+      assert.equal((await book(b, '2031-03-04 10:15', other)).status, 201);
+      const after = await book(b, '2031-03-04 10:30', room);
+      assert.equal(after.status, 201);
+      // A therapy session in the room during the appointment is refused, and an appointment during a session.
+      const session = await call('POST', `/api/patients/${a}/treatment-sessions`, { sessionDate: '2031-03-04', startTime: '10:20', endTime: '10:40', roomId: room, status: 'PLANNED' });
+      assert.equal(session.status, 409);
+      assert.match(session.body.error, /\(appointment\)/);
+      assert.equal((await call('POST', `/api/patients/${a}/treatment-sessions`, { sessionDate: '2031-03-04', startTime: '12:00', endTime: '13:00', roomId: room, status: 'PLANNED' })).status, 201);
+      const during = await book(b, '2031-03-04 12:30', room);
+      assert.equal(during.status, 409);
+      assert.match(during.body.error, /already booked 12:00–13:00 \(therapy session\)/);
+      // Moving into a taken room is refused; cancelling frees the room, and restoring is checked again.
+      assert.equal((await call('PUT', `/api/appointments/${after.body.appointment_id}`, { appointmentAt: await at('2031-03-04 10:10') })).status, 409);
+      assert.equal((await call('PUT', `/api/appointments/${first.body.appointment_id}`, { status: 'CANCELLED' })).status, 200);
+      assert.equal((await book(b, '2031-03-04 10:00', room)).status, 201);
+      assert.equal((await call('PUT', `/api/appointments/${first.body.appointment_id}`, { status: 'SCHEDULED' })).status, 409);
+      // Clearing the room is always allowed; an unknown room is refused.
+      assert.equal((await call('PUT', `/api/appointments/${first.body.appointment_id}`, { status: 'SCHEDULED', roomId: null })).status, 200);
+      assert.equal((await book(a, '2031-03-05 09:00', '00000000-0000-0000-0000-000000000000')).status, 409);
+      const list = (await call('GET', `/api/appointments?from=${await at('2031-03-04 00:00')}&to=${await at('2031-03-05 00:00')}`)).body;
+      assert.ok(list.some(x => x.room_id === room && x.room_name?.startsWith('IT Room')));
+      // The Room schedule lists the day's room appointments with clinic-local times.
+      const day = (await call('GET', '/api/room-appointments?date=2031-03-04')).body;
+      assert.ok(day.some(x => x.room_id === room && x.start_time === '10:30' && x.end_time === '11:00'));
+      assert.ok(day.some(x => x.room_id === other && x.start_time === '10:15'));
+      assert.equal((await call('GET', '/api/room-appointments?date=nope')).status, 400);
+    });
+    await t.test('investigations: requested first, cancelled only while waiting, a result given at once is saved as a result', async () => {
+      const req = await call('POST', `/api/patients/${a}/investigations`, { testName: 'CBC', type: 'Blood test', reason: 'Fatigue', urgency: 'URGENT', lab: 'City lab' });
+      assert.equal(req.status, 201);
+      assert.equal(req.body.status, 'REQUESTED');
+      assert.equal(req.body.urgency, 'URGENT');
+      assert.ok(req.body.requested_date);
+      assert.equal((await call('POST', `/api/patients/${a}/investigations`, { testName: 'X', urgency: 'SOON' })).status, 400);
+      const done = await call('POST', `/api/patients/${a}/investigations`, { testName: 'Vitamin D', summary: '18 ng/mL' });
+      assert.equal(done.body.status, 'RESULTED');
+      assert.equal((await call('POST', `/api/investigations/${req.body.id}/cancel`, {})).status, 400);
+      assert.equal((await call('POST', `/api/investigations/${req.body.id}/cancel`, { reason: 'Done elsewhere' })).status, 200);
+      assert.equal((await call('POST', `/api/investigations/${req.body.id}/cancel`, { reason: 'Again' })).status, 409);
+      assert.equal((await call('POST', `/api/investigations/${done.body.id}/cancel`, { reason: 'No' })).status, 409);
+      const list = (await call('GET', `/api/patients/${a}/investigations`)).body;
+      const cancelled = list.find(x => x.id === req.body.id);
+      assert.equal(cancelled.status, 'CANCELLED');
+      assert.equal(cancelled.cancel_reason, 'Done elsewhere');
+      assert.ok(cancelled.ordered_by_name);
+    });
+    await t.test('clinical drafts: one per author and form, private to the author, removed when the record is signed', async () => {
+      const route = `/api/patients/${a}/drafts`;
+      assert.equal((await call('PUT', route + '/VITALS', { payload: { a: 1 } })).status, 400);
+      assert.equal((await call('PUT', route + '/NOTE', { payload: [1] })).status, 400);
+      const first = await call('PUT', route + '/INTEGRATED_CLINICAL_ASSESSMENT', { payload: { cc: 'Draft one' } });
+      assert.equal(first.status, 200);
+      const second = await call('PUT', route + '/INTEGRATED_CLINICAL_ASSESSMENT', { payload: { cc: 'Draft two' } });
+      assert.equal(second.body.created_at, first.body.created_at);
+      const mine = (await call('GET', route)).body;
+      assert.equal(mine.length, 1);
+      assert.equal(mine[0].payload.cc, 'Draft two');
+      // Another clinician neither sees nor removes it.
+      const other = await call('POST', '/api/users', { username: 'draft.doctor', displayName: 'draft.doctor', password: 'Draft-Test-Password-1!', roles: ['DOCTOR'] });
+      assert.equal(other.status, 201);
+      const otherToken = (await call('POST', '/api/auth/login', { username: 'draft.doctor', password: 'Draft-Test-Password-1!' })).body.token;
+      const asOther = (method, path) => fetch(base + path, { method, headers: { Authorization: `Bearer ${otherToken}` } }).then(r => r.json());
+      assert.deepEqual(await asOther('GET', route), []);
+      assert.equal((await asOther('DELETE', route + '/INTEGRATED_CLINICAL_ASSESSMENT')).discarded, false);
+      assert.equal((await call('GET', route)).body.length, 1);
+      // Signing the record removes the draft; discarding is audited once.
+      assert.equal((await call('POST', `/api/patients/${a}/clinical-records`, { section: 'INTEGRATED_CLINICAL_ASSESSMENT', payload: { cc: 'Signed' } })).status, 201);
+      assert.equal((await call('GET', route)).body.length, 0);
+      await call('PUT', route + '/NOTE', { payload: { text: 'Note draft' } });
+      // Correcting an older note keeps the draft of the new one; the dashboard list shows it.
+      const old = await call('POST', `/api/patients/${a}/clinical-records`, { section: 'NOTE', payload: { text: 'Old note' } });
+      assert.equal(old.status, 201);
+      assert.equal((await call('GET', route)).body.length, 0, 'signing a new note removes the note draft');
+      await call('PUT', route + '/NOTE', { payload: { text: 'Note draft' } });
+      assert.equal((await call('POST', `/api/patients/${a}/clinical-records`, { section: 'NOTE', payload: { text: 'Old note, corrected' }, amendedFrom: old.body.record_id, amendmentReason: 'Typo fixed' })).status, 201);
+      assert.equal((await call('GET', route)).body.length, 1);
+      const list = (await call('GET', '/api/drafts/mine')).body;
+      assert.ok(list.some(d => d.patient_id === a && d.section === 'NOTE' && d.patient_name));
+      assert.equal((await call('DELETE', route + '/NOTE')).body.discarded, true);
+      assert.equal((await call('DELETE', route + '/NOTE')).body.discarded, false);
+      const actions = (await pool.query("SELECT action, count(*)::int n FROM audit_log WHERE action IN ('START_CLINICAL_DRAFT','DISCARD_CLINICAL_DRAFT') GROUP BY action ORDER BY action")).rows;
+      assert.deepEqual(actions, [{ action: 'DISCARD_CLINICAL_DRAFT', n: 1 }, { action: 'START_CLINICAL_DRAFT', n: 3 }]);
+    });
+    await t.test('investigation results: date and content required, report from the same patient, reviewed by a doctor once', async () => {
+      const inv = (await call('POST', `/api/patients/${a}/investigations`, { testName: 'Lipid profile' })).body;
+      const route = `/api/investigations/${inv.id}`;
+      assert.equal((await call('POST', route + '/review', {})).status, 409);
+      assert.equal((await call('POST', route + '/result', { summary: 'x' })).status, 400);
+      assert.equal((await call('POST', route + '/result', { resultDate: '2026-01-05' })).status, 400);
+      assert.equal((await call('POST', route + '/result', { resultDate: '2999-01-01', summary: 'x' })).status, 400);
+      const form = new FormData(); form.append('file', new Blob(['lipid report'], { type: 'text/plain' }), 'lipids.txt');
+      const upload = await fetch(base + `/api/patients/${a}/documents`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+      assert.equal(upload.status, 201);
+      const own = (await pool.query("SELECT id FROM documents WHERE patient_id=$1 AND file_name='lipids.txt'", [a])).rows[0].id;
+      const other = (await pool.query('SELECT id FROM documents WHERE patient_id=$1 LIMIT 1', [b])).rows[0].id;
+      assert.equal((await call('POST', route + '/result', { resultDate: '2026-01-05', summary: 'x', documentId: other })).status, 400);
+      const saved = await call('POST', route + '/result', { resultDate: '2026-01-05', summary: 'LDL 4.2 mmol/L', abnormal: true, documentId: own });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.body.status, 'RESULTED');
+      assert.equal(saved.body.abnormal_flag, true);
+      assert.equal((await call('POST', route + '/result', { resultDate: '2026-01-05', summary: 'LDL 4.1 mmol/L', abnormal: true, documentId: own })).status, 200);
+      // A nurse may enter results but not review them.
+      const nurse = await call('POST', '/api/users', { username: 'inv.nurse', displayName: 'inv.nurse', password: 'Investigation-Test-Password-1!', roles: ['NURSE'] });
+      assert.equal(nurse.status, 201);
+      const nurseToken = (await call('POST', '/api/auth/login', { username: 'inv.nurse', password: 'Investigation-Test-Password-1!' })).body.token;
+      const asNurse = await fetch(base + route + '/review', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${nurseToken}` }, body: '{}' });
+      assert.equal(asNurse.status, 403);
+      assert.equal((await call('POST', route + '/review', { note: 'Diet advice; repeat in 3 months' })).status, 200);
+      assert.equal((await call('POST', route + '/review', {})).status, 409);
+      assert.equal((await call('POST', route + '/result', { resultDate: '2026-01-05', summary: 'changed' })).status, 409);
+      const row = (await call('GET', `/api/patients/${a}/investigations`)).body.find(x => x.id === inv.id);
+      assert.equal(row.status, 'REVIEWED');
+      assert.equal(row.result_summary, 'LDL 4.1 mmol/L');
+      assert.equal(row.review_note, 'Diet advice; repeat in 3 months');
+      assert.equal(row.document_file_name, 'lipids.txt');
+      assert.ok(row.reviewed_by_name && row.result_by_name);
+      // The dashboard list: open requests and results only, results to review first; reviewed and cancelled ones are gone.
+      const second = (await call('POST', `/api/patients/${a}/investigations`, { testName: 'TSH' })).body;
+      const third = (await call('POST', `/api/patients/${a}/investigations`, { testName: 'HbA1c' })).body;
+      assert.equal((await call('POST', `/api/investigations/${third.id}/result`, { resultDate: '2026-01-06', summary: '6.1%' })).status, 200);
+      const pending = await call('GET', '/api/investigations/pending');
+      assert.equal(pending.status, 200);
+      const ids = pending.body.map(x => x.id);
+      assert.ok(!ids.includes(inv.id));
+      assert.ok(ids.indexOf(third.id) < ids.indexOf(second.id));
+      assert.equal(pending.body.find(x => x.id === third.id).status, 'RESULTED');
+      assert.equal(pending.body.find(x => x.id === second.id).mine, true);
+      assert.ok(pending.body.every(x => ['REQUESTED', 'RESULTED'].includes(x.status)));
+      const actions = (await pool.query("SELECT action FROM audit_log WHERE action IN ('RECORD_INVESTIGATION_RESULT','CORRECT_INVESTIGATION_RESULT','REVIEW_INVESTIGATION')")).rows.map(r => r.action).sort();
+      assert.deepEqual(actions, ['CORRECT_INVESTIGATION_RESULT', 'RECORD_INVESTIGATION_RESULT', 'RECORD_INVESTIGATION_RESULT', 'REVIEW_INVESTIGATION']);
     });
     await t.test('all 15 roles pass the end-to-end permission smoke suite', async () => {
       const smoke = spawn(process.execPath, ['role-smoke.mjs'], { cwd: import.meta.dirname,

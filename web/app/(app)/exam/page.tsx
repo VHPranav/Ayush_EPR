@@ -3,6 +3,8 @@
 // existing medicines (as written by the other doctor, with the chemical / generic name); diet; exercise.
 // Saved as a signed clinical record (section INITIAL_EXAM); every save is a new version, older ones stay readable.
 import { useState } from "react";
+import { useDraft } from "@/lib/use-draft";
+import { DiscardDraftButton, DraftBanner, DraftStatus } from "@/components/draft-status";
 import { Plus, Trash2, Wand2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -77,6 +79,20 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
   const [f, setF] = useState<Exam>(() => fromRecord(latest));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Typing is kept as an unsigned draft on the server until the record is signed.
+  const draft = useDraft<{ form: Exam }>({
+    patientId: patient!.patient_id, section: "INITIAL_EXAM", value: { form: f }, dirty, enabled: canWrite,
+    signedAt: latest?.created_at, onRestore: d => { if (d.form) { setF(d.form); setDirty(true); } },
+  });
+  async function discardDraft() {
+    if (!window.confirm("Discard your unsigned draft? The form goes back to the last signed exam.")) return;
+    try {
+      await draft.discard();
+      setF(fromRecord(latest));
+      setDirty(false);
+      toast("Draft discarded");
+    } catch (e) { toast(errMsg(e)); }
+  }
   const intake = patient!.clinicalRecords.find(r => r.section === "INTAKE_FORM");
 
   const edit = (next: (e: Exam) => Exam) => { setF(next); setDirty(true); markDirty(); };
@@ -98,14 +114,17 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
     const medicines = sortMeds(f.medicines).map(m => ({ ...m, name: m.name.trim(), generic: m.generic.trim(), reason: m.reason.trim(), prescribedBy: m.prescribedBy.trim() })).filter(m => m.name || m.generic);
     if (!f.diagnosis.trim() && !f.observations.trim() && !medicines.length) return toast("Write a diagnosis or observation first");
     setBusy(true);
+    await draft.beforeSign();
     try {
       await api(`/api/patients/${patient!.patient_id}/clinical-records`, {
         body: { encounterId: patient!.encounters?.find(e => e.status === "OPEN")?.encounter_id, section: "INITIAL_EXAM", payload: { ...f, medicines } },
       });
+      draft.signed();
       setDirty(false);
       await refresh();
       toast("Initial exam saved");
     } catch (e) {
+      draft.resume();
       toast(errMsg(e));
     } finally {
       setBusy(false);
@@ -115,6 +134,7 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
   return (
     <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
       {!canWrite && <ViewOnly what="the initial exam" />}
+      <DraftBanner draft={draft} signedBy={latest?.author_name} onDiscard={discardDraft} />
       {/* No exam yet but the patient filled in the tablet form: point to it, so nobody types it in again. */}
       {canWrite && intake && !latest && !dirty && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-brand-soft px-5 py-4 text-sm text-ink">
@@ -164,9 +184,12 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
       {canWrite && (
         <div className="sticky bottom-0 z-10 -mx-1 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white/95 px-5 py-3 shadow-pop backdrop-blur">
           <span className="text-sm text-muted">
-            {dirty ? <b className="text-warn">Unsaved changes</b> : latest ? <>Last saved {fmtDateTime(latest.created_at)}{latest.author_name ? ` by ${latest.author_name}` : ""}</> : "Not saved yet"}
+            <DraftStatus draft={draft} fallback={dirty ? <b className="text-warn">Unsaved changes</b> : latest ? <>Last saved {fmtDateTime(latest.created_at)}{latest.author_name ? ` by ${latest.author_name}` : ""}</> : "Not saved yet"} />
           </span>
-          <Button variant="primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Sign and save exam"}</Button>
+          <span className="flex flex-wrap gap-2">
+            <DiscardDraftButton draft={draft} onDiscard={discardDraft} />
+            <Button variant="primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Sign and save exam"}</Button>
+          </span>
         </div>
       )}
     </fieldset>

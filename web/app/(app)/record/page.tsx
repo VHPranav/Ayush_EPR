@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { detailRows, sessionTypeLabel } from "@/lib/session-types";
 import { useState, type ReactNode } from "react";
-import { FileText, Flower2, Leaf, ListChecks, MessageSquareText, NotebookPen, Pencil, Stethoscope, type LucideIcon } from "lucide-react";
+import { FileText, Flower2, FlaskConical, Leaf, ListChecks, MessageSquareText, NotebookPen, Pencil, Stethoscope, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { AYURVEDA_SECTION, ayurvedaRows, ayurvedaSummaryRows } from "@/lib/ayurveda";
@@ -13,19 +13,20 @@ import { usePatient } from "@/lib/patient";
 import { TREATMENT_PLAN_SECTION, planRows } from "@/lib/treatment-plan";
 import { medicineSentence, treatmentSentence } from "@/lib/prescription-text";
 import { usePatientData } from "@/lib/use-patient-data";
-import type { ClinicalRecord, Prescription, TreatmentSession } from "@/lib/types";
+import { INV_STATUS } from "@/lib/investigations";
+import type { ClinicalRecord, Investigation, Prescription, TreatmentSession } from "@/lib/types";
 import { Card, Empty, PageHead, Pill, RequirePatient } from "@/components/ui";
 
 export default function RecordPage() {
   return (
     <>
-      <PageHead title="Patient record" subtitle="Everything on one page: the initial exam, then every dated note, assessment, prescription and therapy session." />
+      <PageHead title="Patient record" subtitle="Everything on one page: the initial exam, then every dated note, assessment, prescription, investigation and therapy session." />
       <RequirePatient><Record /></RequirePatient>
     </>
   );
 }
 
-type Kind = "note" | "doctor" | "ayurveda" | "plan" | "rx" | "session";
+type Kind = "note" | "doctor" | "ayurveda" | "plan" | "rx" | "investigation" | "session";
 interface Entry { key: string; at: string; kind: Kind; node: ReactNode }
 const KIND: Record<Kind, { label: string; one: string; icon: LucideIcon; href: string }> = {
   note: { label: "Clinical notes", one: "Clinical note", icon: MessageSquareText, href: "/notes" },
@@ -33,6 +34,7 @@ const KIND: Record<Kind, { label: string; one: string; icon: LucideIcon; href: s
   ayurveda: { label: "Ayurveda", one: "Ayurveda assessment", icon: Flower2, href: "/ayurveda" },
   plan: { label: "Treatment plans", one: "Treatment plan", icon: ListChecks, href: "/treatment-plan" },
   rx: { label: "Prescriptions", one: "Prescription", icon: FileText, href: "/prescription" },
+  investigation: { label: "Investigations", one: "Investigation", icon: FlaskConical, href: "/clinical" },
   session: { label: "Treatments", one: "Treatment", icon: Leaf, href: "/sessions" },
 };
 
@@ -50,7 +52,8 @@ function Record() {
   const { patient } = usePatient();
   const { can } = useAuth();
   const sessions = usePatientData<TreatmentSession[]>("treatment-sessions");
-  const [show, setShow] = useState<Set<Kind>>(() => new Set(["note", "doctor", "ayurveda", "plan", "rx", "session"]));
+  const investigations = usePatientData<Investigation[]>("investigations");
+  const [show, setShow] = useState<Set<Kind>>(() => new Set(["note", "doctor", "ayurveda", "plan", "rx", "investigation", "session"]));
   const [newestFirst, setNewestFirst] = useState(false);
   const records = patient!.clinicalRecords;
   const exam = current(records, "INITIAL_EXAM")[0];
@@ -61,6 +64,7 @@ function Record() {
     ...current(records, AYURVEDA_SECTION).map(r => ({ key: r.record_id, at: r.created_at, kind: "ayurveda" as const, node: <AyurvedaEntry r={r} /> })),
     ...current(records, TREATMENT_PLAN_SECTION).map(r => ({ key: r.record_id, at: r.created_at, kind: "plan" as const, node: <PlanEntry r={r} /> })),
     ...(can("prescriptions.read") ? patient!.prescriptions ?? [] : []).map(rx => ({ key: rx.prescription_id, at: rx.prescribed_at, kind: "rx" as const, node: <RxEntry rx={rx} /> })),
+    ...(investigations.data ?? []).map(x => ({ key: x.id, at: x.created_at ?? `${(x.requested_date ?? "").slice(0, 10)}T12:00`, kind: "investigation" as const, node: <InvestigationEntry x={x} /> })),
     ...(sessions.data ?? []).map(s => ({ key: s.id, at: `${s.session_date.slice(0, 10)}T${s.start_time?.slice(0, 5) ?? "12:00"}`, kind: "session" as const, node: <SessionEntry s={s} /> })),
   ].filter(e => show.has(e.kind)).sort((a, b) => (newestFirst ? -1 : 1) * (new Date(a.at).getTime() - new Date(b.at).getTime()));
 
@@ -259,6 +263,27 @@ function RxEntry({ rx }: { rx: Prescription }) {
         </ul>
       )}
       <div className="mt-3"><Rows rows={[["Changes to existing medications", rx.medication_changes], ["Dietary recommendations", rx.diet], ["Internal notes", rx.notes]]} /></div>
+    </EntryCard>
+  );
+}
+
+/** An investigation, dated when it was requested, with its result and review as they are now. */
+function InvestigationEntry({ x }: { x: Investigation }) {
+  const st = INV_STATUS[x.status ?? (x.result_summary ? "RESULTED" : "REQUESTED")];
+  return (
+    <EntryCard kind="investigation" at={x.created_at ?? (x.requested_date ?? "").slice(0, 10)} by={x.ordered_by_name} tags={<>
+      <Pill tone="sky">{x.test_name}</Pill>
+      <Pill tone={st.tone}>{st.label}</Pill>
+      {x.urgency === "URGENT" && <Pill tone="red">Urgent</Pill>}
+      {x.abnormal_flag && <Pill tone="red">Abnormal</Pill>}
+    </>}>
+      <Rows rows={[
+        ["Type", x.investigation_type], ["Laboratory / centre", x.lab], ["Reason", x.reason],
+        ["Result", x.result_summary ? `${x.result_date ? `${fmtDate(x.result_date)}: ` : ""}${x.result_summary}` : null],
+        ["Report", x.document_title || x.document_file_name],
+        ["Reviewed", x.status === "REVIEWED" ? [x.reviewed_by_name, x.reviewed_at ? fmtDate(x.reviewed_at) : null, x.review_note].filter(Boolean).join(" · ") : null],
+        ["Cancelled", x.status === "CANCELLED" ? [x.cancelled_by_name, x.cancel_reason].filter(Boolean).join(": ") : null],
+      ]} />
     </EntryCard>
   );
 }

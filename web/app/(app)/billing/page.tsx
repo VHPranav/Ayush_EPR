@@ -82,7 +82,7 @@ function Overview() {
   return (
     <>
       <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {[["Outstanding", sum ? money(sum.open_total) : "…", sum ? `${sum.open_count} open invoice${sum.open_count === 1 ? "" : "s"}` : ""], ["Invoiced this month", sum ? money(sum.invoiced_month) : "…", "excluding voided"], ["Paid this month", sum ? money(sum.paid_month) : "…", "invoices dated this month"]].map(([label, value, hint]) => (
+        {[["Outstanding", sum ? money(sum.open_owed ?? sum.open_total) : "…", sum ? `${sum.open_count} open invoice${sum.open_count === 1 ? "" : "s"}` : ""], ["Invoiced this month", sum ? money(sum.invoiced_month) : "…", "excluding voided"], ["Paid this month", sum ? money(sum.paid_month) : "…", "invoices dated this month"]].map(([label, value, hint]) => (
           <section key={label} className="rounded-2xl bg-white p-5 shadow-card">
             <div className="text-sm font-medium text-muted">{label}</div>
             <div className="mt-2 text-[28px] font-semibold leading-8 text-ink">{value}</div>

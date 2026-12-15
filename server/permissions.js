@@ -23,6 +23,7 @@ export const PERMISSIONS = {
   'clinical.read': CLINICAL_READERS,
   'clinical.write': CLINICAL_STAFF,           // assessments and notes
   'chart.write': [...DOCTORS, 'NURSE'],       // problems, med-rec, investigations, exams, referrals, care plans, administrations
+  'investigations.review': DOCTORS,           // a doctor marks an investigation result as seen
   'outcomes.write': CLINICAL_STAFF,
   'sessions.write': [...DOCTORS, 'NURSE', ...THERAPISTS],
   'allergies.read': [...CLINICAL_READERS, 'PHARMACIST', 'RECEPTION'],

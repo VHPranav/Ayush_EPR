@@ -7,7 +7,7 @@ import { errMsg, fmtDateTime } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
-import type { FollowUp } from "@/lib/types";
+import type { FollowUp, TreatmentRoom } from "@/lib/types";
 import { Select } from "@/components/ui";
 import { AppointmentCalendar, VISIT_TYPES, withClashCheck } from "@/components/appointment-calendar";
 import { Button, Card, Empty, Grid, PageHead, SelectField, Table, TextField, Td } from "@/components/ui";
@@ -24,6 +24,8 @@ export default function AppointmentsPage() {
   const { data: list, error, reload } = useFetch<FollowUp[]>("/api/reception/followups?days=365");
   const { data: providers } = useFetch<{ user_id: string; display_name: string; kind?: "DOCTOR" | "THERAPIST" }[]>(can("appointments.write") ? "/api/providers" : null);
   const [provider, setProvider] = useState("");
+  const { data: rooms } = useFetch<TreatmentRoom[]>(can("appointments.write") ? "/api/rooms" : null);
+  const [room, setRoom] = useState("");
   const [tab, setTab] = useState<"calendar" | "list">("calendar");
   const [booked, setBooked] = useState<{ id: string; text: string } | null>(null);
   const [onlyThis, setOnlyThis] = useState(true);
@@ -54,10 +56,11 @@ export default function AppointmentsPage() {
     if (past && !window.confirm("This time has already passed. Add it to the calendar anyway?")) return;
     try {
       const when = new Date(`${date}T${time}`);
-      const made = await withClashCheck(c => api<{ appointment_id: string }>(`/api/patients/${patient!.patient_id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(minutes), type, reason, providerUser: provider || null, allowPast: past, confirmClash: c } }));
+      const made = await withClashCheck(c => api<{ appointment_id: string }>(`/api/patients/${patient!.patient_id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(minutes), type, reason, providerUser: provider || null, roomId: room || null, allowPast: past, confirmClash: c } }));
       if (!made) return;
       const doc = providers?.find(p => p.user_id === provider)?.display_name;
-      setBooked({ id: made.appointment_id, text: `${patient!.name} · ${fmtDateTime(when.toISOString())} · ${minutes} min · ${type.toLowerCase()}${doc ? ` · ${doc}` : ""}` });
+      const roomName = rooms?.find(r => r.room_id === room)?.name;
+      setBooked({ id: made.appointment_id, text: `${patient!.name} · ${fmtDateTime(when.toISOString())} · ${minutes} min · ${type.toLowerCase()}${doc ? ` · ${doc}` : ""}${roomName ? ` · ${roomName}` : ""}` });
       setReason("");
       reload();
       setTimeout(() => confirmRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
@@ -104,6 +107,16 @@ export default function AppointmentsPage() {
                   {([["DOCTOR", "Doctors"], ["THERAPIST", "Therapists"]] as const).map(([k, label]) => providers.some(p => (p.kind ?? "DOCTOR") === k) && (
                     <optgroup key={k} label={label}>{providers.filter(p => (p.kind ?? "DOCTOR") === k).map(p => <option key={p.user_id} value={p.user_id}>{p.display_name}</option>)}</optgroup>
                   ))}
+                </Select>
+              </label>
+            </div>
+          ) : null}
+          {rooms?.length ? (
+            <div className="max-w-sm">
+              <label className="my-2 block"><span className="mb-1.5 block text-sm font-medium text-ink-2">Room (optional)</span>
+                <Select aria-label="Room" value={room} onChange={e => setRoom(e.target.value)}>
+                  <option value="">No room</option>
+                  {rooms.map(r => <option key={r.room_id} value={r.room_id}>{r.name}</option>)}
                 </Select>
               </label>
             </div>

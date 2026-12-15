@@ -1,14 +1,17 @@
 "use client";
 import { useState, type ReactNode } from "react";
-import { api } from "@/lib/api";
-import { errMsg, fmtDateTime } from "@/lib/format";
+import { api, download } from "@/lib/api";
+import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
+import { printInvestigationRequest } from "@/lib/print";
+import { INV_STATUS } from "@/lib/investigations";
+import type { Lang } from "@/lib/prescription-text";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { useAuth } from "@/lib/auth";
 import { usePatientData } from "@/lib/use-patient-data";
-import type { Administration, Allergy, CarePlan, ClinicalRecord, Investigation, MedRec, Outcome, Problem, Referral } from "@/lib/types";
-import { Button, Card, DataList, Grid, Input, PageHead, Pill, RequirePatient, Select, Textarea, ViewOnly } from "@/components/ui";
+import type { Administration, Allergy, CarePlan, ClinicalRecord, Investigation, MedRec, Outcome, PatientDocument, PrescriptionSettings, Problem, Referral } from "@/lib/types";
+import { Button, Card, DataList, Field, Grid, Input, PageHead, Pill, RequirePatient, Select, Textarea, ViewOnly } from "@/components/ui";
 
 export default function ClinicalPage() {
   return (
@@ -214,31 +217,165 @@ function ReconciliationCard() {
   );
 }
 
+
+/** Investigations: request one (and print the request for the lab); results follow on the request. */
 function InvestigationsCard() {
   const { can } = useAuth();
-  const { data, loading, error, post } = usePatientData<Investigation[]>("investigations");
-  const [f, setF] = useState({ type: "", testName: "", requestedDate: "", summary: "" });
+  const toast = useToast();
+  const { patient } = usePatient();
+  const { data, loading, error, post, reload } = usePatientData<Investigation[]>("investigations");
+  const { data: settings } = useFetch<PrescriptionSettings>(can("prescriptions.read") ? "/api/settings/prescription" : null);
+  const blank = { type: "", testName: "", reason: "", urgency: "ROUTINE", lab: "", requestedDate: "" };
+  const [f, setF] = useState(blank);
+  const [lang, setLang] = useState<Lang>("en");
   const bind = (k: keyof typeof f) => ({ value: f[k], onChange: (e: { target: { value: string } }) => setF(s => ({ ...s, [k]: e.target.value })) });
-  async function save() {
-    if (await post(f, "Investigation saved")) setF(s => ({ ...s, testName: "", summary: "" }));
+  async function request() {
+    if (!f.testName.trim()) return toast("Write which investigation is needed");
+    if (await post({ ...f, requestedDate: f.requestedDate || undefined }, "Investigation requested")) setF(blank);
   }
+  async function cancel(x: Investigation) {
+    const reason = window.prompt(`Cancel the request for ${x.test_name}? Why is it no longer needed?`);
+    if (reason === null) return;
+    if (!reason.trim()) return toast("Give a reason for cancelling");
+    try {
+      await api(`/api/investigations/${x.id}/cancel`, { body: { reason } });
+      toast("Request cancelled");
+      reload();
+    } catch (e) { toast(errMsg(e)); }
+  }
+  const print = (x: Investigation) => { if (patient && !printInvestigationRequest(patient, x, settings?.[lang], lang)) toast("Allow pop-ups for this site to print"); };
+  const [resultFor, setResultFor] = useState<string | null>(null);
+  async function review(x: Investigation) {
+    const note = window.prompt(`Mark the result of ${x.test_name} as reviewed. Note (optional), e.g. "discussed with patient", "repeat in 3 months":`);
+    if (note === null) return;
+    try {
+      await api(`/api/investigations/${x.id}/review`, { body: { note } });
+      toast("Result marked as reviewed");
+      reload();
+    } catch (e) { toast(errMsg(e)); }
+  }
+  const openReport = (x: Investigation) => {
+    if (x.document_id) download(`/api/documents/${x.document_id}/download`, x.document_file_name || "report").catch(e => toast(errMsg(e)));
+  };
   return (
-    <Card title="Investigation / Results">
+    <Card title="Investigations">
       {can("chart.write") && (
       <Stack>
+        <div className="text-sm font-semibold text-ink">Request an investigation</div>
         <Grid cols={3}>
-          <Input placeholder="Type e.g. MRI" {...bind("type")} />
-          <Input placeholder="Test name" {...bind("testName")} />
-          <Input type="date" aria-label="Requested date" {...bind("requestedDate")} />
+          <Input placeholder="Investigation, e.g. CBC, MRI lumbar spine" aria-label="Investigation" {...bind("testName")} />
+          <Input placeholder="Type, e.g. Blood test, MRI" aria-label="Type" {...bind("type")} />
+          <Select aria-label="Urgency" {...bind("urgency")}><option value="ROUTINE">Routine</option><option value="URGENT">Urgent</option></Select>
         </Grid>
-        <Textarea placeholder="Result summary" {...bind("summary")} />
-        <Button variant="primary" onClick={save}>Save Investigation</Button>
+        <Textarea placeholder="Clinical information / reason for the request" aria-label="Reason" {...bind("reason")} />
+        <Grid cols={2}>
+          <Input placeholder="Laboratory or imaging centre (optional)" aria-label="Laboratory" {...bind("lab")} />
+          <Input type="date" aria-label="Requested date" title="Requested date (today if empty)" {...bind("requestedDate")} />
+        </Grid>
+        <Button variant="primary" onClick={request}>Request investigation</Button>
       </Stack>
       )}
-      <DataList items={data} loading={loading} error={error} empty="No investigations." render={x => (
-        <Item key={x.id}><b>{x.test_name}</b> — {x.result_summary || "Pending"}</Item>
-      )} />
+      <div className="mt-3 flex items-center justify-end gap-1 text-xs text-muted">
+        Print requests in
+        {(["en", "me"] as Lang[]).map(l => (
+          <button key={l} type="button" aria-pressed={lang === l} onClick={() => setLang(l)}
+            className={`rounded-md px-2 py-0.5 font-medium ${lang === l ? "bg-hover text-ink" : "hover:text-ink"}`}>{l === "en" ? "English" : "Crnogorski"}</button>
+        ))}
+      </div>
+      <DataList items={data} loading={loading} error={error} empty="No investigations." render={x => {
+        const st = INV_STATUS[x.status ?? (x.result_summary ? "RESULTED" : "REQUESTED")];
+        return (
+          <div key={x.id} className="border-b border-line py-2.5 last:border-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <b className="text-ink">{x.test_name}</b>
+              {x.investigation_type && <span className="text-sm text-muted">{x.investigation_type}</span>}
+              <Pill tone={st.tone}>{st.label}</Pill>
+              {x.urgency === "URGENT" && <Pill tone="red">Urgent</Pill>}
+              {x.abnormal_flag && <Pill tone="red">Abnormal</Pill>}
+            </div>
+            <div className="mt-0.5 text-xs text-muted">
+              {[`requested ${fmtDate(x.requested_date ?? x.created_at ?? null)}`, x.ordered_by_name, x.lab ? `at ${x.lab}` : null].filter(Boolean).join(" · ")}
+            </div>
+            {x.reason && <div className="mt-1 text-sm text-ink-2">{x.reason}</div>}
+            {(x.status === "RESULTED" || x.status === "REVIEWED" || x.result_summary) && (
+              <div className="mt-1 text-sm">
+                <span className="font-medium text-ink">Result{x.result_date ? ` (${fmtDate(x.result_date)})` : ""}:</span> {x.result_summary || "see the attached report"}
+                {x.result_by_name && <span className="text-xs text-muted"> · entered by {x.result_by_name}</span>}
+              </div>
+            )}
+            {x.document_id && can("documents.read") && (
+              <button type="button" onClick={() => openReport(x)} className="mt-1 text-sm font-semibold text-brand hover:underline">
+                Report: {x.document_title || x.document_file_name || "attached document"}
+              </button>
+            )}
+            {x.status === "REVIEWED" && (
+              <div className="mt-1 text-xs text-muted">Reviewed{x.reviewed_by_name ? ` by ${x.reviewed_by_name}` : ""}{x.reviewed_at ? ` on ${fmtDate(x.reviewed_at)}` : ""}{x.review_note ? `: ${x.review_note}` : ""}</div>
+            )}
+            {x.status === "CANCELLED" && <div className="mt-1 text-xs text-muted">Cancelled{x.cancelled_by_name ? ` by ${x.cancelled_by_name}` : ""}{x.cancel_reason ? `: ${x.cancel_reason}` : ""}</div>}
+            {x.status !== "CANCELLED" && (
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                <Button onClick={() => print(x)}>Print request</Button>
+                {(x.status === "REQUESTED" || x.status === "RESULTED") && can("chart.write") && resultFor !== x.id && (
+                  <Button variant={x.status === "REQUESTED" ? "primary" : undefined} onClick={() => setResultFor(x.id)}>{x.status === "REQUESTED" ? "Add result" : "Correct result"}</Button>
+                )}
+                {x.status === "RESULTED" && can("investigations.review") && <Button variant="primary" onClick={() => review(x)}>Mark reviewed</Button>}
+                {x.status === "REQUESTED" && can("chart.write") && <Button onClick={() => cancel(x)}>Cancel request</Button>}
+              </div>
+            )}
+            {resultFor === x.id && patient && (
+              <ResultForm inv={x} patientId={patient.patient_id} onClose={() => setResultFor(null)} onSaved={() => { setResultFor(null); reload(); }} />
+            )}
+          </div>
+        );
+      }} />
     </Card>
+  );
+}
+
+/** Enter (or correct) the result of an investigation: date, summary, abnormal, and the report from the patient's Documents. */
+function ResultForm({ inv, patientId, onClose, onSaved }: { inv: Investigation; patientId: string; onClose: () => void; onSaved: () => void }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const { data: docs } = useFetch<PatientDocument[]>(can("documents.read") ? `/api/patients/${patientId}/documents` : null);
+  const [f, setF] = useState({
+    resultDate: inv.result_date ? inv.result_date.slice(0, 10) : new Date().toLocaleDateString("en-CA"),
+    summary: inv.result_summary ?? "", abnormal: !!inv.abnormal_flag, documentId: inv.document_id ?? "",
+  });
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    if (!f.resultDate) return toast("Give the result date");
+    if (!f.summary.trim() && !f.documentId) return toast("Write the result or attach the report");
+    setBusy(true);
+    try {
+      await api(`/api/investigations/${inv.id}/result`, { body: { ...f, documentId: f.documentId || undefined } });
+      toast(inv.status === "RESULTED" ? "Result corrected" : "Result saved");
+      onSaved();
+    } catch (e) { toast(errMsg(e)); } finally { setBusy(false); }
+  }
+  return (
+    <div className="mt-2 rounded-lg border border-line bg-hover/40 p-3">
+      <Stack>
+        <div className="text-sm font-semibold text-ink">Result of {inv.test_name}</div>
+        <Grid cols={2}>
+          <Field label="Result date"><Input type="date" value={f.resultDate} max={new Date().toLocaleDateString("en-CA")} onChange={e => setF(s => ({ ...s, resultDate: e.target.value }))} /></Field>
+          <Field label="Report (from Documents)">
+            <Select value={f.documentId} onChange={e => setF(s => ({ ...s, documentId: e.target.value }))}>
+              <option value="">No report attached</option>
+              {(docs ?? []).map(d => <option key={d.id} value={d.id}>{[d.title || d.file_name, d.report_date ? fmtDate(d.report_date) : fmtDate(d.uploaded_at)].join(" · ")}</option>)}
+            </Select>
+          </Field>
+        </Grid>
+        <Textarea placeholder="Result summary, e.g. Hb 11.2 g/dL, ESR 28 mm/h" aria-label="Result summary" value={f.summary} onChange={e => setF(s => ({ ...s, summary: e.target.value }))} />
+        <label className="flex items-center gap-2 text-sm text-ink">
+          <input type="checkbox" checked={f.abnormal} onChange={e => setF(s => ({ ...s, abnormal: e.target.checked }))} /> Abnormal result
+        </label>
+        <div className="text-xs text-muted">To attach a new report, upload it on the patient&apos;s Documents page first; it then appears in the list above.</div>
+        <div className="flex gap-2">
+          <Button variant="primary" onClick={save} disabled={busy}>Save result</Button>
+          <Button onClick={onClose}>Close</Button>
+        </div>
+      </Stack>
+    </div>
   );
 }
 

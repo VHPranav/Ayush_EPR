@@ -9,10 +9,10 @@ import { errMsg, fmtDate } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
-import type { ResourceBlock, ScheduledSession, StaffMember, TreatmentRoom } from "@/lib/types";
+import type { ResourceBlock, RoomAppointment, ScheduledSession, StaffMember, TreatmentRoom } from "@/lib/types";
 import { Button, Card, Empty, Field, Grid, Input, PageHead, Pill, Select, TextField } from "@/components/ui";
 
-// The day's therapy sessions per treatment room. Click a free slot to book the open patient there.
+// The day's therapy sessions and room appointments per treatment room. Click a free slot to book the open patient there.
 const PX_PER_MIN = 1.2;
 const SLOT = 30;
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
@@ -29,6 +29,8 @@ const blockTone: Record<string, string> = {
 };
 const statusTone = (s: string) => (s === "COMPLETED" ? "green" : s === "CANCELLED" ? "gray" : s === "MISSED" ? "red" : "amber");
 // Blocked time (maintenance, leave): grey stripes.
+// Appointments (consultations) booked in a room: blue, so they stand apart from therapy sessions.
+const APPT_TONE = "border-sky-300 bg-sky-50 text-ink";
 const STRIPES = { backgroundImage: "repeating-linear-gradient(135deg, rgba(120,120,120,.13) 0 8px, rgba(120,120,120,.05) 8px 16px)" };
 
 export default function TherapySchedulePage() {
@@ -49,6 +51,8 @@ export default function TherapySchedulePage() {
   const canBook = can("sessions.write");
   const { data: therapists } = useFetch<StaffMember[]>(canBook ? "/api/therapists" : null);
   const { data: blocks, reload: reloadBlocks } = useFetch<ResourceBlock[]>(date ? `/api/resource-blocks?date=${date}` : null);
+  const { data: roomAppts } = useFetch<RoomAppointment[]>(date ? `/api/room-appointments?date=${date}` : null);
+  const appts = (roomAppts ?? []).filter(a => showCancelled || !["CANCELLED", "NO_SHOW"].includes(a.status));
   const roomBlocks = (blocks ?? []).filter(x => x.room_id);
   const staffBlocks = (blocks ?? []).filter(x => x.user_id);
 
@@ -58,12 +62,15 @@ export default function TherapySchedulePage() {
   const columns: { id: string; name: string }[] = [
     ...(rooms ?? []).map(r => ({ id: r.room_id, name: r.name })),
     // Sessions in a room no longer in use, or without a room, still show.
-    ...[...new Map(timed.filter(s => s.room_id && !(rooms ?? []).some(r => r.room_id === s.room_id)).map(s => [s.room_id!, s.room_name ?? "Room"])).entries()].map(([id, name]) => ({ id, name })),
+    ...[...new Map([...timed.filter(s => s.room_id).map(s => [s.room_id!, s.room_name ?? "Room"] as const), ...appts.map(a => [a.room_id, a.room_name] as const)]
+      .filter(([id]) => !(rooms ?? []).some(r => r.room_id === id))).entries()].map(([id, name]) => ({ id, name })),
     ...(timed.some(s => !s.room_id) ? [{ id: NO_ROOM, name: "No room" }] : []),
   ];
   // Opening hours shown: 07:00–21:00, widened to fit any session outside them.
-  const dayStart = Math.min(7 * 60, ...timed.map(s => Math.floor(toMin(s.start_time!) / SLOT) * SLOT));
-  const dayEnd = Math.max(21 * 60, ...timed.map(s => Math.ceil(toMin(s.end_time!) / SLOT) * SLOT));
+  const dayStart = Math.min(7 * 60, ...timed.map(s => Math.floor(toMin(s.start_time!) / SLOT) * SLOT), ...appts.map(a => Math.floor(toMin(a.start_time) / SLOT) * SLOT));
+  // An appointment that runs past midnight ends at the bottom of the day.
+  const apptEnd = (a: RoomAppointment) => (a.end_time > a.start_time ? toMin(a.end_time) : 24 * 60);
+  const dayEnd = Math.max(21 * 60, ...timed.map(s => Math.ceil(toMin(s.end_time!) / SLOT) * SLOT), ...appts.map(a => Math.ceil(apptEnd(a) / SLOT) * SLOT));
   // A room block shown within the visible hours (all day = the whole column).
   const blockSpan = (x: ResourceBlock) => x.start_time && x.end_time
     ? [Math.max(toMin(x.start_time), dayStart), Math.min(toMin(x.end_time), dayEnd)] as const : [dayStart, dayEnd] as const;
@@ -110,6 +117,16 @@ export default function TherapySchedulePage() {
     }
   }
 
+  async function openAppointment(a: RoomAppointment) {
+    if (!can("patients.view")) return;
+    try {
+      await open(a.patient_id);
+      router.push("/appointments");
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  }
+
   async function openSession(s: ScheduledSession) {
     if (!can("patients.view")) return;
     try {
@@ -123,7 +140,7 @@ export default function TherapySchedulePage() {
   const isToday = !!today && date === today;
   return (
     <>
-      <PageHead title="Room schedule" subtitle={canBook ? "The day's therapy sessions per treatment room. Click a free slot to book the open patient there." : "The day's therapy sessions per treatment room."}
+      <PageHead title="Room schedule" subtitle={canBook ? "The day's therapy sessions and appointments per treatment room. Click a free slot to book the open patient there." : "The day's therapy sessions and appointments per treatment room."}
         actions={
           <div className="flex items-center gap-1.5">
             <Button aria-label="Previous day" onClick={() => setDate(d => addDays(d, -1))}><ChevronLeft size={16} /></Button>
@@ -149,7 +166,7 @@ export default function TherapySchedulePage() {
         )}
         {error ? <Empty>Could not load the schedule: {error}</Empty> : sessions === null || rooms === null ? <Empty>Loading…</Empty> : !columns.length ? (
           <Empty>
-            {rooms.length ? "No sessions on this day." : <>No treatment rooms yet. {can("treatments.write") ? <Link href="/treatment-master" className="font-medium text-brand hover:underline">Add rooms in Treatment Master</Link> : "Ask a doctor to add them in Treatment Master."}</>}
+            {rooms.length ? "No sessions or room appointments on this day." : <>No treatment rooms yet. {can("treatments.write") ? <Link href="/treatment-master" className="font-medium text-brand hover:underline">Add rooms in Treatment Master</Link> : "Ask a doctor to add them in Treatment Master."}</>}
           </Empty>
         ) : (
           <div className="overflow-x-auto">
@@ -176,6 +193,18 @@ export default function TherapySchedulePage() {
                         <span className="truncate"><b className="text-ink">Not available</b> {x.start_time ? `${x.start_time}–${x.end_time}` : "all day"}{x.reason ? ` · ${x.reason}` : ""}</span>
                         {canBook && <button type="button" aria-label={`Remove block for ${x.room_name}`} onClick={() => removeBlock(x)} className="rounded p-0.5 text-muted hover:bg-hover hover:text-ink"><X size={14} /></button>}
                       </div>
+                    );
+                  })}
+                  {appts.filter(a => a.room_id === c.id).map(a => {
+                    const top = (toMin(a.start_time) - dayStart) * PX_PER_MIN;
+                    const h = Math.max((apptEnd(a) - toMin(a.start_time)) * PX_PER_MIN, 34);
+                    const gone = ["CANCELLED", "NO_SHOW"].includes(a.status);
+                    return (
+                      <button key={a.appointment_id} type="button" onClick={() => openAppointment(a)} title={`Appointment: ${a.patient_name} (${a.uhid})`}
+                        className={`absolute inset-x-1 overflow-hidden rounded-lg border px-2 py-1 text-left text-xs shadow-xs ${APPT_TONE} ${gone ? "line-through opacity-60" : ""}`} style={{ top, height: h }}>
+                        <div className="font-semibold">{a.start_time}–{a.end_time} · {a.patient_name}</div>
+                        <div className="truncate text-ink-2">{["Appointment", a.type ? a.type.toLowerCase() : null, a.provider_name].filter(Boolean).join(" · ")}</div>
+                      </button>
                     );
                   })}
                   {timed.filter(s => (s.room_id ?? NO_ROOM) === c.id).map(s => {
@@ -256,7 +285,7 @@ function BlockCard({ date, rooms, therapists, onDone }: { date: string; rooms: T
   const toast = useToast();
   const blank = { who: "", dateFrom: "", dateTo: "", allDay: false, startTime: "", endTime: "", reason: "" };
   const [f, setF] = useState(blank);
-  const [affected, setAffected] = useState<{ id: string; patient_name: string; session_date: string; start_time: string; end_time: string }[] | null>(null);
+  const [affected, setAffected] = useState<{ id: string; patient_name: string; session_date: string; start_time: string; end_time: string; appointment?: boolean }[] | null>(null);
   const from = f.dateFrom || date;
 
   async function save() {
@@ -303,7 +332,7 @@ function BlockCard({ date, rooms, therapists, onDone }: { date: string; rooms: T
       {affected && affected.length > 0 && (
         <div role="alert" className="mt-3 rounded-xl bg-warn-soft px-4 py-3 text-sm text-ink">
           <b>Already booked in that time</b> (not moved; rebook or cancel them):
-          <ul className="m-0 mt-1 list-disc pl-5">{affected.map(a => <li key={a.id}>{fmtDate(a.session_date)} {a.start_time}–{a.end_time} · {a.patient_name}</li>)}</ul>
+          <ul className="m-0 mt-1 list-disc pl-5">{affected.map(a => <li key={a.id}>{fmtDate(a.session_date)} {a.start_time}–{a.end_time} · {a.patient_name}{a.appointment ? " (appointment)" : ""}</li>)}</ul>
         </div>
       )}
     </Card>

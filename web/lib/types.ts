@@ -1,6 +1,6 @@
 /** Permission keys; the role lists live only on the server (server/permissions.js). */
 export type Perm =
-  | "patients.view" | "patients.register" | "clinical.read" | "clinical.write" | "chart.write" | "outcomes.write"
+  | "patients.view" | "patients.register" | "clinical.read" | "clinical.write" | "chart.write" | "investigations.review" | "outcomes.write"
   | "sessions.write" | "allergies.read" | "allergies.write" | "medrec.read" | "prescriptions.read" | "prescriptions.write"
   | "discharge.write" | "templates.write" | "documents.read" | "documents.write" | "appointments.read" | "appointments.write"
   | "billing.read" | "billing.write" | "contacts.read" | "contacts.write" | "pharmacy.read" | "pharmacy.write"
@@ -121,7 +121,16 @@ export interface VitalsPayload { bp?: string; pulse?: string; temp?: string; spo
 export interface Problem { id: string; problem: string; status: string; notes: string | null }
 export interface Allergy { status?: string; id: string; allergen: string; reaction: string | null; severity: string | null }
 export interface MedRec { id: string; medicine_name: string; dose: string | null; route: string | null; frequency: string | null }
-export interface Investigation { id: string; test_name: string; result_summary: string | null }
+export type InvestigationStatus = "REQUESTED" | "RESULTED" | "REVIEWED" | "CANCELLED";
+/** An investigation: requested first, then its result, then reviewed by a doctor (or cancelled while requested). */
+export interface Investigation {
+  id: string; test_name: string; investigation_type?: string | null; result_summary: string | null; result_date?: string | null; requested_date?: string | null;
+  status?: InvestigationStatus; urgency?: "ROUTINE" | "URGENT"; reason?: string | null; lab?: string | null; abnormal_flag?: boolean;
+  ordered_by_name?: string | null; created_at?: string; document_id?: string | null;
+  reviewed_by_name?: string | null; reviewed_at?: string | null; review_note?: string | null;
+  result_by_name?: string | null; document_file_name?: string | null; document_title?: string | null;
+  cancelled_by_name?: string | null; cancelled_at?: string | null; cancel_reason?: string | null;
+}
 export interface Outcome {
   id: string; domain: string; scale_name: string | null; score: number | string | null; narrative: string | null; assessment_date?: string; unit?: string | null;
   scale_id?: string | null; timepoint?: Timepoint | null; patient_reported?: boolean; review_label?: string | null; assessor_name?: string | null;
@@ -154,6 +163,11 @@ export interface StaffMember { user_id: string; display_name: string }
 export interface ScheduledSession {
   id: string; patient_id: string; patient_name: string; uhid: string; session_date: string; start_time: string | null; end_time: string | null; status: string;
   room_id: string | null; room_name: string | null; therapist_id: string | null; therapist_name: string | null; treatment_name: string | null; programme_name: string | null;
+}
+/** An appointment booked in a room on a day (GET /api/room-appointments), with clinic-local times. */
+export interface RoomAppointment {
+  appointment_id: string; patient_id: string; patient_name: string; uhid: string; type: string | null; reason: string | null; status: string;
+  room_id: string; room_name: string; provider_name: string | null; start_time: string; end_time: string;
 }
 /** A time a room or a therapist cannot be booked (no times = all day). */
 export interface ResourceBlock { block_id: string; room_id: string | null; room_name: string | null; user_id: string | null; user_name: string | null; block_date: string; start_time: string | null; end_time: string | null; reason: string }
@@ -222,7 +236,7 @@ export interface TreatmentMaster {
 export interface CatalogItem { name: string; category?: string | null; rate: number | string | null }
 export interface BillingCatalog { treatments: CatalogItem[]; medicines: CatalogItem[] }
 export interface Billable { since: string | null; medicines: (CatalogItem & { quantity: number | string })[]; sessions: (CatalogItem & { quantity: number | string })[] }
-export interface FollowUp { provider_user?: string | null; provider_name?: string | null; appointment_id?: string; patient_id?: string; appointment_at: string; name: string; uhid: string; type: string | null; reason: string | null }
+export interface FollowUp { provider_user?: string | null; provider_name?: string | null; room_name?: string | null; appointment_id?: string; patient_id?: string; appointment_at: string; name: string; uhid: string; type: string | null; reason: string | null }
 export interface InvoiceRow { id: string; invoice_number: string; account_date: string; status: string; total: number | string; payer_type: string | null; patient_id: string; name: string; uhid: string; fiscal_number?: string | null; buyer_name?: string | null; paid_net?: number | string }
 export type PayMethod = "CASH" | "CARD" | "BANK" | "OTHER";
 /** A payment received or money paid back against an invoice. */
@@ -246,7 +260,7 @@ export interface FinanceAgeing {
   total: number;
   overdue: number;
 }
-export interface InvoiceSummary { open_count: number; open_total: number | string; invoiced_month: number | string; paid_month: number | string }
+export interface InvoiceSummary { open_count: number; open_total: number | string; /** Still owed on open invoices (total less payments, plus refunds). */ open_owed?: number | string; invoiced_month: number | string; paid_month: number | string }
 export interface AuditEntry { details?: Record<string, unknown> | null; ip_address?: string | null; audit_id?: number; event_time: string; action: string; table_name: string | null; record_id: string | null; username?: string | null; display_name?: string | null;
   /** Where the user was working; for a look at a record, the patient's location (and whether it is another one). */
   location_name?: string | null; patient_location_name?: string | null; patient_uhid?: string | null }
@@ -280,6 +294,8 @@ export interface ManagedUser {
 export interface CalAppt {
   appointment_id: string; patient_id: string; appointment_at: string; duration_minutes: number; type: string | null; reason: string | null;
   status: string; provider_user: string | null; provider_name: string | null; name: string; uhid: string;
+  /** The room booked for it, if any (a room is never double-booked). */
+  room_id?: string | null; room_name?: string | null;
   /** Set when booked with "repeat"; the rest of the series can be deleted together. */
   series_id?: string | null;
   /** "waflo" when booked online: it can be cancelled but not deleted. */

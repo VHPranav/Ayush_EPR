@@ -5,7 +5,7 @@ import { transactional } from './transaction.js';
 
 const text = (v, max = 2000) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const PRIVACY_KEYS = { contactEmail: 'contact_email', contactSms: 'contact_sms', contactPhone: 'contact_phone', reminders: 'reminders', marketing: 'marketing', shareWithGp: 'share_with_gp', research: 'research', photos: 'photos' };
-const PRINT_KINDS = ['INVOICE', 'PRESCRIPTION', 'LABELS', 'REPORT', 'RECEIPTS', 'DISCHARGE', 'LETTER', 'DOCUMENT', 'OTHER'];
+const PRINT_KINDS = ['INVOICE', 'PRESCRIPTION', 'LABELS', 'REPORT', 'RECEIPTS', 'DISCHARGE', 'LETTER', 'INVESTIGATION', 'DOCUMENT', 'OTHER'];
 // Tables never included in a patient export (security data, not the patient's record).
 const EXPORT_SKIP = new Set(['sessions', 'audit_log', 'integration_outbox']);
 
