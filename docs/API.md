@@ -301,6 +301,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | GET | `/api/patients/:id/reviews` | `clinical.read` | GET /api/patients/:id/reviews: the patient's review points with how many scores were recorded at each. |
 | POST | `/api/patients/:id/reviews` | `outcomes.write` | POST /api/patients/:id/reviews { startDate, weeks?: number[], enrolmentId? } plans the reviews from a start date; or { dueDate, label } adds a single review. |
 | GET | `/api/patients/:id/timeline` | `clinical.read` |  |
+| GET | `/api/patients/:id/timeline/:eventId` | `clinical.read` |  |
 | GET | `/api/patients/:id/treatment-sessions` | `clinical.read` |  |
 | POST | `/api/patients/:id/treatment-sessions` | `sessions.write` |  |
 | GET | `/api/patients/export` | `users.manage` | GET /api/patients/export  -> CSV (UTF-8 with BOM so Excel shows č, ć, đ, š, ž), the same columns the import reads. |

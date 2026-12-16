@@ -310,7 +310,11 @@ reason; **Print** it. Void invoices are left out.
   your name). Add the recipient, change the text as needed and press **Sign & Save Letter**. Saved letters are listed
   under **Saved letters** with **Print / PDF**: the letter prints on the clinic letterhead in the language it was
   written in. Letters also appear on the Clinical history summary.
-- **Timeline**: everything about the patient in date order.
+- **Timeline**: everything about the patient in date order. Click an entry (or press Enter on it) to see it in full:
+  its details with people named (doctor, who entered, reviewed or dispensed it), its lines (medicines and treatments,
+  dispensed batches, invoice items, payments and refunds), and its **History**: every step and change from the audit log
+  with when and who (for an appointment: booked, moved, checked in, called in, completed; for an initial exam, every
+  saved version). **Open page** goes to the page where it is worked on.
 
 ## 5. Red flags and privacy
 

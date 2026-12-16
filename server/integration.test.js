@@ -852,6 +852,19 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const history = ok(await call('GET', `/api/patients/${p}/dispensing`), 200);
       assert.ok(JSON.stringify(history).includes('JRN-1'), 'dispensing history shows the batch');
       assert.equal(ok(await call('GET', `/api/patients/${p}/discharge`), 200).length, 1);
+      // Timeline: each entry opens in full with its history.
+      const timeline = ok(await call('GET', `/api/patients/${p}/timeline`), 200);
+      const apptEntry = ok(await call('GET', `/api/patients/${p}/timeline/${appt}?type=APPOINTMENT`), 200);
+      assert.ok(timeline.some(e => e.event_id === appt));
+      assert.ok(apptEntry.fields.some(([k]) => k === 'Checked in at'), 'arrival time shown');
+      assert.deepEqual(apptEntry.history.map(h => h.action).slice(0, 1), ['CREATE_APPOINTMENT']);
+      assert.ok(apptEntry.history.length >= 4, 'booking and each status step are in the history');
+      assert.ok(apptEntry.history.every(h => !h.details?.patientId));
+      const rxEntry = ok(await call('GET', `/api/patients/${p}/timeline/${rx.prescription_id}?type=PRESCRIPTION`), 200);
+      assert.ok(rxEntry.lines.some(l => l.group === 'Dispensed' && l.text.includes('JRN-1')));
+      assert.ok(!rxEntry.fields.some(([, v]) => /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(v)), 'people are named, not ids');
+      assert.equal((await call('GET', `/api/patients/${p}/timeline/${appt}?type=INVOICE`)).status, 404);
+      assert.equal((await call('GET', `/api/patients/${p}/timeline/not-an-id?type=APPOINTMENT`)).status, 404);
     });
     await t.test('a new patient from the intake tablet who may already be registered is flagged for staff', async () => {
       const sig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';

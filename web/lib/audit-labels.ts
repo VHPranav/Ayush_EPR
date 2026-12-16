@@ -7,7 +7,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   LOGIN_SUCCESS: "Signed in", LOGIN_FAILURE: "Failed sign-in", SESSION_CREATED: "Session started", LOGOUT: "Signed out",
   PASSWORD_CHANGED: "Changed own password", RESET_PASSWORD: "Reset a user's password",
   CREATE_USER: "Created user", UPDATE_USER: "Updated user", DEACTIVATE_USER: "Deactivated user", ACTIVATE_USER: "Reactivated user",
-  CREATE_PATIENT: "Registered patient", VIEW_TIMELINE: "Viewed patient timeline",
+  CREATE_PATIENT: "Registered patient", VIEW_TIMELINE: "Viewed patient timeline", VIEW_TIMELINE_ENTRY: "Viewed a timeline entry",
   CREATE_CLINICAL_RECORD: "Saved clinical record", CREATE_PROBLEM: "Added problem", CREATE_ALLERGY: "Added allergy",
   RECONCILE_MEDICATION: "Reconciled medication", CREATE_OUTCOME: "Recorded outcome", CREATE_INVESTIGATION: "Recorded investigation", START_CLINICAL_DRAFT: "Started a draft", DISCARD_CLINICAL_DRAFT: "Discarded a draft", REQUEST_INVESTIGATION: "Requested investigation", CANCEL_INVESTIGATION: "Cancelled investigation request", RECORD_INVESTIGATION_RESULT: "Recorded investigation result", CORRECT_INVESTIGATION_RESULT: "Corrected investigation result", REVIEW_INVESTIGATION: "Reviewed investigation result",
   CREATE_EXAM: "Recorded examination", CREATE_EXAM_TEMPLATE: "Created examination template", CREATE_REFERRAL: "Created referral",

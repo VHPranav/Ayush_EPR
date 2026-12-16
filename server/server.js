@@ -1319,6 +1319,100 @@ app.get('/api/patients/:id/timeline', auth, requirePerm('clinical.read'), async 
   }
 });
 
+// GET /api/patients/:id/timeline/:eventId?type=  One timeline entry in full ({ title, fields, lines, history }): its
+// details, its lines (medicines, dispensed batches, invoice items, payments) and its history from the audit log (every
+// change, print and status step; looks at the record are left out).
+const TIMELINE_SOURCES = {
+  APPOINTMENT: ['appointments', 'appointment_id'], 'THERAPY SESSION': ['treatment_sessions', 'id'], INVOICE: ['billing_accounts', 'id'],
+  PRESCRIPTION: ['prescriptions', 'prescription_id'], ENCOUNTER: ['encounters', 'encounter_id'], PROBLEM: ['patient_problems', 'id'],
+  REFERRAL: ['referrals', 'id'], 'INITIAL EXAM': ['clinical_records', 'record_id'], DOCTOR: ['clinical_records', 'record_id'],
+  'INTAKE FORM': ['clinical_records', 'record_id'], NOTE: ['clinical_records', 'record_id'],
+};
+const HIDDEN_COLUMNS = new Set(['patient_id', 'location_id', 'series_id', 'external_id', 'integration_status', 'amended_from', 'encounter_id',
+  'enrolment_id', 'prescription_treatment_id', 'details', 'payload', 'signature', 'search_text', 'seq_year', 'seq_no', 'section', 'version',
+  'reception_reminder', 'mode', 'created_at', 'seller']);
+// Columns that name a person: their id is shown as the person's name, under a plain label.
+const PERSON_LABEL = k => ({ provider_user: 'Doctor', prescriber_user: 'Prescribed by', practitioner_id: 'Practitioner', therapist_id: 'Therapist',
+  authored_by: 'Written by', author_id: 'Written by', created_by: 'Entered by', recorded_by: 'Recorded by', reviewed_by: 'Reviewed by',
+  dispensed_by: 'Dispensed by', registration_user: 'Registered by' })[k];
+const humanLabel = k => { const s = k.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
+const fieldValue = v => {
+  if (v === null || v === undefined || v === '') return null;
+  if (v instanceof Date) return v.toISOString();
+  if (Array.isArray(v)) {
+    const parts = v.map(x => (x && typeof x === 'object' ? Object.values(x).filter(y => y !== null && y !== '' && typeof y !== 'object').join(' · ') : String(x))).filter(Boolean);
+    return parts.length ? parts.join('\n') : null;
+  }
+  if (typeof v === 'object') {
+    const parts = Object.entries(v).filter(([, y]) => y !== null && y !== '' && typeof y !== 'object').map(([k, y]) => `${humanLabel(k)}: ${y}`);
+    return parts.length ? parts.join('\n') : null;
+  }
+  return String(v);
+};
+
+app.get('/api/patients/:id/timeline/:eventId', auth, requirePerm('clinical.read'), async (req, res) => {
+  const { id, eventId } = req.params;
+  const type = String(req.query.type || '');
+  if (!/^[0-9a-f-]{36}$/i.test(eventId) || !TIMELINE_SOURCES[type]) return res.status(404).json({ error: 'Entry not found' });
+  if (type === 'INVOICE' && !req.auth.permissions.includes('billing.read')) return res.status(403).json({ error: 'Insufficient permission' });
+  let [table, key] = TIMELINE_SOURCES[type];
+  let row = (await pool.query(`SELECT * FROM ${table} WHERE ${key}=$1 AND patient_id=$2`, [eventId, id])).rows[0];
+  // A note is either a clinical record or a nursing / clinical note.
+  if (!row && type === 'NOTE') { [table, key] = ['clinical_notes', 'id']; row = (await pool.query('SELECT * FROM clinical_notes WHERE id=$1 AND patient_id=$2', [eventId, id])).rows[0]; }
+  if (!row) return res.status(404).json({ error: 'Entry not found' });
+
+  // Names for the people and the room on the entry.
+  const userIds = Object.values(row).filter(v => typeof v === 'string' && UUID_RE.test(v));
+  const names = new Map(userIds.length ? (await pool.query('SELECT user_id, display_name FROM users WHERE user_id = ANY($1)', [userIds])).rows.map(r => [r.user_id, r.display_name]) : []);
+  const room = row.room_id ? (await pool.query('SELECT name FROM treatment_rooms WHERE room_id=$1', [row.room_id])).rows[0]?.name : null;
+  const fields = [];
+  for (const [k, v] of Object.entries(row)) {
+    if (k === key || HIDDEN_COLUMNS.has(k)) continue;
+    if (k === 'room_id') { if (room) fields.push(['Room', room]); continue; }
+    if (typeof v === 'string' && UUID_RE.test(v)) { if (names.has(v)) fields.push([PERSON_LABEL(k) ?? humanLabel(k.replace(/_(id|user|by)$/, '')), names.get(v)]); continue; }
+    if (k.endsWith('_id')) continue;
+    const value = fieldValue(v);
+    if (value !== null) fields.push([humanLabel(k), value]);
+  }
+  // Clinical records: what was written (the form's answers), and every earlier version in the history.
+  const recordIds = [eventId];
+  if (table === 'clinical_records') {
+    for (const [k, v] of Object.entries(row.payload ?? {})) { const value = fieldValue(v); if (value !== null) fields.push([humanLabel(k), value]); }
+    const chain = row.section === 'INITIAL_EXAM'
+      ? await pool.query("SELECT record_id FROM clinical_records WHERE patient_id=$1 AND section='INITIAL_EXAM'", [id])
+      : await pool.query(`WITH RECURSIVE back AS (SELECT record_id, amended_from FROM clinical_records WHERE record_id=$1
+                            UNION SELECT c.record_id, c.amended_from FROM clinical_records c JOIN back b ON c.record_id=b.amended_from)
+                          SELECT record_id FROM back`, [eventId]);
+    for (const r of chain.rows) if (!recordIds.includes(r.record_id)) recordIds.push(r.record_id);
+  }
+  const lines = [];
+  if (type === 'PRESCRIPTION') {
+    for (const m of (await pool.query('SELECT * FROM prescription_medicines WHERE prescription_id=$1 ORDER BY sort_order', [eventId])).rows)
+      lines.push({ group: 'Medicines', text: [m.medicine_name, m.form, m.dose, m.frequency, m.duration, m.timing, m.instructions].filter(Boolean).join(' · ') });
+    for (const t of (await pool.query('SELECT * FROM prescription_treatments WHERE prescription_id=$1 ORDER BY sort_order', [eventId])).rows)
+      lines.push({ group: 'Treatments', text: [t.treatment_name, t.frequency, t.duration, t.instructions].filter(Boolean).join(' · ') });
+    for (const d of (await pool.query(
+      `SELECT di.quantity, di.created_at, s.medicine_name, s.batch_no, s.unit, u.display_name FROM dispensing_items di
+         JOIN pharmacy_stock s ON s.stock_id=di.stock_id LEFT JOIN users u ON u.user_id=di.dispensed_by WHERE di.prescription_id=$1 ORDER BY di.created_at`, [eventId])).rows)
+      lines.push({ group: 'Dispensed', at: d.created_at, text: [d.medicine_name, `${Number(d.quantity)}${d.unit ? ' ' + d.unit : ''}`, d.batch_no ? `batch ${d.batch_no}` : null, d.display_name].filter(Boolean).join(' · ') });
+  }
+  if (type === 'INVOICE') {
+    for (const i of (await pool.query('SELECT * FROM billing_items WHERE account_id=$1 ORDER BY created_at', [eventId])).rows)
+      lines.push({ group: 'Items', text: [i.description, `${Number(i.quantity)} × ${Number(i.unit_price).toFixed(2)}`, Number(i.discount_pct) ? `−${Number(i.discount_pct)} %` : null, `= ${Number(i.amount).toFixed(2)} €`].filter(Boolean).join(' · ') });
+    for (const r of (await pool.query('SELECT * FROM receipts WHERE account_id=$1 ORDER BY received_at', [eventId])).rows) {
+      recordIds.push(r.receipt_id);
+      lines.push({ group: 'Payments and refunds', at: r.received_at, text: [r.receipt_number, r.kind === 'REFUND' ? 'Refund' : 'Payment', `${r.kind === 'REFUND' ? '−' : ''}${Number(r.amount).toFixed(2)} €`, r.method, r.reason].filter(Boolean).join(' · ') });
+    }
+  }
+  const history = (await pool.query(
+    `SELECT a.event_time, a.action, a.details, u.display_name FROM audit_log a LEFT JOIN users u ON u.user_id=a.user_id
+      WHERE a.record_id = ANY($1) AND a.action NOT LIKE 'VIEW%' AND a.action NOT LIKE 'PREVIEW%' ORDER BY a.event_time`, [recordIds])).rows;
+  await audit(req, 'VIEW_TIMELINE_ENTRY', table, eventId, id, { type });
+  // The patient is the one on screen: their id adds nothing to each history line.
+  for (const h of history) if (h.details) { delete h.details.patientId; if (!Object.keys(h.details).length) h.details = null; }
+  res.json({ type, fields, lines, history });
+});
+
 app.get('/api/patients/:id/problems', auth, requirePerm('clinical.read'), async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM patient_problems WHERE patient_id=$1 ORDER BY created_at DESC', [req.params.id]);
   await audit(req, 'VIEW_PATIENT_MODULE', 'patients', req.params.id, req.params.id, { module: 'problems' });
