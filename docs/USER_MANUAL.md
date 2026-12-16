@@ -33,14 +33,21 @@ in the audit log under your name, so never share your login.
 **Registering**: New patient → fill in identity and contacts → Save. The patient number is given automatically.
 Before saving, the EPR looks for a patient already registered with the same phone (in any format) or email, the same
 name (with the same or no date of birth) or the same surname and date of birth, and asks first. Open the existing record
-if it is the same person.
+if it is the same person. A patient who registers themselves on the **Intake form (tablet)** is not asked (they must
+not see other people's names): the same check runs when the form is saved, and if a match is found the new record shows
+an amber **Possible duplicate** line in the patient header and appears under **Possible duplicate patients** on the
+Dashboard. **Compare and merge** opens Duplicate patients with the two records side by side (the existing record kept);
+**Not a duplicate** removes the warning. A merge also settles it.
 The **Intake form (tablet)** opens full screen so the patient can fill in their own details and history. When several
 patients arrive together, use **Add to list** for each (new or existing patients), then **Hand over the tablet**: after
 one patient submits, the thank-you screen offers **Next patient's form** without the staff password. After the last form
 in the list (or a single form) it still offers **Next patient's form**, a blank form for a new patient, so the tablet can
 go straight to the next person. Going back to the EPR, or choosing an existing patient (**Staff: choose a patient**),
 needs the staff password. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
-Timeline; the Initial exam page offers **Fill from intake form**. The form checks the answers before going on: first and
+Timeline. When the patient has no initial exam yet, the **Initial exam** page opens already filled in from these answers
+(diagnosis, symptoms, history, allergies, habits, sleep, bowels, medicines and supplements), with a note saying so: check
+and change anything, then sign and save; nothing is recorded until then, and **Clear** empties the form. A form with no
+answers is not used. Once an exam exists, **Fill from intake form** copies the answers in on request instead. The form checks the answers before going on: first and
 last name (letters only), the full date of birth (not in the future) and the mobile number are required; the email, city,
 weight (2 to 400 kg) and hours of sleep (0 to 24) must look right when given; answering Yes to allergies, smoking,
 alcohol or drugs needs the details. A problem is shown in red under the question, in English and Montenegrin.
@@ -80,6 +87,14 @@ note now has a length and a doctor too.
 **Waiting room** (Front desk): today's patients at your location in four columns — Expected, Waiting, In consultation
 and Finished. When a patient arrives press **Check in** (they join the waiting list in arrival order, with the minutes
 they have waited: amber after 20, red after 40). When the doctor is ready, **Call in**; after the visit, **Complete**.
+For a clinician, **Call in** also opens that patient on the Doctor page, so the right record is open. **Complete** shows
+what is still to do before the patient leaves, each with a button to the page where it is done: a prescription waiting
+at the pharmacy (**Open prescription**), no invoice for today or one not paid in full (**Create invoice** / **Take
+payment**), and no next appointment (**Book**).
+**Patient journey** (top of the patient's **Record** page): one line showing where the patient is: Registered, Booked,
+Checked in, Exam, Assessment, Prescription, Plan, Sessions (given / booked), Dispensed (prescriptions with medicines),
+Paid (invoices paid / made; only for staff who see billing) and Discharge. Green ✓ is done, amber … is part done, ✗ is
+not yet and – is nothing to do. Each step opens the page where it is done.
 **No-show** records a patient who did not come; **Undo** and **Back to waiting** correct a mistake. Red flags show on the
 card. Doctors can filter to **Only my patients**. The list refreshes itself every 20 seconds. **Waiting-room screen**
 opens a full-screen view for a TV in the waiting room: it shows only initials and patient numbers, never full names.
@@ -245,6 +260,11 @@ reason; **Print** it. Void invoices are left out.
   changed, and cannot be edited; the last one shows on the programme.
 - **Clinical modules** (under **More**): vitals, allergies / ADR, medication reconciliation, problems, outcomes,
   investigations, referrals and care plans.
+- **No typing twice** (Clinical modules): allergies the patient wrote on the intake form that are not on the **Allergies /
+  ADR** list yet are shown above it as buttons (**+ penicillin**, **Add all**); medicines and supplements from the latest
+  Initial exam's *Existing medicines* are shown the same way above **Medication Reconciliation** (source "Initial exam
+  date"). Check with the patient, then click to add; nothing is added on its own. Once all are on the list the box goes.
+  Allergies on the list drive the allergy warning in the patient bar and on the prescription.
 - **Investigations** (Clinical modules): **Request an investigation** with the test, type (e.g. Blood test, MRI), the
   clinical information / reason, **Routine** or **Urgent**, and the laboratory or imaging centre (optional). Each request
   shows **Requested**, **Result received**, **Reviewed** or **Cancelled**. **Print request** prints it on the clinic

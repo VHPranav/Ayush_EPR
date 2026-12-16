@@ -234,7 +234,7 @@ export async function renderIntakePdf({ answers, signature, uhid, submittedAt })
   return Buffer.from(await doc.save());
 }
 
-export function registerIntake({ app, pool, auth, audit, storageDir }) {
+export function registerIntake({ app, pool, auth, audit, storageDir, findPossibleDuplicates }) {
   // POST /api/intake-forms  { patientId?, answers, signature }
   // Without patientId a new patient is registered from the answers (needs patients.register as well).
   app.post('/api/intake-forms', auth, requirePerm('intake.write'), transactional(pool, async (req, res, c) => {
@@ -265,6 +265,15 @@ export function registerIntake({ app, pool, auth, audit, storageDir }) {
         `INSERT INTO patients(name,dob,phone,email,address,referral,registration_user,location_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
         [answers.name, answers.dob || null, answers.phone || null, answers.email || null, address || null, answers.referredBy || null, req.auth.user_id, req.auth.location_id])).rows[0];
       await audit(req, 'CREATE_PATIENT', 'patients', patient.patient_id, patient.patient_id, { uhid: patient.uhid, source: 'intake form' });
+      // The tablet does not ask the patient about other records (they must not see other people's names). Staff are
+      // warned instead, on the Dashboard and the patient's page, and merge the records or mark them not a duplicate.
+      const matches = await findPossibleDuplicates(c, { name: answers.name, dob: answers.dob || null, phone: answers.phone, email: (answers.email || '').toLowerCase(), excludeId: patient.patient_id });
+      if (matches.length) {
+        const flag = (await c.query(
+          `INSERT INTO duplicate_flags(patient_id, matches, source) VALUES($1,$2,'intake form') RETURNING flag_id`,
+          [patient.patient_id, JSON.stringify(matches.map(m => ({ patient_id: m.patient_id, uhid: m.uhid, name: m.name, reasons: m.reasons })))])).rows[0];
+        await audit(req, 'FLAG_POSSIBLE_DUPLICATE', 'duplicate_flags', flag.flag_id, patient.patient_id, { matches: matches.map(m => m.uhid) });
+      }
     }
     const id = patient.patient_id;
     const encounterId = await visitForWrite(c, id, null);

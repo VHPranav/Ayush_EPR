@@ -17,6 +17,7 @@ import { useToast } from "@/lib/toast";
 import type { Patient, PatientSummary, Perm } from "@/lib/types";
 import { PATIENTS_CHANGED, useFetch } from "@/lib/use-fetch";
 import { patientPanelPref } from "@/lib/ui-prefs";
+import { DuplicateAlert } from "./duplicate-alert";
 import { RegistrationForm } from "./registration-form";
 import { ageOf, Avatar, Button, Modal } from "./ui";
 
@@ -209,6 +210,7 @@ export function PatientHead() {
           </div>
           <RedFlagAlert alerts={alerts} className="mx-4 mb-2" />
           <AllergyAlert allergies={allergies} className="mx-4 mb-3" />
+          <DuplicateAlert patientId={p.patient_id} className="mx-4 mb-3" />
         </div>
         <nav aria-label="Patient pages" className="flex flex-wrap border-t border-line px-2 min-[1440px]:border-t-0">
           {main.map(m => {
@@ -301,6 +303,7 @@ export function PatientCard() {
         </div>
         <RedFlagAlert alerts={alerts} className="mt-4" />
         <AllergyAlert allergies={allergies} className="mt-2" />
+        <DuplicateAlert patientId={p.patient_id} className="mt-2" />
         <dl className="m-0 mt-3 space-y-2 border-t border-line pt-3 text-[13px]">
           {rows.map(([k, v]) => (
             <div key={k} className="grid grid-cols-[76px_1fr] gap-1.5">
@@ -481,7 +484,7 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
   const row = (id: string, name: string, line: string, aside?: string) => {
     const active = patient?.patient_id === id;
     return (
-      <li key={id + line}>
+      <li key={id + line + (aside ?? "")}>
         <button
           type="button"
           onClick={() => pick(id)}

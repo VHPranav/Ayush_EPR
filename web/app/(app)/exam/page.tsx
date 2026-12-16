@@ -76,13 +76,19 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
   const { can } = useAuth();
   const toast = useToast();
   const canWrite = can("clinical.write");
-  const [f, setF] = useState<Exam>(() => fromRecord(latest));
+  const intake = patient!.clinicalRecords.find(r => r.section === "INTAKE_FORM");
+  // No exam yet but the patient filled in the tablet form: start from their answers, so nobody types them in again.
+  // Nothing is recorded until the doctor saves; Clear goes back to an empty form.
+  const intakeFill = intake ? fromIntake((intake.payload ?? {}) as Record<string, string>) : null;
+  const startFromIntake = canWrite && !latest && !!intakeFill && !!(intakeFill.diagnosis || intakeFill.observations || intakeFill.medicines);
+  const [f, setF] = useState<Exam>(() => startFromIntake ? { ...fromRecord(undefined), ...intakeFill } : fromRecord(latest));
+  const [fromIntakeForm, setFromIntakeForm] = useState(startFromIntake);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   // Typing is kept as an unsigned draft on the server until the record is signed.
   const draft = useDraft<{ form: Exam }>({
     patientId: patient!.patient_id, section: "INITIAL_EXAM", value: { form: f }, dirty, enabled: canWrite,
-    signedAt: latest?.created_at, onRestore: d => { if (d.form) { setF(d.form); setDirty(true); } },
+    signedAt: latest?.created_at, onRestore: d => { if (d.form) { setF(d.form); setDirty(true); setFromIntakeForm(false); } },
   });
   async function discardDraft() {
     if (!window.confirm("Discard your unsigned draft? The form goes back to the last signed exam.")) return;
@@ -93,8 +99,6 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
       toast("Draft discarded");
     } catch (e) { toast(errMsg(e)); }
   }
-  const intake = patient!.clinicalRecords.find(r => r.section === "INTAKE_FORM");
-
   const edit = (next: (e: Exam) => Exam) => { setF(next); setDirty(true); markDirty(); };
   const set = (k: Exclude<keyof Exam, "medicines">) => (v: string) => edit(e => ({ ...e, [k]: v }));
   const setMed = (i: number, k: keyof Med, v: string) => edit(e => {
@@ -108,6 +112,11 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
     const empty = !f.diagnosis.trim() && !f.observations.trim() && !f.medicines.some(m => m.name.trim());
     if (!empty && !window.confirm("Replace the diagnosis, observations and medicines below with the patient's intake answers?")) return;
     edit(e => ({ ...e, ...p }));
+  }
+
+  function clearIntake() {
+    setF(fromRecord(undefined));
+    setFromIntakeForm(false);
   }
 
   async function save() {
@@ -135,16 +144,16 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
     <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
       {!canWrite && <ViewOnly what="the initial exam" />}
       <DraftBanner draft={draft} signedBy={latest?.author_name} onDiscard={discardDraft} />
-      {/* No exam yet but the patient filled in the tablet form: point to it, so nobody types it in again. */}
-      {canWrite && intake && !latest && !dirty && (
+      {fromIntakeForm && intake && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-brand-soft px-5 py-4 text-sm text-ink">
-          <span className="min-w-0 flex-1">The patient filled in the intake form on the tablet ({fmtDateTime(intake.created_at)}). Their answers are on the Doctor page; you can copy them into this exam.</span>
-          <Button variant="primary" onClick={prefill}><Wand2 size={16} /> Fill from intake form</Button>
+          <Wand2 size={16} className="shrink-0 text-brand" />
+          <span className="min-w-0 flex-1">Filled in from the patient&apos;s intake form ({fmtDateTime(intake.created_at)}). Check and change anything below, then save the exam. Nothing is recorded until you save.</span>
+          <Button onClick={clearIntake}>Clear</Button>
         </div>
       )}
       <Card
         title={`Exam · ${fmtDate(new Date().toISOString().slice(0, 10))}`}
-        aside={canWrite && intake ? <Button onClick={prefill}><Wand2 size={16} /> Fill from intake form</Button> : undefined}
+        aside={canWrite && intake && !fromIntakeForm ? <Button onClick={prefill}><Wand2 size={16} /> Fill from intake form</Button> : undefined}
       >
         <Field label="Diagnosis">
           <Input value={f.diagnosis} onChange={e => set("diagnosis")(e.target.value)} placeholder="e.g. Pareza facialis" />

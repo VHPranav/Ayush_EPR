@@ -158,9 +158,42 @@ function ProblemsCard() {
   );
 }
 
+/** Splits a free-text answer into items: one per line, comma or semicolon. */
+const splitList = (text: string) => text.split(/\r?\n|,|;/).map(x => x.replace(/^[-•*\s]+/, "").trim()).filter(Boolean);
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Items already written elsewhere in the record (the intake form, the initial exam) that are not on this list yet,
+ * offered with one click each so nobody types them in again. Staff still decide: nothing is added on its own.
+ */
+function FromRecord({ source, items, onAdd }: { source: string; items: string[]; onAdd: (item: string) => Promise<boolean> }) {
+  const [busy, setBusy] = useState(false);
+  if (!items.length) return null;
+  async function add(list: string[]) {
+    setBusy(true);
+    try { for (const item of list) if (!(await onAdd(item))) break; } finally { setBusy(false); }
+  }
+  return (
+    <div className="mb-3 rounded-2xl bg-brand-soft px-4 py-3 text-sm text-ink">
+      <p className="mb-2">{source}. Not on the list yet; check with the patient, then add:</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {items.map(item => <Button key={item} disabled={busy} onClick={() => add([item])}>+ {item}</Button>)}
+        {items.length > 1 && <Button variant="primary" disabled={busy} onClick={() => add(items)}>Add all</Button>}
+      </div>
+    </div>
+  );
+}
+
 function AllergiesCard() {
   const { can } = useAuth();
+  const { patient } = usePatient();
   const { data, loading, error, post } = usePatientData<Allergy[]>("allergies");
+  // Allergies the patient wrote on the tablet intake form.
+  const intake = patient!.clinicalRecords.find(r => r.section === "INTAKE_FORM");
+  const answers = (intake?.payload ?? {}) as Record<string, string>;
+  const fromIntake = data && answers.allergiesAny === "YES"
+    ? splitList(answers.allergies ?? "").filter((x, i, all) => all.findIndex(y => sameName(x, y)) === i && !data.some(a => sameName(a.allergen, x)))
+    : [];
   const [allergen, setAllergen] = useState("");
   const [reaction, setReaction] = useState("");
   const [severity, setSeverity] = useState("");
@@ -171,6 +204,10 @@ function AllergiesCard() {
   }
   return (
     <Card title="Allergies / ADR">
+      {can("allergies.write") && intake && (
+        <FromRecord source={`From the patient's intake form (${fmtDate(intake.created_at)})`} items={fromIntake}
+          onAdd={item => post({ allergen: item }, `Allergy added: ${item}`)} />
+      )}
       {can("allergies.write") && (
       <Stack>
         <Grid cols={3}>
@@ -190,7 +227,13 @@ function AllergiesCard() {
 
 function ReconciliationCard() {
   const { can } = useAuth();
+  const { patient } = usePatient();
   const { data, loading, error, post } = usePatientData<MedRec[]>("medication-reconciliation");
+  // Medicines and supplements on the latest initial exam ("Existing medicines").
+  const exam = patient!.clinicalRecords.find(r => r.section === "INITIAL_EXAM");
+  const examMeds = ((exam?.payload as { medicines?: { kind?: string; name?: string }[] } | undefined)?.medicines ?? [])
+    .filter(m => m.kind !== "Therapy").map(m => (m.name ?? "").trim()).filter(Boolean);
+  const fromExam = data ? examMeds.filter((x, i, all) => all.findIndex(y => sameName(x, y)) === i && !data.some(m => sameName(m.medicine_name, x))) : [];
   const [f, setF] = useState({ medicineName: "", dose: "", route: "", frequency: "", source: "" });
   const bind = (k: keyof typeof f) => ({ value: f[k], onChange: (e: { target: { value: string } }) => setF(s => ({ ...s, [k]: e.target.value })) });
   async function save() {
@@ -198,6 +241,10 @@ function ReconciliationCard() {
   }
   return (
     <Card title="Medication Reconciliation">
+      {can("chart.write") && exam && (
+        <FromRecord source={`From the initial exam (${fmtDate(exam.created_at)})`} items={fromExam}
+          onAdd={item => post({ medicineName: item, source: `Initial exam ${fmtDate(exam.created_at)}` }, `Added: ${item}`)} />
+      )}
       {can("chart.write") && (
       <Stack>
         <Grid cols={4}>

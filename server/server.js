@@ -503,7 +503,7 @@ app.post('/api/cross-location-access/:patientId', auth, requirePerm('patients.vi
 });
 
 registerChartSafety({ app, pool, auth, audit });
-registerIntake({ app, pool, auth, audit, storageDir: STORAGE_DIR });
+registerIntake({ app, pool, auth, audit, storageDir: STORAGE_DIR, findPossibleDuplicates });
 registerWafloAdmin({app,pool,auth});
 registerWaflo({app,pool,auth});
 registerInvoices({ app, pool, auth, audit });
@@ -574,15 +574,11 @@ app.get('/api/patients', auth, requirePerm('patients.view'), async (req, res) =>
   res.json(rows);
 });
 
-// GET /api/patients/possible-duplicates?name=&dob=&phone=&email=  Checked before registering a new patient: existing
-// records with the same phone (in any format) or email, the same name with the same or a missing date of birth, or the
-// same surname and date of birth.
-app.get('/api/patients/possible-duplicates', auth, requirePerm('patients.register'), async (req, res) => {
-  const str = (v, n) => String(v ?? '').trim().slice(0, n);
-  const name = str(req.query.name, 200), phone = str(req.query.phone, 40), email = str(req.query.email, 200).toLowerCase();
-  const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.dob || '')) ? String(req.query.dob) : null;
-  if (!name && !phone && !email) return res.json([]);
-  const { rows } = await pool.query(
+/** Existing records that may be the same person: same phone (in any format) or email, the same name with the same or a
+ *  missing date of birth, or the same surname and date of birth. `excludeId` leaves out the record being checked.
+ *  Used before registering (below) and after a patient registers themselves on the intake tablet (intake.js). */
+async function findPossibleDuplicates(db, { name = '', dob = null, phone = '', email = '', excludeId = null }) {
+  const { rows } = await db.query(
     `WITH q AS (SELECT regexp_replace(lower($1), '\\s+', ' ', 'g') AS nname, $2::date AS dob,
                        integration_phone(NULLIF($3, ''), (SELECT default_country_code FROM integration_settings)) AS nphone,
                        NULLIF($4, '') AS email)
@@ -594,14 +590,23 @@ app.get('/api/patients/possible-duplicates', auth, requirePerm('patients.registe
                    WHEN q.nname<>'' AND substring(lower(btrim(p.name)) from '[^\\s]+$')=substring(q.nname from '[^ ]+$') THEN 'same surname' END,
               CASE WHEN q.dob IS NOT NULL AND p.dob=q.dob THEN 'same date of birth' END], NULL) AS reasons
        FROM patients p, q
-      WHERE p.archived_at IS NULL AND (
+      WHERE p.archived_at IS NULL AND ($5::uuid IS NULL OR p.patient_id<>$5) AND (
             (q.nphone IS NOT NULL AND p.phone_normalized=q.nphone)
          OR (q.email IS NOT NULL AND lower(btrim(p.email))=q.email)
          OR (q.nname<>'' AND regexp_replace(lower(btrim(p.name)), '\\s+', ' ', 'g')=q.nname AND (q.dob IS NULL OR p.dob IS NULL OR p.dob=q.dob))
          OR (q.dob IS NOT NULL AND p.dob=q.dob AND q.nname<>'' AND substring(lower(btrim(p.name)) from '[^\\s]+$')=substring(q.nname from '[^ ]+$')))
       ORDER BY p.registered_at DESC LIMIT 5`,
-    [name, dob, phone, email]);
-  res.json(rows);
+    [name, dob, phone, email, excludeId]);
+  return rows;
+}
+
+// GET /api/patients/possible-duplicates?name=&dob=&phone=&email=  Checked before registering a new patient.
+app.get('/api/patients/possible-duplicates', auth, requirePerm('patients.register'), async (req, res) => {
+  const str = (v, n) => String(v ?? '').trim().slice(0, n);
+  const name = str(req.query.name, 200), phone = str(req.query.phone, 40), email = str(req.query.email, 200).toLowerCase();
+  const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.dob || '')) ? String(req.query.dob) : null;
+  if (!name && !phone && !email) return res.json([]);
+  res.json(await findPossibleDuplicates(pool, { name, dob, phone, email }));
 });
 
 app.get('/api/patients/:id', auth, requirePerm('patients.view'), async (req, res) => {

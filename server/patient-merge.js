@@ -23,6 +23,7 @@ const LABELS = {
   care_plans: 'Care plans', exam_results: 'Exam results', medication_reconciliation: 'Medication reconciliation',
   medication_administration: 'Medication given', patient_contacts: 'Contacts', patient_privacy: 'Privacy preferences', portal_links: 'Portal links',
   programme_reviews: 'Programme reviews', deposit_entries: 'Deposits', refund_requests: 'Refund requests',
+  duplicate_flags: 'Duplicate warnings', clinical_drafts: 'Unsigned drafts',
 };
 
 /** Every table with a patient_id that references patients, read from the database so new modules are always included. */
@@ -138,6 +139,9 @@ export function registerPatientMerge({ app, pool, auth, audit }) {
 
     // Allows the append-only clinical tables to change patient_id (and nothing else) in this transaction only.
     await c.query("SELECT set_config('ayush.patient_merge', 'on', true), set_config('ayush.user_id', $1, true)", [req.auth.user_id]);
+    // A possible-duplicate warning on either record is settled by the merge.
+    await c.query("UPDATE duplicate_flags SET resolved_at=now(), resolved_by=$2, resolution='MERGED' WHERE patient_id = ANY($1) AND resolved_at IS NULL",
+      [[keep.patient_id, dup.patient_id], req.auth.user_id]);
 
     // Portal links sent for the duplicate stop working; the patient can be sent a new link for the kept record.
     const revokedLinks = (await c.query('UPDATE portal_links SET revoked_at=now(), revoked_by=$2 WHERE patient_id=$1 AND revoked_at IS NULL', [dup.patient_id, req.auth.user_id])).rowCount;
@@ -189,5 +193,30 @@ export function registerPatientMerge({ app, pool, auth, audit }) {
       [m.merge_id, req.auth.user_id])).rows[0];
     await audit(req, 'CANCEL_PATIENT_MERGE', 'patient_merges', m.merge_id, m.keep_id, { keepUhid: m.keep_uhid, duplicateUhid: m.duplicate_uhid });
     res.json(r);
+  }));
+
+  // Possible duplicates found after registration (migration 046; today: patients who registered on the intake tablet).
+  // GET /api/duplicate-flags[?patientId=]  Open warnings, newest first; the matched records still active are listed.
+  app.get('/api/duplicate-flags', auth, requirePerm('patients.view'), async (req, res) => {
+    const patientId = isUuid(req.query.patientId) ? req.query.patientId : null;
+    const { rows } = await pool.query(
+      `SELECT f.flag_id, f.patient_id, p.uhid, p.name, f.source, f.created_at, f.matches
+         FROM duplicate_flags f JOIN patients p ON p.patient_id=f.patient_id
+        WHERE f.resolved_at IS NULL AND p.archived_at IS NULL AND ($1::uuid IS NULL OR f.patient_id=$1)
+        ORDER BY f.created_at DESC LIMIT 50`, [patientId]);
+    const ids = [...new Set(rows.flatMap(r => r.matches.map(m => m.patient_id)))];
+    const active = new Set(ids.length ? (await pool.query('SELECT patient_id FROM patients WHERE patient_id = ANY($1) AND archived_at IS NULL', [ids])).rows.map(r => r.patient_id) : []);
+    res.json(rows.map(r => ({ ...r, matches: r.matches.filter(m => active.has(m.patient_id)) })));
+  });
+
+  // POST /api/duplicate-flags/:id/not-duplicate { note? }  Staff checked: a different person. The warning goes.
+  app.post('/api/duplicate-flags/:id/not-duplicate', auth, requirePerm('patients.merge'), transactional(pool, async (req, res, c) => {
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Warning not found' });
+    const f = (await c.query(
+      `UPDATE duplicate_flags SET resolved_at=now(), resolved_by=$2, resolution='NOT_DUPLICATE'
+        WHERE flag_id=$1 AND resolved_at IS NULL RETURNING *`, [req.params.id, req.auth.user_id])).rows[0];
+    if (!f) return res.status(404).json({ error: 'This warning has already been settled' });
+    await audit(req, 'DISMISS_POSSIBLE_DUPLICATE', 'duplicate_flags', f.flag_id, f.patient_id, { note: note(req.body?.note) });
+    res.json(f);
   }));
 }

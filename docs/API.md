@@ -1,6 +1,6 @@
 # API reference
 
-_Generated 2026-12-15 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-16 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 All endpoints are under `/api` and take and return JSON. Sign in with `POST /api/auth/login` and send the returned token as `Authorization: Bearer <token>`.
 
@@ -120,6 +120,13 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | GET | `/api/drafts/mine` | `clinical.write` | GET /api/drafts/mine: the signed-in user's unsigned drafts on every patient, newest first (dashboard). |
+
+## duplicate-flags
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/duplicate-flags` | `patients.view` | Possible duplicates found after registration (migration 046; today: patients who registered on the intake tablet). GET /api/duplicate-flags[?patientId=]  Open warnings, newest first; the matched records still active are listed. |
+| POST | `/api/duplicate-flags/:id/not-duplicate` | `patients.merge` | POST /api/duplicate-flags/:id/not-duplicate { note? }  Staff checked: a different person. The warning goes. |
 
 ## exam-templates
 
@@ -298,7 +305,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | POST | `/api/patients/:id/treatment-sessions` | `sessions.write` |  |
 | GET | `/api/patients/export` | `users.manage` | GET /api/patients/export  -> CSV (UTF-8 with BOM so Excel shows č, ć, đ, š, ž), the same columns the import reads. |
 | POST | `/api/patients/import` | `users.manage` | POST /api/patients/import  { rows: [{ uhid?, name, dob?, sex?, phone?, … }], dryRun?: boolean, skipDuplicates?: boolean } dryRun checks the rows and changes nothing; otherwise every row without an error is imported in one transaction. |
-| GET | `/api/patients/possible-duplicates` | `patients.register` | GET /api/patients/possible-duplicates?name=&dob=&phone=&email=  Checked before registering a new patient: existing records with the same phone (in any format) or email, the same name with the same or a missing date of birth, or the same surname and date of birth. |
+| GET | `/api/patients/possible-duplicates` | `patients.register` | GET /api/patients/possible-duplicates?name=&dob=&phone=&email=  Checked before registering a new patient. |
 
 ## pharmacy
 

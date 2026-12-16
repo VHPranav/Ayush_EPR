@@ -16,6 +16,7 @@ import { usePatientData } from "@/lib/use-patient-data";
 import { INV_STATUS } from "@/lib/investigations";
 import type { ClinicalRecord, DispensingHistory, Investigation, Prescription, TreatmentSession } from "@/lib/types";
 import { DispensedLine, dispensingGroups } from "@/components/dispensing-history";
+import { PatientJourney } from "@/components/patient-journey";
 import { Card, Empty, PageHead, Pill, RequirePatient } from "@/components/ui";
 
 export default function RecordPage() {
@@ -84,6 +85,7 @@ function Record() {
 
   return (
     <>
+      <PatientJourney patient={patient!} sessions={sessions.data ?? null} />
       <ExamSection r={exam} />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">

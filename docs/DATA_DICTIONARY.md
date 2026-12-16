@@ -1,6 +1,6 @@
 # Data dictionary
 
-_Generated 2026-12-15 from the database schema (migrations applied) by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-16 from the database schema (migrations applied) by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown in the clinic time zone); dates are calendar dates; money is `numeric(12,2)` in the clinic currency. PK = primary key, → = references.
 
@@ -12,7 +12,7 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 - [`appointments`](#appointments): Booked visits per patient, location and doctor; series_id groups bookings made with repeat.
 - [`assessment_scales`](#assessment_scales): Scored scales used to track progress (pain, sleep, WHO-5…), with ranges.
 - [`audit_log`](#audit_log): Append-only log of who read or changed what, when and from where.
-- [`backup_log`](#backup_log): 
+- [`backup_log`](#backup_log): Backups taken or checked, and restore drills (System health).
 - [`billing_accounts`](#billing_accounts): Invoices: number/series, status, totals, location.
 - [`billing_items`](#billing_items): Lines of an invoice.
 - [`calendar_blocks`](#calendar_blocks): Staff time on the calendar that is not a patient visit (meeting, lunch) for one doctor/therapist or the whole clinic; it blocks bookings and online slots.
@@ -30,6 +30,7 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 - [`doctor_hours`](#doctor_hours): Weekly working hours per doctor.
 - [`doctor_leave`](#doctor_leave): Leave and absences of doctors.
 - [`documents`](#documents): Uploaded patient files (metadata; files are in document storage).
+- [`duplicate_flags`](#duplicate_flags): Possible duplicate patients found after registration (intake tablet), until merged or marked not a duplicate.
 - [`encounters`](#encounters): Visits (OPD/IPD) that clinical entries attach to.
 - [`enquiries`](#enquiries): Enquiries and leads before registration.
 - [`exam_results`](#exam_results): Results of examination templates.
@@ -205,7 +206,7 @@ Append-only log of who read or changed what, when and from where.
 
 ### backup_log
 
-
+Backups taken or checked, and restore drills (System health).
 
 | Column | Type | Null | Default | Key |
 |---|---|---|---|---|
@@ -524,6 +525,21 @@ Uploaded patient files (metadata; files are in document storage).
 | uploaded_at | timestamp with time zone |  | now() |  |
 | title | text | yes |  |  |
 | report_date | date | yes |  |  |
+
+### duplicate_flags
+
+Possible duplicate patients found after registration (intake tablet), until merged or marked not a duplicate.
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| flag_id | uuid |  | gen_random_uuid() | PK |
+| patient_id | uuid |  |  | → patients.patient_id |
+| matches | jsonb |  |  |  |
+| source | text |  |  |  |
+| created_at | timestamp with time zone |  | now() |  |
+| resolved_at | timestamp with time zone | yes |  |  |
+| resolved_by | uuid | yes |  | → users.user_id |
+| resolution | text | yes |  |  |
 
 ### encounters
 

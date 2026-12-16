@@ -107,6 +107,7 @@ const TABLES = {
   schema_migrations: 'Applied database migrations and checksums.', sessions: 'Staff sign-in sessions (location, expiry).', suppliers: 'Suppliers of medicines and products.',
   system_errors: 'Error log for monitoring (server failures and browser errors), kept 90 days.', treatment_location_prices: 'Treatment prices that differ at a location.',
   treatment_master: 'Treatments and therapies with standard prices.', treatment_rooms: 'Therapy rooms.', treatment_sessions: 'Therapy sessions given.',
+  backup_log: 'Backups taken or checked, and restore drills (System health).', duplicate_flags: 'Possible duplicate patients found after registration (intake tablet), until merged or marked not a duplicate.',
   uhid_year_sequence: 'Older patient-number counter.', user_locations: 'Which locations a user works at.', user_roles: 'Roles of each user.', users: 'Staff accounts.',
 };
 

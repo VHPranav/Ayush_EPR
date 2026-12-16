@@ -2,7 +2,7 @@
 // Duplicate patients: find records that look like the same person, ask for a merge with a reason, and (a second,
 // senior person) approve it. On approval everything linked to the duplicate moves to the kept record; the duplicate is
 // archived, never deleted, and its patient number still opens the kept record.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeftRight } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -208,6 +208,16 @@ export default function PatientMergePage() {
   const [decide, setDecide] = useState<{ req: MergeRequest; mode: "approve" | "reject" } | null>(null);
 
   function reloadAll() { candidates.reload(); open.reload(); all.reload(); }
+
+  // Opened from a possible-duplicate warning (?a=existing&b=new): compare the two records straight away.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const x = q.get("a"), y = q.get("b");
+    const uuid = /^[0-9a-f-]{36}$/i;
+    if (!(x && y && x !== y && uuid.test(x) && uuid.test(y))) return;
+    const t = setTimeout(() => setPair([x, y]), 0);
+    return () => clearTimeout(t);
+  }, []);
 
   async function cancel(r: MergeRequest) {
     if (!window.confirm(`Cancel the request to merge ${r.duplicate_uhid} into ${r.keep_uhid}?`)) return;

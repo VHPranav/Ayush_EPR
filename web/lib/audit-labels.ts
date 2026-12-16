@@ -15,7 +15,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   CREATE_MEDICATION_ADMINISTRATION: "Recorded medication administration", CREATE_CONTACT: "Recorded patient contact",
   ISSUE_PRESCRIPTION: "Issued prescription", DISPENSE_PRESCRIPTION: "Dispensed prescription",
   UPLOAD_DOCUMENT: "Uploaded document", DOWNLOAD_DOCUMENT: "Downloaded document", VIEW_DOCUMENT: "Viewed document",
-  UPDATE_PATIENT_FROM_INTAKE: "Filled details from intake form", VERIFY_PASSWORD_FAILURE: "Wrong password at tablet unlock",
+  UPDATE_PATIENT_FROM_INTAKE: "Filled details from intake form", FLAG_POSSIBLE_DUPLICATE: "Possible duplicate found", DISMISS_POSSIBLE_DUPLICATE: "Marked not a duplicate", VERIFY_PASSWORD_FAILURE: "Wrong password at tablet unlock",
   CREATE_APPOINTMENT: "Booked appointment", UPDATE_APPOINTMENT: "Changed appointment",
   RESCHEDULE_APPOINTMENT: "Rescheduled appointment", DELETE_APPOINTMENT: "Deleted appointment",
   CREATE_DEPARTMENT: "Added department", UPDATE_DEPARTMENT: "Changed department", CLOSE_DEPARTMENT: "Closed department", SET_USER_DEPARTMENTS: "Changed staff departments",

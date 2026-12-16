@@ -794,6 +794,85 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const log = (await call('GET', '/api/audit?action=PREVIEW_CLINICAL_DOCUMENT')).body;
       assert.ok(log.some(e => e.details?.kind === 'CLINICAL_ASSESSMENT'), 'preview audit entry was rolled back');
     });
+    await t.test('one patient journey: registration to discharge, each step seeing the one before', async () => {
+      const ok = (r, status = 201) => { assert.equal(r.status, status, JSON.stringify(r.body)); return r.body; };
+      // 1. Registration and booking.
+      const p = ok(await call('POST', '/api/patients', { name: 'Journey Test Patient', phone: '+382 67 321 654' })).patient_id;
+      const at = new Date(Date.now() + 60 * 60e3);
+      at.setUTCSeconds(0, 0);
+      const booked = ok(await call('POST', `/api/patients/${p}/appointments`, { appointmentAt: at.toISOString(), durationMinutes: 30, type: 'CONSULTATION', reason: 'Back pain', confirmClash: true }));
+      const appt = booked.appointment_id;
+      assert.ok(appt);
+      // 2. Waiting room: expected, checked in, called in.
+      const day = `/api/queue?from=${encodeURIComponent(new Date(Date.now() - 12 * 36e5).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 24 * 36e5).toISOString())}`;
+      const inQueue = async () => ok(await call('GET', day), 200).appointments.find(a => a.appointment_id === appt);
+      assert.equal((await inQueue()).status, 'SCHEDULED');
+      ok(await call('PUT', `/api/appointments/${appt}`, { status: 'CHECKED_IN' }), 200);
+      const waiting = await inQueue();
+      assert.equal(waiting.status, 'CHECKED_IN');
+      assert.ok(waiting.checked_in_at, 'check-in time is kept');
+      ok(await call('PUT', `/api/appointments/${appt}`, { status: 'IN_CONSULTATION' }), 200);
+      assert.ok((await inQueue()).consultation_started_at, 'consultation start is kept');
+      // 3. Consultation: exam and assessment.
+      ok(await call('POST', `/api/patients/${p}/clinical-records`, { section: 'INITIAL_EXAM', payload: { diagnosis: 'Lumbago', observations: 'Low back pain', medicines: [] } }));
+      ok(await call('POST', `/api/patients/${p}/clinical-records`, { section: 'INTEGRATED_CLINICAL_ASSESSMENT', payload: { chiefComplaints: 'Low back pain', diagnosis: 'Lumbago' } }));
+      // 4. Prescription (medicine and treatment) and treatment plan.
+      const rx = ok(await call('POST', `/api/patients/${p}/prescriptions`, {
+        medicines: [{ name: 'Journey medicine', form: 'POWDER', dose: '3 g', frequency: 'Twice daily' }],
+        treatments: [{ name: 'Journey therapy', frequency: 'Daily', duration: '3 days' }] }));
+      ok(await call('POST', `/api/patients/${p}/clinical-records`, { section: 'TREATMENT_PLAN', payload: { basedOn: 'Lumbago', panchakarma: 'Journey therapy daily', goals: 'Less pain' } }));
+      // 5. Scheduling and delivery of a session from the prescribed treatment.
+      let rec = ok(await call('GET', `/api/patients/${p}`), 200);
+      const rxRow = rec.prescriptions.find(r => r.prescription_id === rx.prescription_id);
+      const treatmentLine = (rxRow.treatments ?? rxRow.prescription_treatments ?? [])[0];
+      assert.ok(treatmentLine?.row_id, 'the prescribed treatment is on the record: ' + JSON.stringify(rxRow).slice(0, 300));
+      const today = new Date().toISOString().slice(0, 10);
+      const session = ok(await call('POST', `/api/patients/${p}/treatment-sessions`, { status: 'PLANNED', sessionDate: today, prescriptionTreatmentId: treatmentLine.row_id }));
+      ok(await call('PATCH', `/api/treatment-sessions/${session.id}`, { status: 'COMPLETED', procedureNotes: 'Journey therapy given' }), 200);
+      // 6. Pharmacy: validate and dispense.
+      const batch = ok(await call('POST', '/api/pharmacy/stock', { medicineName: 'Journey medicine', form: 'POWDER', quantity: 50, unit: 'g', batchNo: 'JRN-1' }));
+      ok(await call('POST', `/api/prescriptions/${rx.prescription_id}/review`, { decision: 'VALIDATED' }), 200);
+      const line = (rxRow.medicines ?? rxRow.prescription_medicines ?? [])[0];
+      ok(await call('POST', `/api/prescriptions/${rx.prescription_id}/dispense`, { items: [{ prescriptionMedicineId: line.row_id, stockId: batch.stock_id, quantity: 6 }] }), 200);
+      // 7. Billing: invoice and full payment.
+      const invoice = ok(await call('POST', `/api/patients/${p}/billing`, { items: [{ description: 'Consultation', quantity: 1, unitPrice: 60 }, { description: 'Journey therapy', quantity: 1, unitPrice: 45 }] }));
+      const paid = ok(await call('POST', `/api/billing/${invoice.id}/payments`, { amount: invoice.total ?? 105, method: 'CASH' }));
+      assert.equal(paid.status, 'PAID');
+      // 8. The visit ends, then discharge.
+      ok(await call('PUT', `/api/appointments/${appt}`, { status: 'COMPLETED' }), 200);
+      ok(await call('POST', `/api/patients/${p}/discharge`, { admissionSummary: 'Back pain', treatmentCourse: 'Journey therapy', conditionAtDischarge: 'Improved', followupPlan: 'Review in 4 weeks' }));
+      // The record holds every step.
+      rec = ok(await call('GET', `/api/patients/${p}`), 200);
+      const sections = rec.clinicalRecords.map(r => r.section);
+      for (const s of ['INITIAL_EXAM', 'INTEGRATED_CLINICAL_ASSESSMENT', 'TREATMENT_PLAN']) assert.ok(sections.includes(s), s);
+      assert.equal(rec.prescriptions.find(r => r.prescription_id === rx.prescription_id).status, 'DISPENSED');
+      assert.equal(rec.appointments.find(a => a.appointment_id === appt).status, 'COMPLETED');
+      const sessions = ok(await call('GET', `/api/patients/${p}/treatment-sessions`), 200);
+      assert.ok(sessions.some(s => s.id === session.id && s.status === 'COMPLETED'));
+      const history = ok(await call('GET', `/api/patients/${p}/dispensing`), 200);
+      assert.ok(JSON.stringify(history).includes('JRN-1'), 'dispensing history shows the batch');
+      assert.equal(ok(await call('GET', `/api/patients/${p}/discharge`), 200).length, 1);
+    });
+    await t.test('a new patient from the intake tablet who may already be registered is flagged for staff', async () => {
+      const sig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      const existing = (await call('POST', '/api/patients', { name: 'Test Dup Person', phone: '+382 67 555 123' })).body;
+      const intake = await call('POST', '/api/intake-forms', { answers: { name: 'Test Dup Person', phone: '+382 67 555 123', email: 'test.dup.new@example.com' }, signature: sig });
+      assert.equal(intake.status, 201, JSON.stringify(intake.body));
+      let flags = (await call('GET', `/api/duplicate-flags?patientId=${intake.body.patientId}`)).body;
+      assert.equal(flags.length, 1);
+      assert.deepEqual(flags[0].matches.map(m => m.patient_id), [existing.patient_id]);
+      assert.ok(flags[0].matches[0].reasons.includes('same phone'));
+      // A different person: no warning.
+      const other = await call('POST', '/api/intake-forms', { answers: { name: 'Test Unique Person', phone: '+382 67 999 000', email: 'test.unique@example.com' }, signature: sig });
+      assert.equal((await call('GET', `/api/duplicate-flags?patientId=${other.body.patientId}`)).body.length, 0);
+      // Staff settle it once; the second time is refused.
+      assert.equal((await call('POST', `/api/duplicate-flags/${flags[0].flag_id}/not-duplicate`, {})).status, 200);
+      assert.equal((await call('POST', `/api/duplicate-flags/${flags[0].flag_id}/not-duplicate`, {})).status, 404);
+      flags = (await call('GET', `/api/duplicate-flags?patientId=${intake.body.patientId}`)).body;
+      assert.equal(flags.length, 0);
+      const log = (await call('GET', '/api/audit')).body.map(e => e.action);
+      assert.ok(log.includes('FLAG_POSSIBLE_DUPLICATE') && log.includes('DISMISS_POSSIBLE_DUPLICATE'));
+    });
     await t.test('the backup log drives Last backup and the overdue policy', async () => {
       const before = (await call('GET', '/api/system/health')).body.backups;
       assert.equal(before.source, 'log');

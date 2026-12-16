@@ -11,14 +11,61 @@ import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { clock, minutesSince, useNow, useQueue } from "@/lib/queue";
 import { useToast } from "@/lib/toast";
-import type { QueueEntry } from "@/lib/types";
-import { Avatar, Button, Card, Empty, PageHead, Pill, Select, StatCard, Table, Td } from "@/components/ui";
+import type { InvoiceRow, Patient, Prescription, QueueEntry } from "@/lib/types";
+import { useFetch } from "@/lib/use-fetch";
+import { Avatar, Button, Card, Empty, Modal, PageHead, Pill, Select, StatCard, Table, Td } from "@/components/ui";
 
 const titleCase = (v: string) => v.charAt(0).toUpperCase() + v.slice(1).toLowerCase();
 type Lane = "expected" | "waiting" | "consulting";
 
 /** Waiting time colour: fine, getting long (20+ min), too long (40+ min). */
 const waitTone = (m: number | null) => (m === null ? "gray" : m >= 40 ? "red" : m >= 20 ? "amber" : "green");
+
+/** After a visit: what is still open for the patient, each with a button to the page where it is done. */
+function NextSteps({ visit, onClose, onOpen }: { visit: QueueEntry | null; onClose: () => void; onOpen: (patientId: string, page: string) => void }) {
+  const { can } = useAuth();
+  const id = visit?.patient_id ?? null;
+  const rec = useFetch<Patient>(id ? `/api/patients/${id}` : null);
+  const bills = useFetch<{ accounts: (InvoiceRow & { account_date: string; paid: number; refunded: number })[] }>(id && can("billing.read") ? `/api/patients/${id}/billing` : null);
+  const now = useNow();
+  const today = now === null ? "" : new Date(now).toLocaleDateString("en-CA");
+  const p = rec.data;
+  const steps: { text: string; done: boolean; action?: [string, string] }[] = [];
+  if (p) {
+    const waiting = (p.prescriptions as Prescription[] ?? []).filter(r => r.status === "ISSUED" && (r.medicines?.length ?? 0) > 0);
+    steps.push(waiting.length
+      ? { text: `${waiting.length} prescription${waiting.length === 1 ? "" : "s"} waiting at the pharmacy`, done: false, action: ["Open prescription", "/prescription"] }
+      : { text: "No prescription waiting at the pharmacy", done: true });
+    if (can("billing.read") && bills.data) {
+      const live = bills.data.accounts.filter(b => b.status !== "VOID");
+      const todays = live.filter(b => String(b.account_date).slice(0, 10) === today);
+      const unpaid = live.filter(b => b.status === "OPEN");
+      if (!todays.length) steps.push({ text: "No invoice for today's visit", done: false, action: ["Create invoice", "/billing"] });
+      else if (unpaid.length) steps.push({ text: `${unpaid.length} invoice${unpaid.length === 1 ? "" : "s"} not paid in full`, done: false, action: ["Take payment", "/billing"] });
+      else steps.push({ text: "Today's invoice is paid", done: true });
+    }
+    const next = ((p.appointments ?? []) as { status: string; appointment_at: string }[]).filter(a => a.status === "SCHEDULED" && new Date(a.appointment_at).getTime() > (now ?? 0));
+    steps.push(next.length
+      ? { text: `Next appointment ${new Date(next[next.length - 1].appointment_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}`, done: true }
+      : { text: "No next appointment booked", done: false, action: ["Book", "/appointments"] });
+  }
+  return (
+    <Modal open={!!visit} onClose={onClose} title={`Visit completed: ${visit?.name ?? ""}`} description="Still to do for this patient before they leave."
+      footer={<Button onClick={onClose}>Done</Button>}>
+      {rec.error ? <Empty>Could not load: {rec.error}</Empty> : !p ? <Empty>Loading…</Empty> : (
+        <ul className="m-0 list-none space-y-2 p-0">
+          {steps.map(s => (
+            <li key={s.text} className="flex items-center gap-3 rounded-xl border border-line px-3.5 py-2.5 text-sm">
+              <Pill tone={s.done ? "green" : "amber"}>{s.done ? "Done" : "To do"}</Pill>
+              <span className="min-w-0 flex-1 text-ink">{s.text}</span>
+              {s.action && <Button className="px-3 py-1.5" onClick={() => { onClose(); onOpen(visit!.patient_id, s.action![1]); }}>{s.action[0]}</Button>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Modal>
+  );
+}
 
 export default function QueuePage() {
   const toast = useToast();
@@ -30,6 +77,8 @@ export default function QueuePage() {
   const now = useNow();
   const [doctor, setDoctor] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  // The visit just completed: what is still to do for the patient (pharmacy, invoice, next appointment).
+  const [finished, setFinished] = useState<QueueEntry | null>(null);
 
   const doctors = useMemo(() => {
     const m = new Map<string, string>();
@@ -47,15 +96,27 @@ export default function QueuePage() {
       await api(`/api/appointments/${a.appointment_id}`, { method: "PUT", body: { status } });
       toast(message);
       reload();
+      return true;
     } catch (e) {
       toast(errMsg(e));
+      return false;
     } finally {
       setBusy(null);
     }
   }
 
-  async function openPatient(id: string) {
-    try { await open(id); router.push(patientHome(can)); } catch (e) { toast(errMsg(e)); }
+  /** Calls the patient in; a clinician goes straight to their Doctor page, so the right patient is open. */
+  async function callIn(a: QueueEntry) {
+    if (!(await setStatus(a, "IN_CONSULTATION", `${a.name} called in`))) return;
+    if (can("clinical.write")) await openPatient(a.patient_id, "/doctor");
+  }
+
+  async function complete(a: QueueEntry) {
+    if (await setStatus(a, "COMPLETED", "Visit completed")) setFinished(a);
+  }
+
+  async function openPatient(id: string, page?: string) {
+    try { await open(id); router.push(page ?? patientHome(can)); } catch (e) { toast(errMsg(e)); }
   }
 
   function actions(a: QueueEntry, lane: Lane) {
@@ -66,11 +127,11 @@ export default function QueuePage() {
       <Button disabled={off} onClick={() => window.confirm(`Record ${a.name} as not attended?`) && setStatus(a, "NO_SHOW", "Recorded as no-show")}>No-show</Button>
     </>;
     if (lane === "waiting") return <>
-      <Button variant="primary" disabled={off} onClick={() => setStatus(a, "IN_CONSULTATION", `${a.name} called in`)}>Call in</Button>
+      <Button variant="primary" disabled={off} onClick={() => callIn(a)}>Call in</Button>
       <Button disabled={off} onClick={() => setStatus(a, "SCHEDULED", "Check-in undone")}>Undo</Button>
     </>;
     return <>
-      <Button variant="primary" disabled={off} onClick={() => setStatus(a, "COMPLETED", "Visit completed")}>Complete</Button>
+      <Button variant="primary" disabled={off} onClick={() => complete(a)}>Complete</Button>
       <Button disabled={off} onClick={() => setStatus(a, "CHECKED_IN", "Back in the waiting room")}>Back to waiting</Button>
     </>;
   }
@@ -115,6 +176,7 @@ export default function QueuePage() {
 
   return (
     <>
+      <NextSteps visit={finished} onClose={() => setFinished(null)} onOpen={(id, page) => openPatient(id, page)} />
       <PageHead title="Waiting room"
         subtitle="Today's patients at this location. Check patients in when they arrive, call them in when the doctor is ready, and complete the visit. The list refreshes by itself."
         actions={

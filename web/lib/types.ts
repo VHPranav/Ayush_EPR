@@ -375,6 +375,11 @@ export interface DepositEntry {
 }
 export interface PatientDeposits { balance: number; pendingReturns: number; entries: DepositEntry[] }
 /** Money to be paid back (a refund on an invoice or a deposit return), waiting for or decided by a second person. */
+/** A possible duplicate found after registration (e.g. a patient who registered on the intake tablet). */
+export interface DuplicateFlag {
+  flag_id: string; patient_id: string; uhid: string; name: string; source: string; created_at: string;
+  matches: { patient_id: string; uhid: string; name: string; reasons: string[] }[];
+}
 export interface RefundRequest {
   request_id: string; kind: "INVOICE_REFUND" | "DEPOSIT_RETURN"; account_id: string | null; invoice_number: string | null; patient_id: string; patient_name: string; uhid: string;
   amount: number | string; method: PayMethod; reference: string | null; reason: string; status: "REQUESTED" | "APPROVED" | "REJECTED" | "CANCELLED";

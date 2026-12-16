@@ -11,7 +11,8 @@ import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { roleLabel } from "@/lib/roles";
 import { useToast } from "@/lib/toast";
-import type { RefundRequest } from "@/lib/types";
+import type { DuplicateFlag, RefundRequest } from "@/lib/types";
+import { dismissDuplicate, mergeHref } from "@/components/duplicate-alert";
 import type { AuditEntry, ActiveAlert, DailyReceipts, PayMethod, DueReview, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, ScheduledSession, StockItem } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 import { useQueue } from "@/lib/queue";
@@ -176,6 +177,7 @@ export default function DashboardPage() {
   // Refunds and deposit returns waiting for a second person: shown to whoever can approve them.
   const refunds = useFetch<RefundRequest[]>(can("billing.refund") && can("billing.read") ? "/api/refund-requests?status=REQUESTED" : null);
   const drafts = useFetch<MyDraft[]>(can("clinical.write") ? "/api/drafts/mine" : null);
+  const duplicates = useFetch<DuplicateFlag[]>(can("patients.merge") ? "/api/duplicate-flags" : null);
   const waiting = useQueue(showAppts);
 
   const series = useMemo(() => (stats.data ? monthlySeries(stats.data.months, range) : null), [stats.data, range]);
@@ -477,6 +479,28 @@ export default function DashboardPage() {
     </Card>
   );
 
+  // Patients who registered themselves on the intake tablet and may already have a record.
+  const dupFlags = (duplicates.data ?? []).filter(f => f.matches.length);
+  const duplicatePanel = dupFlags.length > 0 && (
+    <Card title={`Possible duplicate patients · ${dupFlags.length}`} bodyClass="p-0"
+      aside={<Link href="/patient-merge" className="text-sm font-semibold text-brand hover:underline">Open duplicate patients</Link>}>
+      <ul className="m-0 list-none divide-y divide-line p-0">
+        {dupFlags.slice(0, 8).map(f => (
+          <li key={f.flag_id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+            <Avatar name={f.name} size={34} />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold text-ink">{f.name} <span className="font-normal text-muted">{f.uhid} · {f.source}, {fmtDateTime(f.created_at)}</span></div>
+              <div className="truncate text-xs text-muted">may be {f.matches.map(m => `${m.name} (${m.uhid}: ${m.reasons.join(", ")})`).join("; ")}</div>
+            </div>
+            <Link href={mergeHref(f.matches[0].patient_id, f.patient_id)}><Button className="px-3 py-1.5">Compare</Button></Link>
+            <Button className="px-3 py-1.5" onClick={async () => { if (await dismissDuplicate(f, toast)) duplicates.reload(); }}>Not a duplicate</Button>
+          </li>
+        ))}
+        {dupFlags.length > 8 && <li className="px-5 py-2.5 text-sm text-muted">and {dupFlags.length - 8} more</li>}
+      </ul>
+    </Card>
+  );
+
   // Prescriptions waiting at the pharmacy, oldest first, for whoever dispenses (the Dispensing page's list).
   const rxPanel = dispenser && (
     <Card title={`Prescriptions awaiting dispensing${queue.data ? ` · ${queue.data.length}` : ""}`} bodyClass="p-0"
@@ -644,6 +668,7 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {duplicatePanel}
       {refundPanel}
       {rxPanel}
 
