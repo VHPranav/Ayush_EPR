@@ -62,7 +62,7 @@ function Documents() {
   return (
     <>
       {can("documents.write") && <UploadCard onUploaded={reload} />}
-      <ClinicalDocumentsCard onSaved={reload} />
+      <ClinicalDocumentsCard onSaved={reload} showOthers />
       <Card title="Reports" aside={data?.length ? <Pill tone="gray">{data.length}</Pill> : undefined}>
         {types.length > 1 && (
           <div className="mb-4 flex flex-wrap gap-2">

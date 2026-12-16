@@ -293,6 +293,31 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal(Number(free.body.total), 0);
       assert.equal((await call('POST', `/api/patients/${a}/billing`, { items: [{ description: 'Consult', quantity: 1, unitPrice: 5 }], discount: 6 })).status, 400);
     });
+    await t.test('invoice discounts need a reason and a whole-invoice discount is spread over the lines before PDV', async () => {
+      const items = [{ description: 'Disc consult', quantity: 1, unitPrice: 60, vatRate: 21 }, { description: 'Disc therapy', quantity: 2, unitPrice: 45, discountPct: 10, vatRate: 21 },
+        { description: 'Disc powder', quantity: 1, unitPrice: 20, vatRate: 7 }];
+      const route = `/api/patients/${a}/billing`;
+      assert.equal((await call('POST', route, { items })).status, 400); // a line discount without a reason
+      assert.equal((await call('POST', route, { items, invoiceDiscount: { type: 'PCT', value: 101 }, discountReason: 'x' })).status, 400);
+      assert.equal((await call('POST', route, { items, invoiceDiscount: { type: 'AMOUNT', value: 162 }, discountReason: 'x' })).status, 400);
+      const inv = await call('POST', route, { items, invoiceDiscount: { type: 'AMOUNT', value: 20 }, discountReason: 'Programme package' });
+      assert.equal(inv.status, 201);
+      assert.equal(Number(inv.body.discount), 29); // 9 on the therapy line + 20 on the whole invoice
+      assert.equal(inv.body.discount_reason, 'Programme package');
+      const lines = (await pool.query('SELECT amount, vat_amount, invoice_discount FROM billing_items WHERE account_id=$1', [inv.body.id])).rows;
+      assert.equal(lines.reduce((t, l) => t + Number(l.invoice_discount), 0).toFixed(2), '20.00');
+      assert.equal(lines.reduce((t, l) => t + Number(l.amount) + Number(l.vat_amount), 0).toFixed(2), Number(inv.body.total).toFixed(2));
+      const plain = await call('POST', route, { items: [{ description: 'No discount', quantity: 1, unitPrice: 10 }] });
+      assert.equal(plain.status, 201);
+      assert.equal(plain.body.discount_reason, null);
+      const today = new Date().toISOString().slice(0, 10);
+      const list = await call('GET', `/api/finance/discounts?from=2000-01-01&to=${today}`);
+      assert.equal(list.status, 200);
+      const row = list.body.find(d => d.id === inv.body.id);
+      assert.deepEqual([row.discount, row.line_discount, row.whole_discount, row.discount_reason], [29, 9, 20, 'Programme package']);
+      assert.ok(!list.body.some(d => d.id === plain.body.id));
+      assert.equal((await call('GET', '/api/finance/discounts?from=2026-02-01&to=2026-01-01')).status, 400);
+    });
     await t.test('new clinical notes appear once and legacy notes remain visible', async () => {
       const note = await call('POST', `/api/patients/${a}/clinical-records`, { section: 'NOTE', payload: { type: 'SOAP', text: 'Single canonical note' } });
       assert.equal(note.status, 201);
@@ -374,6 +399,37 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
       assert.equal(Number((await pool.query('SELECT quantity FROM pharmacy_stock WHERE stock_id=$1', [stock.body.stock_id])).rows[0].quantity), 7.5);
       assert.equal((await pool.query('SELECT quantity FROM dispensing_items WHERE prescription_id=$1', [rx.body.prescription_id])).rows.length, 1);
+      // The patient's dispensing history shows the line with its batch and who handed it out.
+      const history = await call('GET', `/api/patients/${a}/dispensing`);
+      assert.equal(history.status, 200);
+      const line = history.body.items.find(i => i.prescription_id === rx.body.prescription_id);
+      assert.equal(line.batch_no, 'REG-1');
+      assert.equal(Number(line.quantity), 2.5);
+      assert.equal(line.expiry_date, '2099-12-31');
+      assert.ok(line.dispensed_by_name);
+      assert.ok(!history.body.waiting.some(w => w.prescription_id === rx.body.prescription_id));
+    });
+    await t.test('dispensing accepts a batch whose formulation is written as its label (Herbal powder for POWDER)', async () => {
+      const p = await call('POST', `/api/patients/${a}/prescriptions`, { medicines: [{ name: 'Label form medicine', form: 'POWDER', dose: '3 g', frequency: 'Once daily' }] });
+      assert.equal(p.status, 201);
+      const history = (await call('GET', `/api/patients/${a}/dispensing`)).body;
+      assert.ok(history.waiting.some(w => w.prescription_id === p.body.prescription_id));
+      const batch = await call('POST', '/api/pharmacy/stock', { medicineName: 'Label form medicine', form: 'Herbal powder', quantity: 10, unit: 'g', batchNo: 'LBL-1' });
+      const other = await call('POST', '/api/pharmacy/stock', { medicineName: 'Label form medicine', form: 'Herbal oil', quantity: 10, batchNo: 'LBL-2' });
+      const row = (await pool.query('SELECT row_id FROM prescription_medicines WHERE prescription_id=$1', [p.body.prescription_id])).rows[0].row_id;
+      assert.equal((await call('POST', `/api/prescriptions/${p.body.prescription_id}/review`, { decision: 'VALIDATED' })).status, 200);
+      const route = `/api/prescriptions/${p.body.prescription_id}/dispense`;
+      assert.equal((await call('POST', route, { items: [{ prescriptionMedicineId: row, stockId: other.body.stock_id, quantity: 1 }] })).status, 400);
+      assert.equal((await call('POST', route, { items: [{ prescriptionMedicineId: row, stockId: batch.body.stock_id, quantity: 3 }] })).status, 200);
+      // Pharmacy dispensing log: batch trace finds who received the batch; search and dates filter it.
+      const trace = await call('GET', '/api/pharmacy/dispensed?batch=lbl-1');
+      assert.equal(trace.status, 200);
+      assert.deepEqual(trace.body.map(l => [l.patient_id, l.batch_no, Number(l.quantity)]), [[a, 'LBL-1', 3]]);
+      assert.equal((await call('GET', '/api/pharmacy/dispensed?batch=LBL-2')).body.length, 0);
+      assert.ok((await call('GET', '/api/pharmacy/dispensed?q=Label%20form')).body.every(l => l.medicine_name === 'Label form medicine'));
+      assert.equal((await call('GET', '/api/pharmacy/dispensed?from=2999-01-01')).body.length, 0);
+      assert.equal((await call('GET', '/api/pharmacy/dispensed?from=01-01-2020')).status, 400);
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM audit_log WHERE action='VIEW_DISPENSING_LOG'")).rows[0].n > 0, true);
     });
     await t.test('stock adjustments need a reason, cannot go below zero, and are kept in an append-only ledger', async () => {
       const batch = await call('POST', '/api/pharmacy/stock', { medicineName: 'Adjusted medicine', quantity: 10 });
@@ -692,6 +748,243 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal((await call('DELETE', route + '/NOTE')).body.discarded, false);
       const actions = (await pool.query("SELECT action, count(*)::int n FROM audit_log WHERE action IN ('START_CLINICAL_DRAFT','DISCARD_CLINICAL_DRAFT') GROUP BY action ORDER BY action")).rows;
       assert.deepEqual(actions, [{ action: 'DISCARD_CLINICAL_DRAFT', n: 1 }, { action: 'START_CLINICAL_DRAFT', n: 3 }]);
+    });
+    await t.test('treatment plan reviews due: latest active plan only, clinical staff only', async () => {
+      const soon = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+      const plan = (extra) => call('POST', `/api/patients/${a}/clinical-records`, { section: 'TREATMENT_PLAN', payload: { goals: 'Less pain', status: 'Active', reviewDate: soon, ...extra } });
+      assert.equal((await plan({})).status, 201);
+      const planRows = async (token) => {
+        const r = token ? await fetch(base + '/api/reviews/due?days=14', { headers: { Authorization: `Bearer ${token}` } }).then(x => x.json()) : (await call('GET', '/api/reviews/due?days=14')).body;
+        return r.filter(x => x.kind === 'PLAN' && x.patient_id === a);
+      };
+      const due = await planRows();
+      assert.equal(due.length, 1);
+      assert.equal(due[0].due_date, soon);
+      assert.equal(due[0].overdue, false);
+      // Reception can see review points but not clinical plans.
+      assert.equal((await call('POST', '/api/users', { username: 'plan.reception', displayName: 'plan.reception', password: 'Plan-Test-Password-1!', roles: ['RECEPTION'] })).status, 201);
+      const rt = (await call('POST', '/api/auth/login', { username: 'plan.reception', password: 'Plan-Test-Password-1!' })).body.token;
+      assert.deepEqual(await planRows(rt), []);
+      // A newer version that stops the plan (review: Stop) takes it off the list.
+      assert.equal((await plan({ status: 'Completed', reviewDate: '', review: { decision: 'Stop', progress: 'Better', note: 'Goals reached' } })).status, 201);
+      assert.deepEqual(await planRows(), []);
+    });
+    await t.test('settings overview lists each setting the user may change', async () => {
+      const all = await call('GET', '/api/settings/overview');
+      assert.equal(all.status, 200);
+      const ids = all.body.map(x => x.id);
+      for (const id of ['letterhead', 'invoice', 'document-templates', 'letter-templates', 'reviews', 'kpi', 'treatments', 'rooms', 'medicines', 'locations', 'users', 'integration', 'audit'])
+        assert.ok(ids.includes(id), id);
+      for (const x of all.body) assert.ok(x.title && x.summary && x.href.startsWith('/') && x.where, x.id);
+      assert.match(all.body.find(x => x.id === 'reviews').summary, /^Reviews at \d/);
+      // Reception sees no administrator settings.
+      const rt = (await call('POST', '/api/auth/login', { username: 'plan.reception', password: 'Plan-Test-Password-1!' })).body.token;
+      const rec = await fetch(base + '/api/settings/overview', { headers: { Authorization: `Bearer ${rt}` } }).then(x => x.json());
+      for (const id of ['letterhead', 'invoice', 'users', 'locations', 'integration', 'kpi']) assert.ok(!rec.some(x => x.id === id), id);
+      assert.equal((await fetch(base + '/api/settings/overview')).status, 401);
+    });
+    await t.test('a document preview is a PDF and its audit entry is kept', async () => {
+      const exam = await call('POST', `/api/patients/${a}/clinical-records`, { section: 'INITIAL_EXAM', payload: { chiefComplaint: 'TEST knee pain' } });
+      assert.equal(exam.status, 201, JSON.stringify(exam.body));
+      const r = await fetch(base + `/api/patients/${a}/clinical-documents`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ kind: 'CLINICAL_ASSESSMENT', language: 'en', preview: true }) });
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.get('content-type'), 'application/pdf');
+      assert.equal(Buffer.from(await r.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+      const log = (await call('GET', '/api/audit?action=PREVIEW_CLINICAL_DOCUMENT')).body;
+      assert.ok(log.some(e => e.details?.kind === 'CLINICAL_ASSESSMENT'), 'preview audit entry was rolled back');
+    });
+    await t.test('the backup log drives Last backup and the overdue policy', async () => {
+      const before = (await call('GET', '/api/system/health')).body.backups;
+      assert.equal(before.source, 'log');
+      assert.equal(before.maxAgeDays, 7);
+      const day = 864e5;
+      assert.equal((await call('POST', '/api/system/backups', { kind: 'RENDER_BACKUP', takenAt: new Date(Date.now() + day).toISOString(), storedWhere: 'x' })).status, 400);
+      assert.equal((await call('POST', '/api/system/backups', { kind: 'MANUAL_EXPORT', takenAt: new Date().toISOString() })).status, 400);
+      assert.equal((await call('POST', '/api/system/backups', { kind: 'DOWNLOAD', takenAt: new Date().toISOString(), storedWhere: 'x' })).status, 400);
+      const old = await call('POST', '/api/system/backups', { kind: 'RENDER_BACKUP', takenAt: new Date(Date.now() - 10 * day).toISOString(), storedWhere: 'TEST Render', verified: true });
+      assert.equal(old.status, 201, JSON.stringify(old.body));
+      let h = (await call('GET', '/api/system/health')).body.backups;
+      assert.equal(h.kind, 'RENDER_BACKUP');
+      assert.ok((Date.now() - new Date(h.latest).getTime()) / 36e5 > h.maxAgeHours, 'ten days is overdue at 7');
+      let row = (await call('GET', '/api/settings/overview')).body.find(x => x.id === 'backups');
+      assert.match(row.warning, /10 days old/);
+      // A restore drill is recorded but is not a backup.
+      assert.equal((await call('POST', '/api/system/backups', { kind: 'RESTORE_DRILL', takenAt: new Date().toISOString(), storedWhere: 'TEST laptop', verified: true })).status, 201);
+      h = (await call('GET', '/api/system/health')).body.backups;
+      assert.equal(h.kind, 'RENDER_BACKUP');
+      assert.ok(h.lastDrill);
+      assert.equal((await call('PUT', '/api/system/backup-policy', { maxAgeDays: 0 })).status, 400);
+      assert.equal((await call('PUT', '/api/system/backup-policy', { maxAgeDays: 14 })).body.maxAgeDays, 14);
+      row = (await call('GET', '/api/settings/overview')).body.find(x => x.id === 'backups');
+      assert.equal(row.warning, null);
+      assert.deepEqual((await call('GET', '/api/system/backups')).body.entries.map(e => e.kind), ['RESTORE_DRILL', 'RENDER_BACKUP']);
+      const rt = (await call('POST', '/api/auth/login', { username: 'plan.reception', password: 'Plan-Test-Password-1!' })).body.token;
+      assert.equal((await fetch(base + '/api/system/backups', { headers: { Authorization: `Bearer ${rt}` } })).status, 403);
+      await call('PUT', '/api/system/backup-policy', { maxAgeDays: 7 });
+    });
+    await t.test('backup download is for Super Administrators with a long passphrase', async () => {
+      const post = (token, body) => fetch(base + '/api/system/backup', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+      assert.equal((await post(null, { passphrase: 'TEST passphrase 2026' })).status, 401);
+      const rt = (await call('POST', '/api/auth/login', { username: 'plan.reception', password: 'Plan-Test-Password-1!' })).body.token;
+      assert.equal((await post(rt, { passphrase: 'TEST passphrase 2026' })).status, 403);
+      const short = await call('POST', '/api/system/backup', { passphrase: 'short' });
+      assert.equal(short.status, 400);
+      assert.match(short.body.error, /12 characters/);
+      assert.equal((await call('POST', '/api/system/backup', {})).status, 400);
+    });
+    await t.test('speech therapy and neuro-rehabilitation sessions keep their own fields', async () => {
+      const route = `/api/patients/${a}/treatment-sessions`;
+      const speech = await call('POST', route, { treatmentName: 'Speech therapy', procedureNotes: 'Articulation drills', sessionType: 'SPEECH_THERAPY',
+        details: { speechArea: 'Speech / articulation', performance: ' /s/ in words 80% ', painBefore: 5, asanas: 'not speech' } });
+      assert.equal(speech.status, 201, JSON.stringify(speech.body));
+      assert.equal(speech.body.session_type, 'SPEECH_THERAPY');
+      assert.deepEqual(speech.body.details, { speechArea: 'Speech / articulation', performance: '/s/ in words 80%' });
+      const neuro = await call('POST', route, { treatmentName: 'Neuro-rehabilitation', procedureNotes: 'Gait training', sessionType: 'NEURO_REHAB',
+        details: { condition: 'Hemiparesis after stroke', assistance: 'Moderate assistance', balanceGait: 'Walks 10 m with quad stick' } });
+      assert.equal(neuro.status, 201, JSON.stringify(neuro.body));
+      assert.equal(neuro.body.details.assistance, 'Moderate assistance');
+      // Values outside the lists are refused.
+      assert.equal((await call('POST', route, { treatmentName: 'X', procedureNotes: 'x', sessionType: 'NEURO_REHAB', details: { assistance: 'A little' } })).status, 400);
+      assert.equal((await call('POST', route, { treatmentName: 'X', procedureNotes: 'x', sessionType: 'SPEECH_THERAPY', details: { speechArea: 'Singing' } })).status, 400);
+      assert.equal((await call('POST', route, { treatmentName: 'X', procedureNotes: 'x', sessionType: 'MUSIC' })).status, 400);
+      // Reports: sessions by type per therapist, and the neuro-rehab assistance level first → last.
+      const made = await call('POST', '/api/users', { username: 'neuro.therapist', displayName: 'neuro.therapist', password: 'Neuro-Test-Password-1!', roles: ['PHYSIOTHERAPIST'] });
+      assert.equal(made.status, 201);
+      const me = made.body.user_id ?? (await call('GET', '/api/users')).body.find(u => u.username === 'neuro.therapist').user_id;
+      const here = (await call('GET', '/api/locations')).body.find(l => l.is_default).location_id;
+      assert.equal((await call('PUT', `/api/users/${me}/locations`, { locationIds: [here] })).status, 200);
+      const day = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+      for (const [n, assistance] of [[3, 'Maximal assistance'], [1, 'Minimal assistance']]) {
+        const r = await call('POST', route, { treatmentName: 'Gait training', procedureNotes: 'x', sessionType: 'NEURO_REHAB', therapistId: me, sessionDate: day(n), startTime: '10:00', endTime: '11:00', details: { assistance } });
+        assert.equal(r.status, 201, JSON.stringify(r.body));
+      }
+      assert.equal((await call('POST', route, { treatmentName: 'Speech', procedureNotes: 'x', sessionType: 'SPEECH_THERAPY', therapistId: me, sessionDate: day(1), startTime: '12:00', endTime: '12:45' })).status, 201);
+      const rep = (await call('GET', `/api/reports/kpis?from=${day(7)}&to=${day(0)}`)).body;
+      const mine = rep.therapists.find(x => x.user_id === me);
+      assert.equal(mine.neuro, 2);
+      assert.equal(mine.speech, 1);
+      assert.deepEqual(rep.neuroRehab, { patients: 1, improved: 1, same: 0, worse: 0 });
+    });
+    await t.test('prescribed treatments: sessions counted from frequency and days, booked from the prescription', async () => {
+      const rx = await call('POST', `/api/patients/${a}/prescriptions`, { treatments: [
+        { name: 'Rx Abhyanga', frequency: 'Twice daily', duration: '3 days' },
+        { name: 'Rx Nasya', frequency: 'As required', duration: '7 days' }] });
+      assert.equal(rx.status, 201);
+      const lines = async () => (await call('GET', `/api/patients/${a}/prescribed-treatments`)).body;
+      let mine = (await lines()).filter(l => l.prescription_id === rx.body.prescription_id);
+      const abhy = mine.find(l => l.treatment_name === 'Rx Abhyanga'), nasya = mine.find(l => l.treatment_name === 'Rx Nasya');
+      assert.equal(abhy.prescribed, 6);
+      assert.equal(abhy.remaining, 6);
+      assert.equal(nasya.prescribed, null);
+      const book = (id, body) => call('POST', `/api/prescription-treatments/${id}/book`, body);
+      const start = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+      // Twice daily needs two times, in order.
+      assert.equal((await book(abhy.row_id, { startDate: start, times: ['09:00'], durationMinutes: 60 })).status, 400);
+      assert.equal((await book(abhy.row_id, { startDate: start, times: ['14:00', '09:00'], durationMinutes: 60 })).status, 400);
+      assert.equal((await book(abhy.row_id, { startDate: start, times: ['09:00', '14:00'], durationMinutes: 60, sessions: 7 })).status, 409);
+      const first = await book(abhy.row_id, { startDate: start, times: ['09:00', '14:00'], durationMinutes: 60, sessions: 4 });
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      assert.equal(first.body.booked, 4);
+      const rows = (await pool.query("SELECT to_char(session_date,'YYYY-MM-DD') d, to_char(start_time,'HH24:MI') t, treatment_name, status FROM treatment_sessions WHERE prescription_treatment_id=$1 ORDER BY 1,2", [abhy.row_id])).rows;
+      assert.deepEqual(rows.map(r => r.t), ['09:00', '14:00', '09:00', '14:00']);
+      assert.equal(new Set(rows.map(r => r.d)).size, 2);
+      assert.ok(rows.every(r => r.status === 'PLANNED' && r.treatment_name === 'Rx Abhyanga'));
+      mine = (await lines()).find(l => l.row_id === abhy.row_id);
+      assert.equal(mine.planned, 4);
+      assert.equal(mine.remaining, 2);
+      // The Dashboard's "Treatments to schedule" lists the line while sessions are still to book.
+      const due = (await call('GET', '/api/treatments/to-schedule')).body.treatments;
+      assert.equal(due.find(l => l.row_id === abhy.row_id).remaining, 2);
+      assert.ok(due.some(l => l.row_id === nasya.row_id));
+      // The rest by default; then nothing is left.
+      assert.equal((await book(abhy.row_id, { startDate: start, times: ['10:00', '16:00'], durationMinutes: 45 })).body.booked, 2);
+      assert.equal((await book(abhy.row_id, { startDate: start, times: ['10:00', '16:00'], durationMinutes: 45 })).status, 400);
+      assert.ok(!(await call('GET', '/api/treatments/to-schedule')).body.treatments.some(l => l.row_id === abhy.row_id));
+      // "As required": the number of sessions must be given.
+      assert.equal((await book(nasya.row_id, { startDate: start, times: ['11:00'], durationMinutes: 30 })).status, 400);
+      assert.equal((await book(nasya.row_id, { startDate: start, times: ['11:00'], durationMinutes: 30, sessions: 2 })).body.booked, 2);
+      const actions = (await pool.query("SELECT count(*)::int n FROM audit_log WHERE action='BOOK_PRESCRIBED_SESSIONS'")).rows[0].n;
+      assert.equal(actions, 3);
+    });
+    await t.test('prescribed programme: the doctor prescribes it, staff enrol from the prescription once', async () => {
+      const prog = await call('POST', '/api/programmes', { name: 'Rx 3-day programme', days: 3, items: [{ treatmentName: 'Rx Swedana', dayFrom: 1, dayTo: 3, startTime: '08:00', durationMinutes: 30 }] });
+      assert.equal(prog.status, 201, JSON.stringify(prog.body));
+      const pid = prog.body.programme_id;
+      const start = new Date(Date.now() + 40 * 864e5).toISOString().slice(0, 10);
+      // A programme alone is a prescription; a bad programme or date is refused.
+      assert.equal((await call('POST', `/api/patients/${a}/prescriptions`, {})).status, 400);
+      assert.equal((await call('POST', `/api/patients/${a}/prescriptions`, { programme: { programmeId: pid, startDate: '01-02-2027' } })).status, 400);
+      assert.equal((await call('POST', `/api/patients/${a}/prescriptions`, { programme: { programmeId: '00000000-0000-0000-0000-000000000000' } })).status, 404);
+      const rx = await call('POST', `/api/patients/${a}/prescriptions`, { programme: { programmeId: pid, startDate: start, notes: 'after the scan' } });
+      assert.equal(rx.status, 201, JSON.stringify(rx.body));
+      const saved = () => call('GET', `/api/patients/${a}`).then(r => r.body.prescriptions.find(p => p.prescription_id === rx.body.prescription_id));
+      let p = await saved();
+      assert.equal(p.programme_name, 'Rx 3-day programme');
+      assert.equal(p.programme_days, 3);
+      assert.equal(p.programme_start, start);
+      assert.equal(p.programme_notes, 'after the scan');
+      assert.equal(p.programme_enrolment_id, null);
+      const toSchedule = async () => (await call('GET', '/api/treatments/to-schedule')).body;
+      assert.ok((await toSchedule()).programmes.some(x => x.prescription_id === rx.body.prescription_id));
+      // Enrolling from it books the sessions and links the two; a second enrolment is refused.
+      const en = await call('POST', `/api/patients/${a}/programmes`, { programmeId: pid, startDate: start, prescriptionId: rx.body.prescription_id });
+      assert.equal(en.status, 201, JSON.stringify(en.body));
+      assert.equal(en.body.booked, 3);
+      assert.equal((await call('POST', `/api/patients/${a}/programmes`, { programmeId: pid, startDate: start, prescriptionId: rx.body.prescription_id })).status, 409);
+      p = await saved();
+      assert.ok(p.programme_enrolment_id);
+      assert.ok(!(await toSchedule()).programmes.some(x => x.prescription_id === rx.body.prescription_id));
+      const list = (await call('GET', `/api/patients/${a}/programmes`)).body;
+      assert.equal(list.find(e => e.enrolment_id === p.programme_enrolment_id).prescription_id, rx.body.prescription_id);
+      // Another patient's prescription cannot be used.
+      assert.equal((await call('POST', `/api/patients/${b}/programmes`, { programmeId: pid, startDate: start, prescriptionId: rx.body.prescription_id })).status, 404);
+    });
+    await t.test('medicine master: one active entry per name, formulation and strength; import from stock', async () => {
+      assert.equal((await call('POST', '/api/medicines', { form: 'POWDER' })).status, 400);
+      assert.equal((await call('POST', '/api/medicines', { name: 'Med X', form: 'SYRUP' })).status, 400);
+      const m = await call('POST', '/api/medicines', { name: 'Med Triphala', form: 'POWDER', strength: '5 g', unit: 'g', ingredients: 'Haritaki, Bibhitaki, Amalaki', category: 'Churna' });
+      assert.equal(m.status, 201, JSON.stringify(m.body));
+      assert.equal(m.body.ingredients, 'Haritaki, Bibhitaki, Amalaki');
+      // Same name, formulation and strength (any case) is refused; another formulation is a separate medicine.
+      assert.equal((await call('POST', '/api/medicines', { name: 'med triphala', form: 'POWDER', strength: '5 G' })).status, 409);
+      assert.equal((await call('POST', '/api/medicines', { name: 'Med Triphala', form: 'TABLET', strength: '500 mg' })).status, 201);
+      const up = await call('PATCH', `/api/medicines/${m.body.medicine_id}`, { name: 'Med Triphala', form: 'POWDER', strength: '5 g', unit: 'g', ingredients: 'Haritaki (Terminalia chebula)' });
+      assert.equal(up.body.ingredients, 'Haritaki (Terminalia chebula)');
+      // Archived: hidden from the list, and the same medicine can be added again.
+      assert.equal((await call('PATCH', `/api/medicines/${m.body.medicine_id}`, { active: false })).body.active, false);
+      assert.ok(!(await call('GET', '/api/medicines')).body.some(x => x.medicine_id === m.body.medicine_id));
+      assert.ok((await call('GET', '/api/medicines?all=1')).body.some(x => x.medicine_id === m.body.medicine_id));
+      assert.equal((await call('POST', '/api/medicines', { name: 'Med Triphala', form: 'POWDER', strength: '5 g' })).status, 201);
+      // Import adds a stock medicine once and links its batches.
+      const st = await call('POST', '/api/pharmacy/stock', { medicineName: 'Med Imported Vati', form: 'Tablet', quantity: 10, unit: 'tab' });
+      assert.equal(st.status, 201, JSON.stringify(st.body));
+      const imp = await call('POST', '/api/medicines/import', {});
+      assert.equal(imp.status, 200);
+      assert.ok(imp.body.added >= 1);
+      assert.equal((await call('POST', '/api/medicines/import', {})).body.added, 0);
+      const vati = (await call('GET', '/api/medicines')).body.find(x => x.name === 'Med Imported Vati');
+      assert.equal(vati.form, 'TABLET');
+      assert.equal(vati.unit, 'tab');
+      assert.equal(vati.stock_batches, 1);
+      const linked = (await pool.query('SELECT medicine_id FROM pharmacy_stock WHERE medicine_name=$1', ['Med Imported Vati'])).rows[0].medicine_id;
+      assert.equal(linked, vati.medicine_id);
+      // A stock batch chosen from the list is linked to it and shows its ingredients; an unknown medicine is refused.
+      assert.equal((await call('POST', '/api/pharmacy/stock', { medicineName: 'X', medicineId: '00000000-0000-0000-0000-000000000000', quantity: 1 })).status, 400);
+      const tri = (await call('GET', '/api/medicines')).body.find(x => x.name === 'Med Triphala' && x.form === 'TABLET');
+      await call('PATCH', `/api/medicines/${tri.medicine_id}`, { name: 'Med Triphala', form: 'TABLET', strength: '500 mg', ingredients: 'Triphala extract' });
+      const batch = await call('POST', '/api/pharmacy/stock', { medicineId: tri.medicine_id, medicineName: 'Med Triphala', form: 'Herbal tablets', quantity: 50 });
+      assert.equal(batch.status, 201, JSON.stringify(batch.body));
+      assert.equal(batch.body.medicine_id, tri.medicine_id);
+      const listed = (await call('GET', '/api/pharmacy/stock')).body.find(x => x.stock_id === batch.body.stock_id);
+      assert.equal(listed.medicine_ingredients, 'Triphala extract');
+      // Editing the batch without choosing again keeps the link.
+      assert.equal((await call('PUT', `/api/pharmacy/stock/${batch.body.stock_id}`, { medicineName: 'Med Triphala', quantity: 50 })).body.medicine_id, tri.medicine_id);
+      // A batch already linked to the list is not imported again, even when its own details differ.
+      assert.equal((await call('POST', '/api/medicines/import', {})).body.added, 0);
+      const actions = (await pool.query("SELECT action FROM audit_log WHERE table_name='medicine_master'")).rows.map(r => r.action);
+      for (const act of ['CREATE_MEDICINE', 'UPDATE_MEDICINE', 'ARCHIVE_MEDICINE', 'IMPORT_MEDICINES']) assert.ok(actions.includes(act), act);
     });
     await t.test('investigation results: date and content required, report from the same patient, reviewed by a doctor once', async () => {
       const inv = (await call('POST', `/api/patients/${a}/investigations`, { testName: 'Lipid profile' })).body;

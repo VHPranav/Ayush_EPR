@@ -1,5 +1,6 @@
 // Hold JSON responses until the database commit succeeds. A failed audit insert
 // must roll back the clinical change and return an error, never a success response.
+// A route that answers with a file sets req.sendAfterCommit to the body (and its headers), sent only after the commit.
 export const transactional = (pool, handler) => async (req, res, next) => {
   let client;
   try { client = await pool.connect(); }
@@ -14,12 +15,13 @@ export const transactional = (pool, handler) => async (req, res, next) => {
   try {
     await client.query('BEGIN');
     await handler(req, res, client);
-    if (!hasResponse) throw new Error('Transactional route did not produce a response');
+    const file = req.sendAfterCommit;
+    if (!hasResponse && file === undefined) throw new Error('Transactional route did not produce a response');
     const rollback = res.statusCode >= 400 && !req.commitOnError;
     await client.query(rollback ? 'ROLLBACK' : 'COMMIT');
     if (rollback) await req.onRollback?.();
     res.json = json;
-    return res.json(body);
+    return hasResponse ? res.json(body) : res.send(file);
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
     await req.onRollback?.();

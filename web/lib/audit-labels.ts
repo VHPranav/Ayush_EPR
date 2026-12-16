@@ -47,7 +47,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   CREATE_PORTAL_LINK: "Created patient portal link", REVOKE_PORTAL_LINK: "Revoked patient portal link", PORTAL_VIEW: "Patient opened portal",
   // Programmes, rooms, sessions, reviews
   CREATE_PROGRAMME: "Added programme", UPDATE_PROGRAMME: "Edited programme", REMOVE_PROGRAMME: "Removed programme",
-  ENROL_PROGRAMME: "Booked patient on programme", UPDATE_PROGRAMME_ENROLMENT: "Changed patient programme", REVIEW_PROGRAMME: "Doctor reviewed programme", UPDATE_TREATMENT_SESSION: "Changed therapy session",
+  ENROL_PROGRAMME: "Booked patient on programme", BOOK_PRESCRIBED_SESSIONS: "Booked prescribed treatment sessions", CREATE_MEDICINE: "Added medicine to the list", UPDATE_MEDICINE: "Changed medicine", ARCHIVE_MEDICINE: "Archived medicine", RESTORE_MEDICINE: "Restored medicine", IMPORT_MEDICINES: "Imported medicines", UPDATE_PROGRAMME_ENROLMENT: "Changed patient programme", REVIEW_PROGRAMME: "Doctor reviewed programme", UPDATE_TREATMENT_SESSION: "Changed therapy session",
   CREATE_ROOM: "Added room", UPDATE_ROOM: "Edited room", REMOVE_ROOM: "Removed room", CREATE_RESOURCE_BLOCK: "Blocked room / therapist time",
   DELETE_RESOURCE_BLOCK: "Removed time block", VIEW_THERAPY_SCHEDULE: "Viewed room schedule",
   CREATE_SCALE: "Added assessment scale", UPDATE_SCALE: "Edited assessment scale", RETIRE_SCALE: "Retired assessment scale", RESTORE_SCALE: "Restored assessment scale",
@@ -61,7 +61,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   SET_USER_LOCATIONS: "Changed user's locations", SWITCH_LOCATION: "Switched location",
   OPEN_OTHER_LOCATION_RECORD: "Gave a reason to open a record from another location", REFUSE_OTHER_LOCATION_RECORD: "Refused a record from another location",
   SET_CROSS_LOCATION_ACCESS: "Changed access to records from other locations", VIEW_LOCATION_REPORTS: "Viewed reports of all locations", VIEW_REPORTS: "Viewed reports",
-  VIEW_ONGOING_PROGRAMMES: "Viewed ongoing programmes", VIEW_PENDING_INVESTIGATIONS: "Viewed pending investigations",
+  VIEW_ONGOING_PROGRAMMES: "Viewed ongoing programmes", VIEW_DISPENSING_LOG: "Viewed dispensing log", VIEW_PENDING_INVESTIGATIONS: "Viewed pending investigations",
 };
 export const actionLabel = (a: string) => AUDIT_ACTIONS[a] ?? a.replaceAll("_", " ").toLowerCase().replace(/^./, c => c.toUpperCase());
 

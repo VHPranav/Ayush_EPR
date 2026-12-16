@@ -518,7 +518,7 @@ registerReviews({ app, pool, auth, audit });
 registerReports({ app, pool, auth, audit });
 registerPurchases({ app, pool, auth, audit });
 registerGovernance({ app, pool, auth, audit });
-registerMonitoring({ app, pool, auth, storageDir: STORAGE_DIR });
+registerMonitoring({ app, pool, auth, storageDir: STORAGE_DIR, audit });
 registerPortal({ app, pool, auth, audit });
 registerPatientMerge({ app, pool, auth, audit });
 registerStockAdjustments({ app, pool, auth, audit });
@@ -613,7 +613,9 @@ app.get('/api/patients/:id', auth, requirePerm('patients.view'), async (req, res
   const id = p.rows[0].patient_id;
   const [cr, rx, lt, ds, ap] = await Promise.all([
     pool.query('SELECT cr.*, u.display_name AS author_name FROM clinical_records cr LEFT JOIN users u ON u.user_id=cr.authored_by WHERE cr.patient_id=$1 ORDER BY cr.created_at DESC', [id]),
-    pool.query('SELECT * FROM prescriptions WHERE patient_id=$1 ORDER BY prescribed_at DESC', [id]),
+    pool.query(`SELECT r.*, to_char(r.programme_start,'YYYY-MM-DD') AS programme_start,
+                       (SELECT e.enrolment_id FROM patient_programmes e WHERE e.prescription_id=r.prescription_id AND e.status<>'CANCELLED' ORDER BY e.created_at DESC LIMIT 1) AS programme_enrolment_id
+                  FROM prescriptions r WHERE r.patient_id=$1 ORDER BY r.prescribed_at DESC`, [id]),
     pool.query('SELECT * FROM letters WHERE patient_id=$1 ORDER BY created_at DESC', [id]),
     pool.query('SELECT * FROM discharge_summaries WHERE patient_id=$1 ORDER BY created_at DESC', [id]),
     pool.query('SELECT * FROM appointments WHERE patient_id=$1 ORDER BY appointment_at DESC', [id])
@@ -735,6 +737,7 @@ app.post('/api/pharmacy/stock', auth, requirePerm('pharmacy.write'), transaction
   const b = req.body || {};
   if (needText(res, b.medicineName, 'Medicine name')) return;
   if (![b.quantity, b.reorderLevel, b.purchasePrice, b.salePrice].every(nonNeg)) return res.status(400).json({ error: 'Quantity, reorder level and prices cannot be negative' });
+  if (await badMedicine(c, b.medicineId)) return res.status(400).json({ error: 'That medicine is not in the medicine list' });
   const { rows } = await c.query(
     `INSERT INTO pharmacy_stock(medicine_id,medicine_name,form,strength,batch_no,expiry_date,quantity,unit,reorder_level,supplier,purchase_price,location,sale_price,location_id)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
@@ -748,11 +751,12 @@ app.put('/api/pharmacy/stock/:id', auth, requirePerm('pharmacy.write'), transact
   const b = req.body || {};
   if (needText(res, b.medicineName, 'Medicine name')) return;
   if (![b.quantity, b.reorderLevel, b.purchasePrice, b.salePrice].every(nonNeg)) return res.status(400).json({ error: 'Quantity, reorder level and prices cannot be negative' });
+  if (await badMedicine(c, b.medicineId)) return res.status(400).json({ error: 'That medicine is not in the medicine list' });
   // A changed quantity is written to the stock adjustment ledger as a batch edit.
   const old = (await c.query('SELECT quantity FROM pharmacy_stock WHERE stock_id=$1 AND location_id=$2 FOR UPDATE', [req.params.id, req.auth.location_id])).rows[0];
   const { rows } = await c.query(
-    `UPDATE pharmacy_stock SET medicine_name=$1,form=$2,strength=$3,batch_no=$4,expiry_date=$5,quantity=$6,unit=$7,reorder_level=$8,supplier=$9,purchase_price=$10,location=$11,sale_price=$12,updated_at=now() WHERE stock_id=$13 AND location_id=$14 RETURNING *`,
-    [b.medicineName, b.form || null, b.strength || null, b.batchNo || null, b.expiryDate || null, b.quantity || 0, b.unit || null, b.reorderLevel || 0, b.supplier || null, missing(b.purchasePrice) ? null : Number(b.purchasePrice), b.location || null, missing(b.salePrice) ? null : Number(b.salePrice), req.params.id, req.auth.location_id]
+    `UPDATE pharmacy_stock SET medicine_name=$1,form=$2,strength=$3,batch_no=$4,expiry_date=$5,quantity=$6,unit=$7,reorder_level=$8,supplier=$9,purchase_price=$10,location=$11,sale_price=$12,medicine_id=COALESCE($15::uuid,medicine_id),updated_at=now() WHERE stock_id=$13 AND location_id=$14 RETURNING *`,
+    [b.medicineName, b.form || null, b.strength || null, b.batchNo || null, b.expiryDate || null, b.quantity || 0, b.unit || null, b.reorderLevel || 0, b.supplier || null, missing(b.purchasePrice) ? null : Number(b.purchasePrice), b.location || null, missing(b.salePrice) ? null : Number(b.salePrice), req.params.id, req.auth.location_id, b.medicineId || null]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Stock item not found' });
   await recordAdjustment(c, { stockId: rows[0].stock_id, locationId: rows[0].location_id, before: old.quantity, after: rows[0].quantity, reason: 'BATCH_EDIT', note: hasText(b.adjustmentNote) ? String(b.adjustmentNote).trim().slice(0, 500) : null, userId: req.auth.user_id });
@@ -802,9 +806,143 @@ app.post('/api/prescriptions/:id/dispense', auth, requirePerm('pharmacy.write'),
   res.json(result);
 }));
 
+// A patient's dispensing history: every medicine line handed out (batch, expiry, quantity, who, where), newest first,
+// plus the prescriptions with medicines that are still waiting at the pharmacy.
+app.get('/api/patients/:id/dispensing', auth, (req, res, next) =>
+  (['prescriptions.read', 'pharmacy.read', 'clinical.read'].some(p => req.auth.permissions.includes(p)) ? next() : res.status(403).json({ error: 'Not allowed' })),
+async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Patient not found' });
+  const { rows: items } = await pool.query(
+    `SELECT d.id, d.created_at AS dispensed_at, d.quantity, p.prescription_id, p.prescription_no, p.prescribed_at,
+            pm.medicine_name AS prescribed_name, pm.form AS prescribed_form, pm.dose, pm.frequency, pm.duration,
+            s.medicine_name, s.form, s.strength, s.unit, s.batch_no, to_char(s.expiry_date,'YYYY-MM-DD') AS expiry_date,
+            u.display_name AS dispensed_by_name, l.name AS location_name
+       FROM dispensing_items d JOIN prescriptions p ON p.prescription_id=d.prescription_id
+       JOIN prescription_medicines pm ON pm.row_id=d.prescription_medicine_id
+       JOIN pharmacy_stock s ON s.stock_id=d.stock_id
+       LEFT JOIN users u ON u.user_id=d.dispensed_by LEFT JOIN locations l ON l.location_id=s.location_id
+      WHERE p.patient_id=$1 ORDER BY d.created_at DESC, pm.sort_order`, [req.params.id]);
+  const { rows: waiting } = await pool.query(
+    `SELECT p.prescription_id, p.prescription_no, p.prescribed_at, p.review_status, u.display_name AS prescriber_name,
+            (SELECT count(*)::int FROM prescription_medicines pm WHERE pm.prescription_id=p.prescription_id) AS medicines
+       FROM prescriptions p LEFT JOIN users u ON u.user_id=p.prescriber_user
+      WHERE p.patient_id=$1 AND p.status='ISSUED'
+        AND EXISTS (SELECT 1 FROM prescription_medicines pm WHERE pm.prescription_id=p.prescription_id)
+      ORDER BY p.prescribed_at DESC`, [req.params.id]);
+  await audit(req, 'VIEW_PATIENT_MODULE', 'patients', req.params.id, req.params.id, { module: 'dispensing' });
+  res.json({ items, waiting });
+});
+
+// Medicine master: the catalogue of medicines (name, formulation, strength, unit, ingredients). Read by anyone who can
+// see products or the pharmacy; kept by doctors and pharmacists (products.write).
+const MEDICINE_FORMS = ['ELIXIR', 'POWDER', 'CAPSULE', 'TABLET', 'OIL_CAPSULE', 'OIL', 'OTHER'];
+const MEDICINE_SELECT = `SELECT m.*, hp.code AS herbal_product_code, hp.name AS herbal_product_name,
+    (SELECT count(*)::int FROM pharmacy_stock s WHERE s.active AND (s.medicine_id=m.medicine_id OR (s.medicine_id IS NULL AND lower(s.medicine_name)=lower(m.name)))) AS stock_batches
+  FROM medicine_master m LEFT JOIN herbal_products hp ON hp.id=m.herbal_product_id`;
+const canReadMedicines = (req, res, next) =>
+  (['products.read', 'pharmacy.read', 'prescriptions.write'].some(p => req.auth.permissions.includes(p)) ? next() : res.status(403).json({ error: 'Not allowed' }));
+function medicineInput(b) {
+  const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const name = str(b.name, 200);
+  if (!name) return { error: 'Medicine name is required' };
+  const form = b.form ? String(b.form) : null;
+  if (form && !MEDICINE_FORMS.includes(form)) return { error: 'Choose a formulation from the list' };
+  if (typeof b.ingredients === 'string' && b.ingredients.length > 5000) return { error: 'Ingredients are too long (up to 5000 characters)' };
+  if (b.herbalProductId && !isUuid(b.herbalProductId)) return { error: 'That herbal product does not exist' };
+  return { value: { name, form, strength: str(b.strength, 100) || null, unit: str(b.unit, 30) || null, ingredients: str(b.ingredients, 5000),
+    category: str(b.category, 100) || null, notes: str(b.notes, 2000) || null, herbalProductId: b.herbalProductId || null } };
+}
+/** True when a medicine id is given but is not an active entry of the medicine list. */
+const badMedicine = async (c, id) => !!id && (!isUuid(id) || !(await c.query('SELECT 1 FROM medicine_master WHERE medicine_id=$1 AND active', [id])).rowCount);
+const duplicateMedicine = e => e.code === '23505' ? 'This medicine is already in the list with the same formulation and strength' : null;
+
+app.get('/api/medicines', auth, canReadMedicines, async (req, res) => {
+  const all = req.query.all === '1';
+  const { rows } = await pool.query(`${MEDICINE_SELECT} ${all ? '' : 'WHERE m.active'} ORDER BY m.active DESC, lower(m.name), m.form, m.strength`);
+  res.json(rows);
+});
+
+app.post('/api/medicines', auth, requirePerm('products.write'), transactional(pool, async (req, res, c) => {
+  const v = medicineInput(req.body || {});
+  if (v.error) return res.status(400).json({ error: v.error });
+  const m = v.value;
+  try {
+    await c.query('SAVEPOINT med');
+    const { rows } = await c.query(
+      `INSERT INTO medicine_master(name,form,strength,unit,ingredients,category,notes,herbal_product_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [m.name, m.form, m.strength, m.unit, m.ingredients, m.category, m.notes, m.herbalProductId]);
+    await audit(req, 'CREATE_MEDICINE', 'medicine_master', rows[0].medicine_id, null, { name: m.name, form: m.form, strength: m.strength });
+    res.status(201).json(rows[0]);
+  } catch (e) {
+    await c.query('ROLLBACK TO SAVEPOINT med');
+    const dup = duplicateMedicine(e);
+    if (dup) return res.status(409).json({ error: dup });
+    if (e.code === '23503') return res.status(400).json({ error: 'That herbal product does not exist' });
+    throw e;
+  }
+}));
+
+app.patch('/api/medicines/:id', auth, requirePerm('products.write'), transactional(pool, async (req, res, c) => {
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Medicine not found' });
+  const cur = (await c.query('SELECT * FROM medicine_master WHERE medicine_id=$1 FOR UPDATE', [req.params.id])).rows[0];
+  if (!cur) return res.status(404).json({ error: 'Medicine not found' });
+  const b = req.body || {};
+  // { active: false|true } alone archives or restores; otherwise the whole entry is replaced.
+  const onlyActive = Object.keys(b).length === 1 && typeof b.active === 'boolean';
+  const v = onlyActive ? { value: null } : medicineInput({ ...b });
+  if (v.error) return res.status(400).json({ error: v.error });
+  try {
+    await c.query('SAVEPOINT med');
+    const { rows } = onlyActive
+      ? await c.query('UPDATE medicine_master SET active=$2, updated_at=now() WHERE medicine_id=$1 RETURNING *', [cur.medicine_id, b.active])
+      : await c.query(`UPDATE medicine_master SET name=$2,form=$3,strength=$4,unit=$5,ingredients=$6,category=$7,notes=$8,herbal_product_id=$9,updated_at=now()
+                        WHERE medicine_id=$1 RETURNING *`,
+          [cur.medicine_id, v.value.name, v.value.form, v.value.strength, v.value.unit, v.value.ingredients, v.value.category, v.value.notes, v.value.herbalProductId]);
+    await audit(req, onlyActive ? (b.active ? 'RESTORE_MEDICINE' : 'ARCHIVE_MEDICINE') : 'UPDATE_MEDICINE', 'medicine_master', cur.medicine_id, null, { name: rows[0].name });
+    res.json(rows[0]);
+  } catch (e) {
+    await c.query('ROLLBACK TO SAVEPOINT med');
+    const dup = duplicateMedicine(e);
+    if (dup) return res.status(409).json({ error: dup });
+    if (e.code === '23503') return res.status(400).json({ error: 'That herbal product does not exist' });
+    throw e;
+  }
+}));
+
+// POST /api/medicines/import: adds a master entry for every medicine name in stock (batches not linked to the list yet)
+// and every herbal product that is not in the list yet (same name + formulation + strength), so the clinic starts from
+// what it already has.
+app.post('/api/medicines/import', auth, requirePerm('products.write'), transactional(pool, async (req, res, c) => {
+  const FORM_WORDS = [['ELIXIR', /elixir|liquid|kashaya|arishta|asava/i], ['POWDER', /powder|churna/i], ['OIL_CAPSULE', /oil cap/i],
+    ['CAPSULE', /caps/i], ['TABLET', /tab|vati|gulika|guggulu/i], ['OIL', /oil|taila|thailam/i]];
+  const formFrom = t => (t ? (FORM_WORDS.find(([, re]) => re.test(t))?.[0] ?? 'OTHER') : null);
+  const products = (await c.query('SELECT id, name, product_type, ingredients FROM herbal_products WHERE active')).rows;
+  const stock = (await c.query(`SELECT DISTINCT ON (lower(medicine_name), lower(COALESCE(form,'')), lower(COALESCE(strength,'')))
+      medicine_name, form, strength, unit FROM pharmacy_stock WHERE active AND medicine_id IS NULL ORDER BY lower(medicine_name), lower(COALESCE(form,'')), lower(COALESCE(strength,'')), updated_at DESC`)).rows;
+  const wanted = [
+    ...products.map(p => ({ name: p.name, form: MEDICINE_FORMS.includes(p.product_type) ? p.product_type : 'OTHER', strength: null, unit: null, ingredients: p.ingredients || '', herbalProductId: p.id })),
+    ...stock.map(s => ({ name: s.medicine_name.trim(), form: formFrom(s.form), strength: s.strength?.trim() || null, unit: s.unit?.trim() || null, ingredients: '', herbalProductId: null })),
+  ];
+  let added = 0;
+  for (const m of wanted) {
+    const r = await c.query(
+      `INSERT INTO medicine_master(name,form,strength,unit,ingredients,herbal_product_id)
+       SELECT $1,$2,$3,$4,$5,$6 WHERE NOT EXISTS (SELECT 1 FROM medicine_master WHERE active AND lower(name)=lower($1) AND COALESCE(form,'')=COALESCE($2,'') AND lower(COALESCE(strength,''))=lower(COALESCE($3,'')))`,
+      [m.name, m.form, m.strength, m.unit, m.ingredients, m.herbalProductId]);
+    added += r.rowCount;
+  }
+  // Link stock batches to the entry with their name when there is exactly one.
+  const linked = (await c.query(`UPDATE pharmacy_stock s SET medicine_id=m.medicine_id FROM medicine_master m
+      WHERE s.medicine_id IS NULL AND m.active AND lower(m.name)=lower(s.medicine_name)
+        AND (SELECT count(*) FROM medicine_master x WHERE x.active AND lower(x.name)=lower(s.medicine_name))=1`)).rowCount;
+  await audit(req, 'IMPORT_MEDICINES', 'medicine_master', null, null, { added, linkedBatches: linked });
+  res.json({ added, linkedBatches: linked, checked: wanted.length });
+}));
+
 app.get('/api/pharmacy/stock', auth, requirePerm('pharmacy.read'), async (req, res) => {
-  const { rows } = await pool.query(`SELECT ps.*, (ps.quantity<=ps.reorder_level) AS low_stock, (ps.expiry_date IS NOT NULL AND ps.expiry_date<CURRENT_DATE) AS expired, s.name AS supplier_name
-    FROM pharmacy_stock ps LEFT JOIN suppliers s ON s.supplier_id=ps.supplier_id WHERE ps.active AND ps.location_id=$1 ORDER BY ps.medicine_name`, [req.auth.location_id]);
+  const { rows } = await pool.query(`SELECT ps.*, (ps.quantity<=ps.reorder_level) AS low_stock, (ps.expiry_date IS NOT NULL AND ps.expiry_date<CURRENT_DATE) AS expired, s.name AS supplier_name,
+           mm.ingredients AS medicine_ingredients
+    FROM pharmacy_stock ps LEFT JOIN suppliers s ON s.supplier_id=ps.supplier_id LEFT JOIN medicine_master mm ON mm.medicine_id=ps.medicine_id WHERE ps.active AND ps.location_id=$1 ORDER BY ps.medicine_name`, [req.auth.location_id]);
   res.json(rows);
 });
 
@@ -885,6 +1023,13 @@ app.post('/api/patients/:id/prescriptions', auth, requirePerm('prescriptions.wri
       'INSERT INTO prescriptions(patient_id,prescriber_user,status,notes,encounter_id,diagnosis,language,medication_changes,diet) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
       [req.params.id, req.auth.user_id, b.status || 'ISSUED', b.notes || null, encounterId, short(b.diagnosis), language, short(b.medicationChanges), short(b.diet)]);
     const rx = p.rows[0];
+    if (b.programme) {
+      // The programme is copied by name and length, so the prescription still reads right if the programme changes.
+      const prog = (await c.query('SELECT programme_id,name,days FROM programmes WHERE programme_id=$1 AND active AND location_id=$2', [b.programme.programmeId, req.auth.location_id])).rows[0];
+      if (!prog) { await c.query('ROLLBACK'); return res.status(404).json({ error: 'Programme not found' }); }
+      await c.query('UPDATE prescriptions SET programme_id=$2,programme_name=$3,programme_days=$4,programme_start=$5,programme_notes=$6 WHERE prescription_id=$1',
+        [rx.prescription_id, prog.programme_id, prog.name, prog.days, b.programme.startDate || null, short(b.programme.notes)]);
+    }
     for (const [i, t] of (b.treatments || []).entries()) {
       await c.query(
         'INSERT INTO prescription_treatments(prescription_id,treatment_name,frequency,duration,practitioner,instructions,precautions,sort_order) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
@@ -897,7 +1042,7 @@ app.post('/api/patients/:id/prescriptions', auth, requirePerm('prescriptions.wri
         [rx.prescription_id, m.name, m.form || null, m.dose || null, m.route || null, m.frequency || null, m.duration || null, m.timing || null, m.anupana || null, m.indication || null, m.instructions || null, i]
       );
     }
-    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'ISSUE_PRESCRIPTION', tableName: 'prescriptions', recordId: rx.prescription_id, req, details: { prescriptionNo: rx.prescription_no } });
+    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'ISSUE_PRESCRIPTION', tableName: 'prescriptions', recordId: rx.prescription_id, req, details: { prescriptionNo: rx.prescription_no, programme: b.programme ? b.programme.programmeId : undefined } });
     await c.query('COMMIT');
     res.status(201).json(rx);
   } catch (e) {

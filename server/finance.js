@@ -279,6 +279,22 @@ export function registerFinance({ app, pool, auth, audit }) {
       deposits: { received: round2(depositsIn), returned: round2(depositsOut), applied: round2(fromDeposits) } } });
   });
 
+  // GET /api/finance/discounts?from=&to=: invoices with a discount at this location in the period: how much, how (per line,
+  // on the whole invoice), why and who gave it. Void invoices are left out.
+  app.get('/api/finance/discounts', auth, requirePerm('reports.read'), async (req, res) => {
+    const from = String(req.query.from || ''), to = String(req.query.to || '');
+    if (!DATE.test(from) || !DATE.test(to) || to < from) return res.status(400).json({ error: 'Choose a valid period' });
+    const { rows } = await pool.query(
+      `SELECT ba.id, ba.invoice_number, ba.account_date, ba.issued_at, ba.subtotal::float, ba.discount::float, ba.total::float, ba.discount_reason,
+              ba.invoice_discount_type, ba.invoice_discount_value::float, p.patient_id, p.name AS patient_name, p.uhid, u.display_name AS created_by_name,
+              (SELECT COALESCE(sum(round(bi.quantity*bi.unit_price*bi.discount_pct/100, 2)),0)::float FROM billing_items bi WHERE bi.account_id=ba.id) AS line_discount,
+              (SELECT COALESCE(sum(bi.invoice_discount),0)::float FROM billing_items bi WHERE bi.account_id=ba.id) AS whole_discount
+         FROM billing_accounts ba JOIN patients p ON p.patient_id=ba.patient_id LEFT JOIN users u ON u.user_id=ba.created_by
+        WHERE ba.location_id=$1 AND ba.status<>'VOID' AND ba.discount > 0 AND ba.account_date BETWEEN $2 AND $3
+        ORDER BY ba.account_date DESC, ba.invoice_number DESC`, [req.auth.location_id, from, to]);
+    res.json(rows);
+  });
+
   // GET /api/finance/summary?from=&to=: invoiced, received, refunded and owed at this location, by category and month.
   app.get('/api/finance/summary', auth, requirePerm('reports.read'), async (req, res) => {
     const from = String(req.query.from || ''), to = String(req.query.to || '');

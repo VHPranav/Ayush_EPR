@@ -1,12 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
+import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
-import type { StockAdjustment, StockItem } from "@/lib/types";
-import { Button, Card, Empty, Field, Grid, PageHead, Pill, Select, Table, TextField, Td } from "@/components/ui";
+import type { DispensedLogLine, Medicine, StockAdjustment, StockItem } from "@/lib/types";
+import { FORMS } from "@/lib/prescription-text";
+import { Button, Card, Empty, Field, Grid, Input, PageHead, Pill, Select, Table, TextField, Td } from "@/components/ui";
 import { PharmacyReport, PurchaseOrdersView, PurchasesView, SuppliersView } from "@/components/pharmacy-extras";
 
 /** Adjustment reasons: which way each one moves stock. BATCH_EDIT is recorded when a batch is edited. */
@@ -21,7 +24,7 @@ type Reason = keyof typeof REASONS;
 const CHOOSABLE = (Object.keys(REASONS) as Reason[]).filter(r => r !== "BATCH_EDIT");
 const blankAdj = { reason: "" as Reason | "", direction: "out" as "out" | "in", quantity: "", note: "" };
 
-const blank = { medicineName: "", form: "", strength: "", batchNo: "", expiryDate: "", quantity: "", unit: "", reorderLevel: "", supplier: "", location: "", salePrice: "" };
+const blank = { medicineId: "", medicineName: "", form: "", strength: "", batchNo: "", expiryDate: "", quantity: "", unit: "", reorderLevel: "", supplier: "", location: "", salePrice: "" };
 
 export default function PharmacyPage() {
   const toast = useToast();
@@ -31,7 +34,7 @@ export default function PharmacyPage() {
   const [showForm, setShowForm] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<"all" | "low" | "expiring">("all");
-  const [tab, setTab] = useState<"stock" | "adjustments" | "orders" | "purchases" | "suppliers" | "report">("stock");
+  const [tab, setTab] = useState<"stock" | "dispensed" | "adjustments" | "orders" | "purchases" | "suppliers" | "report">("stock");
   // An order chosen with Orders → Receive, filled into the Purchases form.
   const [receiveOrder, setReceiveOrder] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState<StockItem | null>(null);
@@ -44,7 +47,15 @@ export default function PharmacyPage() {
     return m && now !== null ? Math.ceil((new Date(+m[1], +m[2] - 1, +m[3]).getTime() - now) / 86_400_000) : Infinity;
   };
   const { data: stock, error, reload } = useFetch<StockItem[]>("/api/pharmacy/stock");
-  const set = (k: keyof typeof blank) => (v: string) => setF(s => ({ ...s, [k]: v }));
+  // A typed name no longer belongs to the medicine chosen from the list.
+  const set = (k: keyof typeof blank) => (v: string) => setF(s => ({ ...s, [k]: v, ...(k === "medicineName" ? { medicineId: "" } : {}) }));
+  const { data: medicines } = useFetch<Medicine[]>(can("pharmacy.write") ? "/api/medicines" : null);
+  // Choosing a medicine from the list fills its name, formulation, strength and unit and links the batch to it.
+  function pickMedicine(id: string) {
+    const m = medicines?.find(x => x.medicine_id === id);
+    if (!m) return setF(s => ({ ...s, medicineId: "" }));
+    setF(s => ({ ...s, medicineId: m.medicine_id, medicineName: m.name, form: m.form ? FORMS.find(x => x.key === m.form)?.short ?? m.form : s.form, strength: m.strength ?? s.strength, unit: m.unit ?? s.unit }));
+  }
 
   async function save() {
     if (!f.medicineName.trim()) return toast("Medicine name is required");
@@ -66,7 +77,7 @@ export default function PharmacyPage() {
     setEditing(x.stock_id);
     setShowForm(true);
     setF({
-      medicineName: x.medicine_name, form: x.form ?? "", strength: x.strength ?? "", batchNo: x.batch_no ?? "", expiryDate: x.expiry_date ?? "",
+      medicineId: x.medicine_id ?? "", medicineName: x.medicine_name, form: x.form ?? "", strength: x.strength ?? "", batchNo: x.batch_no ?? "", expiryDate: x.expiry_date ?? "",
       quantity: String(x.quantity), unit: x.unit ?? "", reorderLevel: String(x.reorder_level), supplier: x.supplier ?? "", location: x.location ?? "",
       salePrice: x.sale_price == null ? "" : String(x.sale_price),
     });
@@ -122,7 +133,7 @@ export default function PharmacyPage() {
         actions={tab === "stock" && can("pharmacy.write") && !showForm && !editing ? <Button variant="primary" onClick={() => setShowForm(true)}>+ Add stock</Button> : undefined}
       />
       <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="View">
-        {([["stock", "Stock"], ["adjustments", "Adjustments"], ["orders", "Orders"], ["purchases", "Purchases"], ["suppliers", "Suppliers"], ["report", "Report"]] as const).map(([k, label]) => (
+        {([["stock", "Stock"], ["dispensed", "Dispensed"], ["adjustments", "Adjustments"], ["orders", "Orders"], ["purchases", "Purchases"], ["suppliers", "Suppliers"], ["report", "Report"]] as const).map(([k, label]) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? "bg-brand text-white" : "bg-hover text-ink-2 hover:text-ink"}`}>{label}</button>
         ))}
@@ -131,10 +142,22 @@ export default function PharmacyPage() {
       {tab === "purchases" && <PurchasesView onReceived={reload} fromOrder={receiveOrder} onOrderUsed={() => setReceiveOrder(null)} />}
       {tab === "suppliers" && <SuppliersView />}
       {tab === "adjustments" && <AdjustmentsView />}
+      {tab === "dispensed" && <DispensedView />}
       {tab === "report" && <PharmacyReport />}
       {tab === "stock" && <>
       {can("pharmacy.write") && (showForm || editing) && (
       <Card title={editing ? "Edit stock item" : "Add stock"}>
+        <div className="max-w-xl">
+          <Field label="From the medicine list">
+            <Select aria-label="Medicine from the list" value={f.medicineId} onChange={e => pickMedicine(e.target.value)}>
+              <option value="">{medicines?.length ? "Choose, or type the details below" : "No medicines in the list yet"}</option>
+              {(medicines ?? []).map(m => <option key={m.medicine_id} value={m.medicine_id}>{[m.name, m.form ? FORMS.find(x => x.key === m.form)?.short : null, m.strength].filter(Boolean).join(" · ")}</option>)}
+            </Select>
+          </Field>
+        </div>
+        {f.medicineId && medicines?.find(m => m.medicine_id === f.medicineId)?.ingredients && (
+          <p className="-mt-1 mb-3 text-sm text-muted">Ingredients: {medicines.find(m => m.medicine_id === f.medicineId)!.ingredients}</p>
+        )}
         <Grid cols={4}>
           <TextField label="Medicine name*" value={f.medicineName} onChange={set("medicineName")} />
           <TextField label="Form" value={f.form} onChange={set("form")} />
@@ -193,7 +216,7 @@ export default function PharmacyPage() {
           <Table head={can("pharmacy.write") ? ["Medicine", "Form", "Batch", "Expiry", "Qty", "Unit", "Reorder", ""] : ["Medicine", "Form", "Batch", "Expiry", "Qty", "Unit", "Reorder"]}>
             {shown.map(x => (
               <tr key={x.stock_id}>
-                <Td>{x.medicine_name}</Td><Td>{x.form || "—"}</Td><Td>{x.batch_no || "—"}</Td><Td>{fmtDate(x.expiry_date)}{daysLeft(x.expiry_date) <= 30 && <span className="ml-2"><Pill tone="red">{daysLeft(x.expiry_date) < 0 ? "Expired" : `${daysLeft(x.expiry_date)}d left`}</Pill></span>}</Td>
+                <Td><span title={x.medicine_ingredients ? `Ingredients: ${x.medicine_ingredients}` : undefined}>{x.medicine_name}</span>{x.medicine_ingredients && <span className="block max-w-xs truncate text-xs text-muted">{x.medicine_ingredients}</span>}</Td><Td>{x.form || "—"}</Td><Td>{x.batch_no || "—"}</Td><Td>{fmtDate(x.expiry_date)}{daysLeft(x.expiry_date) <= 30 && <span className="ml-2"><Pill tone="red">{daysLeft(x.expiry_date) < 0 ? "Expired" : `${daysLeft(x.expiry_date)}d left`}</Pill></span>}</Td>
                 <Td>{x.quantity}{x.low_stock && <span className="ml-2"><Pill tone="amber">Low</Pill></span>}</Td><Td>{x.unit || "—"}</Td><Td>{x.reorder_level}</Td>
                 {can("pharmacy.write") && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button><Button onClick={() => startAdjust(x)}>Adjust</Button><Button variant="danger" onClick={() => remove(x)}>Remove</Button></span></Td>}
               </tr>
@@ -203,6 +226,77 @@ export default function PharmacyPage() {
       </Card>
       </>}
     </>
+  );
+}
+
+const csvCell = (v: unknown) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+
+/** Every medicine line dispensed from this location's stock: date range, search, and batch trace (who got a batch). */
+function DispensedView() {
+  const toast = useToast();
+  const router = useRouter();
+  const { open } = usePatient();
+  const { can } = useAuth();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [q, setQ] = useState("");
+  const [batch, setBatch] = useState("");
+  const [term, setTerm] = useState({ q: "", batch: "" });
+  useEffect(() => { const t = setTimeout(() => setTerm({ q: q.trim(), batch: batch.trim() }), 300); return () => clearTimeout(t); }, [q, batch]);
+  const qs = `from=${from}&to=${to}&q=${encodeURIComponent(term.q)}&batch=${encodeURIComponent(term.batch)}`;
+  const { data, error } = useFetch<DispensedLogLine[]>(`/api/pharmacy/dispensed?${qs}`);
+  const patients = new Set((data ?? []).map(d => d.patient_id)).size;
+  const total = (data ?? []).reduce((n, d) => n + Number(d.quantity), 0);
+  const units = new Set((data ?? []).map(d => d.unit ?? "")).size === 1 ? (data?.[0]?.unit ?? "") : null;
+
+  function exportCsv() {
+    if (!data?.length) return;
+    const head = ["Dispensed", "Patient", "Patient number", "Prescription", "Medicine", "Form", "Strength", "Batch", "Expiry", "Quantity", "Unit", "Prescribed as", "Dispensed by"];
+    const body = data.map(d => [d.dispensed_at, d.patient_name, d.uhid ?? "", d.prescription_no, d.medicine_name, d.form ?? "", d.strength ?? "", d.batch_no ?? "", d.expiry_date ?? "", Number(d.quantity), d.unit ?? "", d.prescribed_name, d.dispensed_by_name ?? ""]);
+    const url = URL.createObjectURL(new Blob(["\uFEFF" + [head, ...body].map(r => r.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `dispensed-${term.batch ? `batch-${term.batch}-` : ""}${new Date().toISOString().slice(0, 10)}.csv` });
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    toast(`Exported ${data.length} line${data.length === 1 ? "" : "s"}`);
+  }
+  async function openPatient(id: string) {
+    try { await open(id); router.push("/prescription"); } catch (e) { toast(errMsg(e)); }
+  }
+
+  return (
+    <Card title="Dispensed medicines" aside={<Button onClick={exportCsv} disabled={!data?.length}>Export CSV</Button>}>
+      <div className="mb-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Patient, number, medicine or prescription" aria-label="Search dispensed" />
+        <Input value={batch} onChange={e => setBatch(e.target.value)} placeholder="Batch number (who received it)" aria-label="Batch number" />
+        <label className="flex items-center gap-2 text-sm text-ink-2">From <Input type="date" aria-label="From date" value={from} onChange={e => setFrom(e.target.value)} /></label>
+        <label className="flex items-center gap-2 text-sm text-ink-2">To <Input type="date" aria-label="To date" value={to} onChange={e => setTo(e.target.value)} /></label>
+      </div>
+      {data && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted">
+          <span>{data.length}{data.length >= 2000 ? "+ (latest 2000)" : ""} line{data.length === 1 ? "" : "s"} · {patients} patient{patients === 1 ? "" : "s"}{units !== null && data.length ? ` · ${Number(total.toFixed(3))} ${units}` : ""}</span>
+          {term.batch && <Pill tone="amber">{`Batch ${term.batch}: ${patients} patient${patients === 1 ? "" : "s"} received it`}</Pill>}
+          {(q || batch || from || to) && <Button onClick={() => { setQ(""); setBatch(""); setFrom(""); setTo(""); }}>Clear filters</Button>}
+        </div>
+      )}
+      {error ? <Empty>Could not load the dispensing log: {error}</Empty> : data === null ? <Empty>Loading…</Empty> : data.length ? (
+        <Table head={["Dispensed", "Patient", "Prescription", "Medicine", "Batch", "Expiry", "Qty", "By"]}>
+          {data.map(d => (
+            <tr key={d.id}>
+              <Td>{fmtDateTime(d.dispensed_at)}</Td>
+              <Td>
+                <button type="button" disabled={!can("patients.view")} onClick={() => openPatient(d.patient_id)} className="text-left font-semibold text-brand hover:underline disabled:text-ink disabled:no-underline">{d.patient_name}</button>
+                {d.uhid && <div className="text-xs text-muted">{d.uhid}</div>}
+              </Td>
+              <Td>{d.prescription_no}</Td>
+              <Td>{[d.medicine_name, d.strength].filter(Boolean).join(" ")}{d.form ? <div className="text-xs text-muted">{d.form}</div> : null}</Td>
+              <Td>{d.batch_no ? <button type="button" onClick={() => setBatch(d.batch_no!)} className="text-brand hover:underline" title="Show everyone who received this batch">{d.batch_no}</button> : "—"}</Td>
+              <Td>{d.expiry_date ? fmtDate(d.expiry_date) : "—"}</Td>
+              <Td>{Number(d.quantity)} {d.unit ?? ""}</Td>
+              <Td>{d.dispensed_by_name ?? "—"}</Td>
+            </tr>
+          ))}
+        </Table>
+      ) : <Empty>{q || batch || from || to ? "Nothing dispensed matches." : "Nothing dispensed from this location yet."}</Empty>}
+    </Card>
   );
 }
 

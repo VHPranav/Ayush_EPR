@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  BookOpenText, MapPin, CalendarDays, CalendarRange, ClipboardList, DoorOpen, FileCheck2, FileSpreadsheet, FileText, FlaskConical, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
-  LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, Wallet, TrendingUp, ChartColumn, ShieldAlert, Activity, HeartPulse, Flower2, type LucideIcon,
+  BookOpenText, MapPin, CalendarDays, CalendarRange, ClipboardList, DoorOpen, FileCheck2, FileSpreadsheet, FileText, FlaskConical, PillBottle, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
+  LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, Wallet, TrendingUp, ChartColumn, ShieldAlert, Activity, HeartPulse, Flower2, Settings, type LucideIcon,
   GitMerge, Armchair,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -67,12 +67,14 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { href: "/pharmacy", label: "Pharmacy", icon: Package, perm: "pharmacy.read" },
       { href: "/treatment-master", label: "Treatment Master", icon: ListChecks, perm: "treatments.read" },
       { href: "/programmes", label: "Retreats & programmes", icon: CalendarRange, perm: "treatments.read" },
+      { href: "/medicines", label: "Medicines", icon: PillBottle, perm: "products.read" },
       { href: "/products", label: "Herbal products", icon: FlaskConical, perm: "products.read" },
     ],
   },
   {
     section: "Administration",
     items: [
+      { href: "/settings", label: "Settings", icon: Settings, perm: "users.manage" },
       { href: "/integration", label: "Waflo integration", icon: ShieldCheck, perm: "integration.manage" },
       { href: "/users", label: "Users", icon: UsersRound, perm: "users.manage" },
       { href: "/locations", label: "Locations & departments", icon: MapPin, perm: "users.manage" },

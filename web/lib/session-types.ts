@@ -1,18 +1,24 @@
 // Kinds of treatment session and the fields each kind records (saved in treatment_sessions.details).
 // Keep in step with SESSION_TYPES / SESSION_DETAIL_FIELDS in server/validation.js.
 
-export type SessionType = "PANCHAKARMA" | "YOGA" | "PHYSIOTHERAPY" | "OTHER";
+export type SessionType = "PANCHAKARMA" | "YOGA" | "PHYSIOTHERAPY" | "SPEECH_THERAPY" | "NEURO_REHAB" | "OTHER";
 
 export const SESSION_TYPES: { value: SessionType; label: string }[] = [
   { value: "PANCHAKARMA", label: "Panchakarma" },
   { value: "YOGA", label: "Yoga" },
   { value: "PHYSIOTHERAPY", label: "Physiotherapy" },
+  { value: "SPEECH_THERAPY", label: "Speech therapy" },
+  { value: "NEURO_REHAB", label: "Neuro-rehabilitation" },
   { value: "OTHER", label: "Other" },
 ];
 
 export const sessionTypeLabel = (t: string | null | undefined) => SESSION_TYPES.find(x => x.value === t)?.label ?? "Other";
 
-export type DetailField = { key: string; label: string; kind: "text" | "area" | "pain"; placeholder?: string };
+export type DetailField = { key: string; label: string; kind: "text" | "area" | "pain" | "select"; placeholder?: string; options?: readonly string[] };
+
+/** Assistance levels for neuro-rehabilitation, most independent first (keep in step with server/validation.js). */
+export const ASSISTANCE_LEVELS = ["Independent", "Supervision", "Minimal assistance", "Moderate assistance", "Maximal assistance", "Dependent"] as const;
+export const SPEECH_AREAS = ["Speech / articulation", "Language", "Voice", "Fluency", "Swallowing", "Cognitive-communication"] as const;
 
 export const SESSION_FIELDS: Partial<Record<SessionType, DetailField[]>> = {
   YOGA: [
@@ -31,6 +37,23 @@ export const SESSION_FIELDS: Partial<Record<SessionType, DetailField[]>> = {
     { key: "exercises", label: "Exercises given (sets / reps)", kind: "area" },
     { key: "homeProgramme", label: "Home exercise programme", kind: "area" },
     { key: "functionalProgress", label: "Functional progress", kind: "area", placeholder: "Walking, stairs, sitting tolerance…" },
+  ],
+  SPEECH_THERAPY: [
+    { key: "speechArea", label: "Area worked on", kind: "select", options: SPEECH_AREAS },
+    { key: "goals", label: "Session goals", kind: "area", placeholder: "e.g. produce /s/ at word level, follow 2-step commands…" },
+    { key: "activities", label: "Activities / techniques", kind: "area", placeholder: "Drills, picture naming, oral-motor exercises, AAC…" },
+    { key: "performance", label: "Performance / accuracy", kind: "text", placeholder: "e.g. /s/ in words 80% with minimal cues" },
+    { key: "swallowing", label: "Swallowing: safety and diet texture", kind: "area", placeholder: "Signs of aspiration, recommended food and fluid textures…" },
+    { key: "homePractice", label: "Home practice given", kind: "area" },
+  ],
+  NEURO_REHAB: [
+    { key: "condition", label: "Condition", kind: "text", placeholder: "e.g. left hemiparesis after stroke, Parkinson's" },
+    { key: "assistance", label: "Assistance level", kind: "select", options: ASSISTANCE_LEVELS },
+    { key: "balanceGait", label: "Balance and gait", kind: "area", placeholder: "Sitting / standing balance, walking aid, distance, falls…" },
+    { key: "motorFunction", label: "Motor / upper limb function", kind: "area", placeholder: "Strength, tone, grip, fine motor tasks…" },
+    { key: "techniques", label: "Techniques used", kind: "area", placeholder: "Task-specific training, mirror therapy, FES, constraint-induced…" },
+    { key: "functionalProgress", label: "Functional progress", kind: "area", placeholder: "Transfers, dressing, feeding, walking…" },
+    { key: "homeProgramme", label: "Home programme", kind: "area" },
   ],
 };
 
@@ -76,6 +99,8 @@ export function guessSessionType(category: string | null | undefined, roles: str
   if (c.includes("panchakarma")) return "PANCHAKARMA";
   if (c.includes("yoga")) return "YOGA";
   if (c.includes("physio")) return "PHYSIOTHERAPY";
+  if (c.includes("speech")) return "SPEECH_THERAPY";
+  if (c.includes("neuro")) return "NEURO_REHAB";
   if (roles.includes("YOGA_THERAPIST")) return "YOGA";
   if (roles.includes("PHYSIOTHERAPIST")) return "PHYSIOTHERAPY";
   if (roles.includes("PANCHAKARMA_THERAPIST")) return "PANCHAKARMA";

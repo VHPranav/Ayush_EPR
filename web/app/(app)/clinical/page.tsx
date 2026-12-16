@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { api, download } from "@/lib/api";
 import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
-import { printInvestigationRequest } from "@/lib/print";
+import { printInvestigationRequest, printInvestigationResults } from "@/lib/print";
 import { INV_STATUS } from "@/lib/investigations";
 import type { Lang } from "@/lib/prescription-text";
 import { usePatient } from "@/lib/patient";
@@ -244,6 +244,16 @@ function InvestigationsCard() {
     } catch (e) { toast(errMsg(e)); }
   }
   const print = (x: Investigation) => { if (patient && !printInvestigationRequest(patient, x, settings?.[lang], lang)) toast("Allow pop-ups for this site to print"); };
+  const printResult = (x: Investigation) => { if (patient && !printInvestigationResults(patient, [x], settings?.[lang], lang)) toast("Allow pop-ups for this site to print"); };
+  const [from, setFrom] = useState(""), [to, setTo] = useState("");
+  const withResult = (data ?? []).filter(x => x.status === "RESULTED" || x.status === "REVIEWED");
+  function printAll() {
+    if (!patient) return;
+    const day = (x: Investigation) => (x.result_date ?? x.requested_date ?? x.created_at ?? "").slice(0, 10);
+    const list = withResult.filter(x => (!from || day(x) >= from) && (!to || day(x) <= to));
+    if (!list.length) { toast("No investigation results in this period"); return; }
+    if (!printInvestigationResults(patient, list, settings?.[lang], lang, { from: from || undefined, to: to || undefined })) toast("Allow pop-ups for this site to print");
+  }
   const [resultFor, setResultFor] = useState<string | null>(null);
   async function review(x: Investigation) {
     const note = window.prompt(`Mark the result of ${x.test_name} as reviewed. Note (optional), e.g. "discussed with patient", "repeat in 3 months":`);
@@ -275,8 +285,16 @@ function InvestigationsCard() {
         <Button variant="primary" onClick={request}>Request investigation</Button>
       </Stack>
       )}
-      <div className="mt-3 flex items-center justify-end gap-1 text-xs text-muted">
-        Print requests in
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-1 text-xs text-muted">
+        {withResult.length > 0 && (
+          <span className="mr-auto flex flex-wrap items-center gap-1.5">
+            <Input type="date" aria-label="Results from" title="Results from (optional)" value={from} onChange={e => setFrom(e.target.value)} className="!w-auto !py-1 text-xs" />
+            <span>to</span>
+            <Input type="date" aria-label="Results to" title="Results to (optional)" value={to} onChange={e => setTo(e.target.value)} className="!w-auto !py-1 text-xs" />
+            <Button onClick={printAll}>Print all results ({withResult.length})</Button>
+          </span>
+        )}
+        Print in
         {(["en", "me"] as Lang[]).map(l => (
           <button key={l} type="button" aria-pressed={lang === l} onClick={() => setLang(l)}
             className={`rounded-md px-2 py-0.5 font-medium ${lang === l ? "bg-hover text-ink" : "hover:text-ink"}`}>{l === "en" ? "English" : "Crnogorski"}</button>
@@ -315,6 +333,7 @@ function InvestigationsCard() {
             {x.status !== "CANCELLED" && (
               <div className="mt-1.5 flex flex-wrap gap-2">
                 <Button onClick={() => print(x)}>Print request</Button>
+                {(x.status === "RESULTED" || x.status === "REVIEWED") && <Button onClick={() => printResult(x)}>Print report</Button>}
                 {(x.status === "REQUESTED" || x.status === "RESULTED") && can("chart.write") && resultFor !== x.id && (
                   <Button variant={x.status === "REQUESTED" ? "primary" : undefined} onClick={() => setResultFor(x.id)}>{x.status === "REQUESTED" ? "Add result" : "Correct result"}</Button>
                 )}

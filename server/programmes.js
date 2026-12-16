@@ -4,6 +4,7 @@
 import { requirePerm } from './permissions.js';
 import { transactional } from './transaction.js';
 import { checkBooking, isUuid } from './therapy-rooms.js';
+import { sessionDetails } from './validation.js';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -58,7 +59,131 @@ const PROGRAMME_SELECT = `SELECT p.*, COALESCE((SELECT json_agg(json_build_objec
     'start_time',to_char(i.start_time,'HH24:MI'),'duration_minutes',i.duration_minutes,'room_id',i.room_id,'room_name',r.name) ORDER BY i.sort_order)
     FROM programme_items i LEFT JOIN treatment_rooms r ON r.room_id=i.room_id WHERE i.programme_id=p.programme_id),'[]') AS items FROM programmes p`;
 
+/** Sessions a day for a prescribed treatment's frequency (the Prescription page's choices); "As required" has none. */
+const TIMES_PER_DAY = { 'Once daily': 1, 'Twice daily': 2, 'Thrice daily': 3 };
+/** How many sessions a prescribed treatment asks for (times a day × days), or null when it cannot be told. */
+export function prescribedSessions(frequency, duration) {
+  const perDay = TIMES_PER_DAY[(frequency ?? '').trim()];
+  const days = /^(\d+)\s*days?$/i.exec((duration ?? '').trim());
+  return perDay && days ? perDay * Number(days[1]) : null;
+}
+const withCounts = r => {
+  const prescribed = prescribedSessions(r.frequency, r.duration);
+  return { ...r, prescribed, remaining: prescribed === null ? null : Math.max(prescribed - r.planned - r.done - r.missed, 0) };
+};
+
 export function registerProgrammes({ app, pool, auth, audit }) {
+  // GET /api/patients/:id/prescribed-treatments: the treatments written in the patient's prescriptions (not cancelled)
+  // with how many sessions were prescribed (times a day × days; none for "As required") and how many are booked,
+  // done or missed, so reception and therapists can see what is still to schedule.
+  app.get('/api/patients/:id/prescribed-treatments', auth, requirePerm('clinical.read'), async (req, res) => {
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Patient not found' });
+    const { rows } = await pool.query(
+      `SELECT pt.row_id, pt.treatment_name, pt.frequency, pt.duration, rx.prescription_id, rx.prescription_no, rx.prescribed_at,
+              u.display_name AS prescriber_name,
+              count(ts.id) FILTER (WHERE upper(ts.status)='PLANNED')::int AS planned,
+              count(ts.id) FILTER (WHERE upper(ts.status)='COMPLETED')::int AS done,
+              count(ts.id) FILTER (WHERE upper(ts.status)='MISSED')::int AS missed
+         FROM prescription_treatments pt JOIN prescriptions rx ON rx.prescription_id=pt.prescription_id
+         LEFT JOIN users u ON u.user_id=rx.prescriber_user
+         LEFT JOIN treatment_sessions ts ON ts.prescription_treatment_id=pt.row_id
+        WHERE rx.patient_id=$1 AND rx.status<>'CANCELLED'
+        GROUP BY pt.row_id, rx.prescription_id, u.display_name ORDER BY rx.prescribed_at DESC, pt.sort_order`, [req.params.id]);
+    res.json(rows.map(withCounts));
+  });
+
+  // GET /api/treatments/to-schedule: for the Dashboard, what doctors prescribed in the last 180 days for patients of
+  // this location that is not scheduled yet: treatment lines with sessions still to book ("As required" ones with none
+  // booked) and prescribed programmes nobody enrolled the patient in. Oldest first.
+  app.get('/api/treatments/to-schedule', auth, requirePerm('clinical.read'), async (req, res) => {
+    const [lines, progs] = await Promise.all([
+      pool.query(
+        `SELECT pt.row_id, pt.treatment_name, pt.frequency, pt.duration, rx.prescription_id, rx.prescription_no, rx.prescribed_at,
+                p.patient_id, p.name AS patient_name, p.uhid, u.display_name AS prescriber_name,
+                count(ts.id) FILTER (WHERE upper(ts.status)='PLANNED')::int AS planned,
+                count(ts.id) FILTER (WHERE upper(ts.status)='COMPLETED')::int AS done,
+                count(ts.id) FILTER (WHERE upper(ts.status)='MISSED')::int AS missed
+           FROM prescription_treatments pt JOIN prescriptions rx ON rx.prescription_id=pt.prescription_id
+           JOIN patients p ON p.patient_id=rx.patient_id
+           LEFT JOIN users u ON u.user_id=rx.prescriber_user
+           LEFT JOIN treatment_sessions ts ON ts.prescription_treatment_id=pt.row_id AND upper(ts.status)<>'CANCELLED'
+          WHERE rx.status<>'CANCELLED' AND rx.prescribed_at > now() - interval '180 days' AND p.merged_into IS NULL
+            AND COALESCE(p.location_id, default_location_id())=$1
+          GROUP BY pt.row_id, rx.prescription_id, p.patient_id, u.display_name
+          ORDER BY rx.prescribed_at, pt.sort_order`, [req.auth.location_id]),
+      pool.query(
+        `SELECT rx.prescription_id, rx.prescription_no, rx.prescribed_at, rx.programme_name, rx.programme_days,
+                to_char(rx.programme_start,'YYYY-MM-DD') AS programme_start, p.patient_id, p.name AS patient_name, p.uhid,
+                u.display_name AS prescriber_name
+           FROM prescriptions rx JOIN patients p ON p.patient_id=rx.patient_id LEFT JOIN users u ON u.user_id=rx.prescriber_user
+          WHERE rx.programme_id IS NOT NULL AND rx.status<>'CANCELLED' AND rx.prescribed_at > now() - interval '180 days' AND p.merged_into IS NULL
+            AND COALESCE(p.location_id, default_location_id())=$1
+            AND NOT EXISTS (SELECT 1 FROM patient_programmes e WHERE e.prescription_id=rx.prescription_id AND e.status<>'CANCELLED')
+          ORDER BY rx.prescribed_at`, [req.auth.location_id]),
+    ]);
+    const treatments = lines.rows.map(withCounts)
+      .filter(l => (l.prescribed === null ? l.planned + l.done + l.missed === 0 : l.remaining > 0));
+    res.json({ treatments, programmes: progs.rows });
+  });
+
+  // POST /api/prescription-treatments/:id/book { startDate, times: ['09:00', …], durationMinutes, roomId?, therapistId?,
+  //   sessionType?, sessions? } books the sessions of a prescribed treatment still to schedule, one per time a day from
+  //   the start date. sessions: how many to book (default: all still to schedule; required for "As required").
+  //   A room or therapist not free at a time is left empty on that session and reported, as for a programme.
+  app.post('/api/prescription-treatments/:id/book', auth, requirePerm('sessions.write'), transactional(pool, async (req, res, c) => {
+    const b = req.body || {};
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Treatment not found' });
+    const line = (await c.query(
+      `SELECT pt.*, rx.patient_id, rx.status AS rx_status,
+              (SELECT count(*)::int FROM treatment_sessions ts WHERE ts.prescription_treatment_id=pt.row_id AND upper(ts.status) IN ('PLANNED','COMPLETED','MISSED')) AS used
+         FROM prescription_treatments pt JOIN prescriptions rx ON rx.prescription_id=pt.prescription_id WHERE pt.row_id=$1 FOR UPDATE OF pt`, [req.params.id])).rows[0];
+    if (!line) return res.status(404).json({ error: 'Treatment not found' });
+    if (line.rx_status === 'CANCELLED') return res.status(409).json({ error: 'This prescription was cancelled' });
+    if (!DATE.test(b.startDate || '')) return res.status(400).json({ error: 'Choose a start date' });
+    const perDay = TIMES_PER_DAY[(line.frequency ?? '').trim()] ?? 1;
+    const times = Array.isArray(b.times) ? b.times : [];
+    if (times.length !== perDay || times.some(t => !TIME.test(t ?? ''))) return res.status(400).json({ error: perDay === 1 ? 'Choose the start time' : `Choose ${perDay} start times, one for each session of the day` });
+    if ([...times].sort().join() !== times.join() || new Set(times).size !== times.length) return res.status(400).json({ error: 'Give the times of the day in order' });
+    const minutes = Number(b.durationMinutes);
+    if (!Number.isInteger(minutes) || minutes < 5 || minutes > 600) return res.status(400).json({ error: 'Session length must be 5 to 600 minutes' });
+    if (times.some(t => toMin(t) + minutes > 24 * 60)) return res.status(400).json({ error: 'A session would end after midnight' });
+    if (b.therapistId && !isUuid(b.therapistId)) return res.status(400).json({ error: 'That therapist cannot be chosen' });
+    if (b.roomId && !isUuid(b.roomId)) return res.status(400).json({ error: 'That room does not exist or is no longer in use' });
+    const kind = b.sessionType ? sessionDetails(b.sessionType, null) : { type: null };
+    if (kind.error) return res.status(400).json({ error: kind.error });
+    const prescribed = prescribedSessions(line.frequency, line.duration);
+    const left = prescribed === null ? null : Math.max(prescribed - line.used, 0);
+    let count = b.sessions === undefined || b.sessions === null || b.sessions === '' ? left : Number(b.sessions);
+    if (count === null) return res.status(400).json({ error: 'This treatment is "as required": give the number of sessions to book' });
+    if (!Number.isInteger(count) || count < 1 || count > 90) return res.status(400).json({ error: left === 0 ? 'All prescribed sessions are already booked' : 'Number of sessions must be 1 to 90' });
+    if (left !== null && count > left) return res.status(409).json({ error: `Only ${left} session(s) of this treatment are still to schedule` });
+
+    const conflicts = [];
+    const booked = [];
+    for (let i = 0; i < count; i++) {
+      const startTime = times[i % perDay];
+      const slot = { sessionDate: addDays(b.startDate, Math.floor(i / perDay)), startTime, endTime: toTime(toMin(startTime) + minutes), status: 'PLANNED', locationId: req.auth.location_id };
+      let roomId = b.roomId || null, tid = b.therapistId || null, problem = await checkBooking(c, { ...slot, roomId, therapistId: tid });
+      const notes = [];
+      if (problem && roomId && tid) {
+        const roomOnly = await checkBooking(c, { ...slot, roomId, therapistId: null });
+        if (!roomOnly) { notes.push(problem); tid = null; problem = null; }
+        else if (!(await checkBooking(c, { ...slot, roomId: null, therapistId: tid }))) { notes.push(roomOnly); roomId = null; problem = null; }
+      }
+      if (problem) { notes.push(problem); roomId = null; tid = null; }
+      const s = (await c.query(
+        `INSERT INTO treatment_sessions(patient_id,session_date,start_time,end_time,practitioner_id,status,room_id,therapist_id,prescription_treatment_id,treatment_name,session_type,location_id)
+         VALUES($1,$2,$3,$4,$5,'PLANNED',$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [line.patient_id, slot.sessionDate, slot.startTime, slot.endTime, req.auth.user_id, roomId, tid, line.row_id, line.treatment_name, kind.type, req.auth.location_id])).rows[0];
+      booked.push(s.id);
+      if (notes.length) conflicts.push({ date: slot.sessionDate, time: `${slot.startTime}–${slot.endTime}`, treatment: line.treatment_name, problem: notes.join('; ') });
+    }
+    await audit(req, 'BOOK_PRESCRIBED_SESSIONS', 'prescription_treatments', line.row_id, line.patient_id,
+      { treatment: line.treatment_name, startDate: b.startDate, sessions: booked.length, conflicts: conflicts.length });
+    res.status(201).json({ booked: booked.length, conflicts });
+  }));
+
+
   // ── Templates ───────────────────────────────────────────────────────────────
   app.get('/api/programmes', auth, async (req, res) => {
     const { rows } = await pool.query(`${PROGRAMME_SELECT} WHERE p.location_id=$1 ${req.query.all ? '' : 'AND p.active'} ORDER BY p.active DESC, lower(p.name)`, [req.auth.location_id]);
@@ -142,6 +267,14 @@ export function registerProgrammes({ app, pool, auth, audit }) {
     if (!isUuid(b.programmeId)) return res.status(400).json({ error: 'Choose a programme' });
     if (!DATE.test(b.startDate || '')) return res.status(400).json({ error: 'Choose a start date' });
     if (b.therapistId && !isUuid(b.therapistId)) return res.status(400).json({ error: 'That therapist cannot be chosen' });
+    if (b.prescriptionId) {
+      // Enrolling from a doctor's prescription: it must be this patient's, and not already enrolled.
+      if (!isUuid(b.prescriptionId)) return res.status(400).json({ error: 'That prescription cannot be used' });
+      const rx = (await c.query('SELECT programme_id FROM prescriptions WHERE prescription_id=$1 AND patient_id=$2 FOR UPDATE', [b.prescriptionId, req.params.id])).rows[0];
+      if (!rx || !rx.programme_id) return res.status(404).json({ error: 'Prescribed programme not found' });
+      if ((await c.query("SELECT 1 FROM patient_programmes WHERE prescription_id=$1 AND status<>'CANCELLED'", [b.prescriptionId])).rowCount)
+        return res.status(409).json({ error: 'The patient is already enrolled in this prescribed programme' });
+    }
     const p = (await c.query(`${PROGRAMME_SELECT} WHERE p.programme_id=$1 AND p.active AND p.location_id=$2`, [b.programmeId, req.auth.location_id])).rows[0];
     if (!p) return res.status(404).json({ error: 'Programme not found' });
     let price = p.price;
@@ -151,9 +284,9 @@ export function registerProgrammes({ app, pool, auth, audit }) {
     }
     const endDate = addDays(b.startDate, p.days - 1);
     const e = (await c.query(
-      `INSERT INTO patient_programmes(patient_id,programme_id,name,start_date,end_date,price,notes,created_by,location_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      `INSERT INTO patient_programmes(patient_id,programme_id,name,start_date,end_date,price,notes,created_by,location_id,prescription_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        RETURNING *, to_char(start_date,'YYYY-MM-DD') AS start_date, to_char(end_date,'YYYY-MM-DD') AS end_date`,
-      [req.params.id, p.programme_id, p.name, b.startDate, endDate, price, text(b.notes), req.auth.user_id, req.auth.location_id])).rows[0];
+      [req.params.id, p.programme_id, p.name, b.startDate, endDate, price, text(b.notes), req.auth.user_id, req.auth.location_id, b.prescriptionId || null])).rows[0];
 
     const therapistId = b.therapistId || null;
     const conflicts = [];

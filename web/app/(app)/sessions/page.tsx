@@ -8,7 +8,7 @@ import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { usePatientData } from "@/lib/use-patient-data";
-import type { Programme, ProgrammeEnrolment, ProgrammeRemaining, ProgrammeReview, StaffMember, TreatmentMaster, TreatmentRoom, TreatmentSession } from "@/lib/types";
+import type { Prescription, Programme, ProgrammeEnrolment, ProgrammeRemaining, ProgrammeReview, StaffMember, TreatmentMaster, TreatmentRoom, TreatmentSession } from "@/lib/types";
 import { SESSION_FIELDS, SESSION_TYPES, detailRows, detailsForm, detailsPayload, detailsProblem, guessSessionType, sessionTypeLabel, type SessionDetails, type SessionType } from "@/lib/session-types";
 import { AreaField, Button, Card, DataList, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, Field, Input, Select, ViewOnly } from "@/components/ui";
 
@@ -139,19 +139,10 @@ function Sessions() {
   return (
     <>
       {!canWrite && <ViewOnly what="therapy sessions" />}
-      <ProgrammesCard patientId={patient!.patient_id} canWrite={canWrite} therapists={therapists ?? []} nonce={programmesNonce} onBooked={reload} />
+      <ProgrammesCard patientId={patient!.patient_id} prescriptions={patient!.prescriptions ?? []} canWrite={canWrite} therapists={therapists ?? []} nonce={programmesNonce} onBooked={reload} />
       {prescribed.length > 0 && (
-        <Card title="Prescribed treatments">
-          <ul className="m-0 list-none divide-y divide-line p-0 text-sm">
-            {prescribed.map((t, i) => (
-              <li key={t.row_id ?? i} className="flex flex-wrap items-center gap-2 py-2">
-                <b className="text-ink">{t.treatment_name}</b>
-                <span className="text-ink-2">{[t.frequency, t.duration].filter(Boolean).join(" · ")}</span>
-                <span className="ml-auto text-xs text-muted">{t.rx}</span>
-              </li>
-            ))}
-          </ul>
-        </Card>
+        <PrescribedCard patientId={patient!.patient_id} canWrite={canWrite} therapists={therapists ?? []} rooms={rooms ?? []}
+          typeFor={name => guessSessionType(categoryOf(name), roles)} nonce={programmesNonce} onBooked={() => { reload(); setProgrammesNonce(n => n + 1); }} />
       )}
 
       <Card title="Previous sessions" aside={can("appointments.read") ? <Link href="/therapy-schedule" className="text-sm font-medium text-brand hover:underline">Room schedule</Link> : undefined}>
@@ -237,7 +228,9 @@ function Sessions() {
               <fieldset className="mb-3 rounded-xl border border-line px-4 pb-1 pt-2">
                 <legend className="px-1 text-sm font-semibold text-ink">{sessionTypeLabel(sessionType)} details</legend>
                 <Grid cols={2}>
-                  {fields.map(d => d.kind === "area"
+                  {fields.map(d => d.kind === "select"
+                    ? <SelectField key={d.key} label={d.label} value={details[d.key] ?? ""} onChange={v => setDetails(s => ({ ...s, [d.key]: v }))} options={d.options ?? []} placeholder="Select…" />
+                    : d.kind === "area"
                     ? <AreaField key={d.key} label={d.label} value={details[d.key] ?? ""} onChange={v => setDetails(s => ({ ...s, [d.key]: v }))} placeholder={d.placeholder} rows={2} />
                     : <TextField key={d.key} label={d.label} value={details[d.key] ?? ""} onChange={v => setDetails(s => ({ ...s, [d.key]: v }))} placeholder={d.placeholder}
                         {...(d.kind === "pain" ? { type: "number", min: 0, max: 10, step: 1, inputMode: "numeric" as const } : {})} />)}
@@ -262,12 +255,135 @@ function Sessions() {
 
 type Booking = { booked: number; conflicts: { date: string; time: string; treatment: string; problem: string }[] };
 
+/** A treatment written in a prescription, with its sessions counted (GET /api/patients/:id/prescribed-treatments). */
+interface PrescribedLine {
+  row_id: string; treatment_name: string; frequency: string | null; duration: string | null; prescription_no: string; prescribed_at: string;
+  prescriber_name: string | null; planned: number; done: number; missed: number; prescribed: number | null; remaining: number | null;
+}
+const PER_DAY: Record<string, number> = { "Once daily": 1, "Twice daily": 2, "Thrice daily": 3 };
+const DEFAULT_TIMES = ["09:00", "14:00", "18:00"];
+
+/** Prescribed treatments: how many sessions the doctor asked for, how many are booked / done, and booking the rest. */
+function PrescribedCard({ patientId, canWrite, therapists, rooms, typeFor, nonce, onBooked }: {
+  patientId: string; canWrite: boolean; therapists: { user_id: string; display_name: string }[]; rooms: TreatmentRoom[];
+  typeFor: (name: string) => string; nonce: number; onBooked: () => void;
+}) {
+  const toast = useToast();
+  const { data: lines, reload } = useFetch<PrescribedLine[]>(`/api/patients/${patientId}/prescribed-treatments?n=${nonce}`);
+  const [open, setOpen] = useState<string | null>(null);
+  const [f, setF] = useState({ startDate: "", times: DEFAULT_TIMES.slice(0, 1), durationMinutes: "60", roomId: "", therapistId: "", sessions: "" });
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<Booking | null>(null);
+  const line = lines?.find(l => l.row_id === open);
+  const perDay = PER_DAY[(line?.frequency ?? "").trim()] ?? 1;
+
+  function start(l: PrescribedLine) {
+    const n = PER_DAY[(l.frequency ?? "").trim()] ?? 1;
+    setOpen(l.row_id);
+    setResult(null);
+    setF(s => ({ ...s, times: DEFAULT_TIMES.slice(0, n), sessions: l.remaining === null ? "" : String(l.remaining) }));
+  }
+
+  async function book() {
+    if (!line) return;
+    if (!f.startDate) return toast("Choose the start date");
+    setBusy(true);
+    try {
+      const r = await api<Booking>(`/api/prescription-treatments/${line.row_id}/book`, {
+        body: {
+          startDate: f.startDate, times: f.times, durationMinutes: Number(f.durationMinutes), roomId: f.roomId || null, therapistId: f.therapistId || null,
+          sessionType: typeFor(line.treatment_name) || null, sessions: f.sessions === "" ? null : Number(f.sessions),
+        },
+      });
+      setResult(r);
+      toast(`${r.booked} session${r.booked === 1 ? "" : "s"} of ${line.treatment_name} booked`);
+      setOpen(null);
+      reload();
+      onBooked();
+    } catch (e) {
+      toast(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const toSchedule = (lines ?? []).filter(l => l.remaining === null || l.remaining > 0).length;
+  return (
+    <Card title="Prescribed treatments" aside={lines ? <Pill tone={toSchedule ? "amber" : "gray"}>{toSchedule ? `${toSchedule} to schedule` : "All booked"}</Pill> : undefined}>
+      {!lines ? <p className="m-0 text-sm text-muted">Loading…</p> : (
+        <ul className="m-0 list-none divide-y divide-line p-0 text-sm">
+          {lines.map(l => (
+            <li key={l.row_id} className="py-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <b className="text-ink">{l.treatment_name}</b>
+                <span className="text-ink-2">{[l.frequency, l.duration].filter(Boolean).join(" · ")}</span>
+                <span className="text-xs text-muted">{l.prescription_no}{l.prescriber_name ? ` · ${l.prescriber_name}` : ""} · {fmtDate(l.prescribed_at)}</span>
+                <span className="ml-auto flex items-center gap-2">
+                  <span className="text-xs text-muted">
+                    {l.prescribed !== null ? `${l.prescribed} prescribed · ` : ""}{l.planned} booked · {l.done} done{l.missed ? ` · ${l.missed} missed` : ""}
+                  </span>
+                  {l.remaining === null
+                    ? <Pill tone="gray">As required</Pill>
+                    : l.remaining > 0 ? <Pill tone="amber">{l.remaining} to schedule</Pill> : <Pill>All booked</Pill>}
+                  {canWrite && (l.remaining === null || l.remaining > 0) && open !== l.row_id && <Button onClick={() => start(l)}>Book sessions</Button>}
+                </span>
+              </div>
+              {open === l.row_id && (
+                <div className="mt-3 rounded-xl border border-line bg-subtle px-4 pb-1 pt-3">
+                  <Grid cols={3}>
+                    <TextField label="First day*" type="date" value={f.startDate} onChange={v => setF(s => ({ ...s, startDate: v }))} />
+                    {f.times.map((t, i) => (
+                      <TextField key={i} label={perDay > 1 ? `Time ${i + 1}*` : "Time*"} type="time" value={t}
+                        onChange={v => setF(s => ({ ...s, times: s.times.map((x, j) => (j === i ? v : x)) }))} />
+                    ))}
+                    <TextField label="Minutes*" type="number" min={5} max={600} step={5} value={f.durationMinutes} onChange={v => setF(s => ({ ...s, durationMinutes: v }))} />
+                    <TextField label={l.remaining === null ? "Sessions*" : `Sessions (up to ${l.remaining})`} type="number" min={1} max={l.remaining ?? 90}
+                      value={f.sessions} onChange={v => setF(s => ({ ...s, sessions: v }))} />
+                    <Field label="Room">
+                      <Select value={f.roomId} onChange={e => setF(s => ({ ...s, roomId: e.target.value }))}>
+                        <option value="">No room</option>
+                        {rooms.map(r => <option key={r.room_id} value={r.room_id}>{r.name}</option>)}
+                      </Select>
+                    </Field>
+                    <Field label="Therapist">
+                      <Select value={f.therapistId} onChange={e => setF(s => ({ ...s, therapistId: e.target.value }))}>
+                        <option value="">Not assigned</option>
+                        {therapists.map(t => <option key={t.user_id} value={t.user_id}>{t.display_name}</option>)}
+                      </Select>
+                    </Field>
+                  </Grid>
+                  <p className="-mt-1 mb-2 text-xs text-muted">
+                    {perDay > 1 ? `${perDay} sessions a day, ` : "One session a day, "}from the first day on. A room or therapist that is not free at a time is left empty on that session and listed below.
+                  </p>
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    <Button variant="primary" disabled={busy} onClick={book}>{busy ? "Booking…" : "Book sessions"}</Button>
+                    <Button onClick={() => setOpen(null)}>Cancel</Button>
+                  </div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {result && result.conflicts.length > 0 && (
+        <div role="alert" className="mt-3 rounded-xl bg-warn-soft px-4 py-3 text-sm text-ink">
+          <b>{result.conflicts.length} of {result.booked} sessions need attention</b>: booked without the room or therapist that was not free. Fix them on the Room schedule.
+          <ul className="m-0 mt-1 list-disc pl-5">{result.conflicts.map((c, i) => <li key={i}>{fmtDate(c.date)} {c.time} · {c.treatment}: {c.problem}</li>)}</ul>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 /** The patient's retreats / programmes with attendance, and enrolling them in one (which books all its sessions). */
-function ProgrammesCard({ patientId, canWrite, therapists, nonce, onBooked }: { patientId: string; canWrite: boolean; therapists: { user_id: string; display_name: string }[]; nonce: number; onBooked: () => void }) {
+function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce, onBooked }: { patientId: string; prescriptions: Prescription[]; canWrite: boolean; therapists: { user_id: string; display_name: string }[]; nonce: number; onBooked: () => void }) {
   const toast = useToast();
   const { data: list, reload } = useFetch<ProgrammeEnrolment[]>(`/api/patients/${patientId}/programmes?n=${nonce}`);
   const { data: programmes } = useFetch<Programme[]>(canWrite ? "/api/programmes" : null);
-  const [f, setF] = useState({ programmeId: "", startDate: "", therapistId: "", price: "" });
+  const [f, setF] = useState({ programmeId: "", startDate: "", therapistId: "", price: "", prescriptionId: "", notes: "" });
+  // Programmes the doctor prescribed that the patient is not enrolled in yet.
+  const toEnrol = prescriptions.filter(rx => rx.programme_id && rx.status !== "CANCELLED"
+    && !(list ?? []).some(e => e.prescription_id === rx.prescription_id && e.status !== "CANCELLED"));
   const [result, setResult] = useState<Booking | null>(null);
   const [busy, setBusy] = useState(false);
   const chosen = programmes?.find(p => p.programme_id === f.programmeId);
@@ -281,10 +397,10 @@ function ProgrammesCard({ patientId, canWrite, therapists, nonce, onBooked }: { 
     if (!f.startDate) return toast("Choose the start date");
     setBusy(true);
     try {
-      const r = await api<Booking>(`/api/patients/${patientId}/programmes`, { body: { ...f, therapistId: f.therapistId || null } });
+      const r = await api<Booking>(`/api/patients/${patientId}/programmes`, { body: { ...f, therapistId: f.therapistId || null, prescriptionId: f.prescriptionId || null } });
       setResult(r);
       toast(`Enrolled: ${r.booked} sessions booked`);
-      setF({ programmeId: "", startDate: "", therapistId: "", price: "" });
+      setF({ programmeId: "", startDate: "", therapistId: "", price: "", prescriptionId: "", notes: "" });
       reload();
       onBooked();
     } catch (e) {
@@ -307,9 +423,32 @@ function ProgrammesCard({ patientId, canWrite, therapists, nonce, onBooked }: { 
     }
   }
 
-  if (!list?.length && !canWrite) return null;
+  if (!list?.length && !canWrite && !toEnrol.length) return null;
   return (
     <Card title="Retreats & programmes">
+      {toEnrol.length > 0 && (
+        <div className="mb-3 rounded-xl bg-warn-soft px-4 py-3 text-sm text-ink">
+          <b>Prescribed by the doctor, to enrol</b>
+          <ul className="m-0 mt-1 list-none p-0">
+            {toEnrol.map(rx => (
+              <li key={rx.prescription_id} className="flex flex-wrap items-center gap-2 py-1">
+                <span>
+                  <b>{rx.programme_name}</b>{rx.programme_days ? ` · ${rx.programme_days} days` : ""}
+                  {rx.programme_start ? ` · from ${rx.programme_start.split("-").reverse().join("/")}` : ""}
+                  <span className="text-muted"> · {rx.prescription_no}, {fmtDate(rx.prescribed_at)}</span>
+                  {rx.programme_notes ? <span className="text-ink-2"> · {rx.programme_notes}</span> : null}
+                </span>
+                {canWrite && (
+                  <Button className="ml-auto" onClick={() => {
+                    if (!(programmes ?? []).some(p => p.programme_id === rx.programme_id)) return toast("This programme is no longer offered here: choose another one below");
+                    setF(s => ({ ...s, programmeId: rx.programme_id!, startDate: rx.programme_start ?? "", prescriptionId: rx.prescription_id, notes: rx.programme_notes ?? "", price: "" }));
+                  }}>Enrol</Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {list && list.length > 0 && (
         <ul className="m-0 mb-2 list-none divide-y divide-line p-0">
           {list.map(e => {
@@ -364,7 +503,7 @@ function ProgrammesCard({ patientId, canWrite, therapists, nonce, onBooked }: { 
         programmes && !programmes.length ? <p className="m-0 text-sm text-muted">No programmes yet: add them in Retreats &amp; programmes.</p> : <>
           <Grid cols={4}>
             <Field label="Enrol in programme">
-              <Select aria-label="Programme" value={f.programmeId} onChange={e => setF(s => ({ ...s, programmeId: e.target.value, price: "" }))}>
+              <Select aria-label="Programme" value={f.programmeId} onChange={e => setF(s => ({ ...s, programmeId: e.target.value, price: "", prescriptionId: "", notes: "" }))}>
                 <option value="">Choose…</option>
                 {(programmes ?? []).map(p => <option key={p.programme_id} value={p.programme_id}>{p.name} ({p.days} {p.days === 1 ? "day" : "days"})</option>)}
               </Select>
@@ -378,6 +517,7 @@ function ProgrammesCard({ patientId, canWrite, therapists, nonce, onBooked }: { 
             </Field>
             <TextField label="Price" type="number" min={0} step="0.01" value={f.price} onChange={v => setF(s => ({ ...s, price: v }))} placeholder={chosen?.price != null ? String(chosen.price) : "Programme price"} />
           </Grid>
+          {f.prescriptionId && <p className="-mt-1 mb-1 text-sm text-ink-2">From the doctor&apos;s prescription {prescriptions.find(r => r.prescription_id === f.prescriptionId)?.prescription_no}.</p>}
           {chosen && <p className="-mt-1 mb-2 text-sm text-muted">{chosen.items.reduce((n, i) => n + i.day_to - i.day_from + 1, 0)} sessions will be booked: {chosen.items.map(i => i.treatment_name).filter((v, i, a) => a.indexOf(v) === i).join(", ")}.</p>}
           <Button variant="primary" disabled={busy} onClick={enrol}>{busy ? "Booking…" : "Enrol and book sessions"}</Button>
         </>

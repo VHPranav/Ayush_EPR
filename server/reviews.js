@@ -162,14 +162,28 @@ export function registerReviews({ app, pool, auth, audit }) {
     res.json(rows[0]);
   }));
 
-  // GET /api/reviews/due?days=14: reviews still to do at this location, overdue first.
+  // GET /api/reviews/due?days=14: reviews still to do at this location, overdue first. kind SCALE is a scored review
+  // point; kind PLAN (only for users who can read clinical records) is an active treatment plan whose latest signed
+  // version has a review date in that window, for patients registered at this location.
   app.get('/api/reviews/due', auth, requirePerm('appointments.read'), async (req, res) => {
     const days = Math.min(Math.max(Number(req.query.days) || 14, 0), 365);
     const { rows } = await pool.query(
-      `SELECT r.review_id, r.label, r.due_date, r.weeks, p.patient_id, p.name, p.uhid, p.phone, (r.due_date < CURRENT_DATE) AS overdue
+      `SELECT r.review_id, 'SCALE' AS kind, r.label, to_char(r.due_date,'YYYY-MM-DD') AS due_date, r.weeks, p.patient_id, p.name, p.uhid, p.phone, (r.due_date < CURRENT_DATE) AS overdue
          FROM review_points r JOIN patients p ON p.patient_id=r.patient_id
         WHERE r.location_id=$1 AND r.status='DUE' AND r.due_date <= CURRENT_DATE + $2::int ORDER BY r.due_date LIMIT 200`,
       [req.auth.location_id, days]);
+    if (req.auth.permissions?.includes('clinical.read')) {
+      const plans = (await pool.query(
+        `SELECT cr.record_id AS review_id, 'PLAN' AS kind, 'Treatment plan review' AS label, cr.payload->>'reviewDate' AS due_date, NULL::int AS weeks,
+                p.patient_id, p.name, p.uhid, p.phone, ((cr.payload->>'reviewDate')::date < CURRENT_DATE) AS overdue
+           FROM (SELECT DISTINCT ON (patient_id) * FROM clinical_records WHERE section='TREATMENT_PLAN' ORDER BY patient_id, created_at DESC) cr
+           JOIN patients p ON p.patient_id=cr.patient_id
+          WHERE p.location_id=$1 AND COALESCE(cr.payload->>'status','Active')='Active'
+            AND cr.payload->>'reviewDate' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND (cr.payload->>'reviewDate')::date <= CURRENT_DATE + $2::int
+          LIMIT 200`, [req.auth.location_id, days])).rows;
+      rows.push(...plans);
+      rows.sort((x, y) => (x.due_date < y.due_date ? -1 : x.due_date > y.due_date ? 1 : 0));
+    }
     res.json(rows);
   });
 

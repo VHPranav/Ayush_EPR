@@ -69,6 +69,32 @@ export function registerStockAdjustments({ app, pool, auth, audit }) {
     res.json(rows);
   });
 
+  // GET /api/pharmacy/dispensed?from&to&q&batch: every medicine line dispensed from this location's stock, newest first.
+  // q matches the patient (name or number), the medicine or the prescription number; batch finds every patient who
+  // received a batch (recall). Up to 2000 lines.
+  app.get('/api/pharmacy/dispensed', auth, requirePerm('pharmacy.read'), async (req, res) => {
+    const { from, to } = req.query;
+    if ((from && !DATE.test(from)) || (to && !DATE.test(to))) return res.status(400).json({ error: 'Dates must be YYYY-MM-DD' });
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+    const batch = typeof req.query.batch === 'string' ? req.query.batch.trim().slice(0, 100) : '';
+    const { rows } = await pool.query(
+      `SELECT d.id, d.created_at AS dispensed_at, d.quantity, p.prescription_id, p.prescription_no, pt.patient_id, pt.name AS patient_name, pt.uhid,
+              s.stock_id, s.medicine_name, s.form, s.strength, s.unit, s.batch_no, to_char(s.expiry_date,'YYYY-MM-DD') AS expiry_date,
+              pm.medicine_name AS prescribed_name, u.display_name AS dispensed_by_name
+         FROM dispensing_items d JOIN prescriptions p ON p.prescription_id=d.prescription_id JOIN patients pt ON pt.patient_id=p.patient_id
+         JOIN prescription_medicines pm ON pm.row_id=d.prescription_medicine_id JOIN pharmacy_stock s ON s.stock_id=d.stock_id
+         LEFT JOIN users u ON u.user_id=d.dispensed_by
+        WHERE s.location_id=$1 AND ($2::date IS NULL OR d.created_at >= $2::date) AND ($3::date IS NULL OR d.created_at < $3::date + 1)
+          AND ($4 = '' OR pt.name ILIKE '%'||$4||'%' OR pt.uhid ILIKE '%'||$4||'%' OR s.medicine_name ILIKE '%'||$4||'%'
+               OR pm.medicine_name ILIKE '%'||$4||'%' OR p.prescription_no ILIKE '%'||$4||'%')
+          AND ($5 = '' OR lower(s.batch_no) = lower($5))
+        ORDER BY d.created_at DESC, pm.sort_order LIMIT 2000`,
+      [req.auth.location_id, from || null, to || null, q, batch]);
+    await audit(pool, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'VIEW_DISPENSING_LOG', tableName: 'dispensing_items', req,
+      details: { lines: rows.length, ...(batch ? { batch } : {}), ...(q ? { search: q } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}) } });
+    res.json(rows);
+  });
+
   // POST /api/prescriptions/:id/review { decision: VALIDATED | QUERIED, note }: the pharmacist's check before dispensing.
   // A query needs a note for the prescriber. Validating again after a query clears it.
   app.post('/api/prescriptions/:id/review', auth, requirePerm('pharmacy.write'), transactional(pool, async (req, res, c) => {

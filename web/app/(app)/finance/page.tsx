@@ -12,7 +12,7 @@ import { usePatient } from "@/lib/patient";
 import { printReport } from "@/lib/print";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
-import type { DailyReceipts, FinanceAgeing, FinanceSummary, PayMethod } from "@/lib/types";
+import type { DailyReceipts, DiscountRow, FinanceAgeing, FinanceSummary, PayMethod } from "@/lib/types";
 import { RefundRequests } from "@/components/refund-requests";
 import { Button, Card, Empty, Field, Input, PageHead, Pill, StatCard, Table, Td, ViewOnly } from "@/components/ui";
 
@@ -28,10 +28,10 @@ const monthName = (ym: string) => new Date(`${ym}-01T00:00:00`).toLocaleDateStri
 
 export default function FinancePage() {
   const { can, user } = useAuth();
-  const [tab, setTab] = useState<"daily" | "summary" | "owed">("daily");
+  const [tab, setTab] = useState<"daily" | "summary" | "owed" | "discounts">("daily");
   const canDaily = can("billing.read"), canSummary = can("reports.read");
   const shown = tab !== "daily" && canSummary ? tab : canDaily ? "daily" : canSummary ? "summary" : null;
-  const tabs = ([["daily", "Daily receipts", canDaily], ["summary", "Financial summary", canSummary], ["owed", "Money owed", canSummary]] as const).filter(t => t[2]);
+  const tabs = ([["daily", "Daily receipts", canDaily], ["summary", "Financial summary", canSummary], ["owed", "Money owed", canSummary], ["discounts", "Discounts", canSummary]] as const).filter(t => t[2]);
   return (
     <>
       <PageHead title="Finance" subtitle={`Money received and paid back${user?.location ? ` at ${user.location.name}` : ""}.`} />
@@ -43,7 +43,7 @@ export default function FinancePage() {
           ))}
         </div>
       )}
-      {shown === "daily" ? <Daily /> : shown === "summary" ? <Summary /> : shown === "owed" ? <Ageing /> : <ViewOnly what="finance" />}
+      {shown === "daily" ? <Daily /> : shown === "summary" ? <Summary /> : shown === "owed" ? <Ageing /> : shown === "discounts" ? <Discounts /> : <ViewOnly what="finance" />}
     </>
   );
 }
@@ -116,6 +116,69 @@ function Daily() {
         )}
       </Card>
     </>
+  );
+}
+
+/** Invoices with a discount in a period: how much (per line and on the whole invoice), why and who gave it. */
+function Discounts() {
+  const toast = useToast();
+  const router = useRouter();
+  const { user, can } = useAuth();
+  const { open } = usePatient();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => { const now = new Date(); setFrom(f => f || iso(new Date(now.getFullYear(), now.getMonth(), 1))); setTo(v => v || iso(now)); }, 0);
+    return () => clearTimeout(t);
+  }, []);
+  const valid = !!from && !!to && from <= to;
+  const { data, error, loading } = useFetch<DiscountRow[]>(valid ? `/api/finance/discounts?from=${from}&to=${to}` : null);
+  const total = (data ?? []).reduce((t, d) => t + d.discount, 0);
+  const before = (data ?? []).reduce((t, d) => t + d.subtotal, 0);
+  const byReason = new Map<string, { n: number; amount: number }>();
+  for (const d of data ?? []) { const k = d.discount_reason || "No reason recorded"; const g = byReason.get(k) ?? { n: 0, amount: 0 }; g.n++; g.amount += d.discount; byReason.set(k, g); }
+  const how = (d: DiscountRow) => [d.line_discount > 0 ? `lines ${money(d.line_discount)}` : "", d.invoice_discount_type ? `whole invoice ${d.invoice_discount_type === "PCT" ? `${d.invoice_discount_value} %` : money(d.invoice_discount_value)}` : ""].filter(Boolean).join(" · ");
+
+  function print() {
+    if (!data) return;
+    const ok = printReport(`Discounts · ${fmtDate(from)} – ${fmtDate(to)}`, user?.location?.name ?? "", [
+      { head: ["Date", "Invoice", "Patient", "Before discount", "Discount", "How", "Reason", "By"],
+        rows: data.map(d => [fmtDate(d.account_date), d.invoice_number, `${d.patient_name} ${d.uhid ?? ""}`, d.subtotal, d.discount, how(d), d.discount_reason ?? "", d.created_by_name ?? ""]),
+        foot: ["", "", "Total", before, total, "", "", ""] },
+      { heading: "By reason", head: ["Reason", "Invoices", "Discount"], rows: [...byReason].map(([k, g]) => [k, g.n, g.amount]) },
+    ]);
+    if (!ok) toast("Allow pop-ups for this site to print");
+  }
+  async function openPatient(id: string) {
+    try { await open(id); router.push("/billing"); } catch (e) { toast(errMsg(e)); }
+  }
+
+  return (
+    <Card title="Discounts given" aside={<Button onClick={print} disabled={!data?.length}>Print</Button>}>
+      <div className="mb-3 flex flex-wrap items-end gap-3">
+        <Field label="From"><Input type="date" value={from} onChange={e => setFrom(e.target.value)} /></Field>
+        <Field label="To"><Input type="date" value={to} onChange={e => setTo(e.target.value)} /></Field>
+        {data && <span className="pb-2 text-sm text-muted">{plural(data.length, "invoice")} · {money(total)} discount{before ? ` · ${((total / before) * 100).toFixed(1)} % of ${money(before)}` : ""}</span>}
+      </div>
+      {!valid ? <Empty>Choose a period.</Empty> : error ? <Empty>Could not load discounts: {error}</Empty> : loading && !data ? <Empty>Loading…</Empty> : !data?.length ? <Empty>No discounts in this period.</Empty> : (
+        <>
+          <div className="mb-3 flex flex-wrap gap-2">{[...byReason].map(([k, g]) => <Pill key={k} tone={k === "No reason recorded" ? "amber" : "gray"}>{`${k}: ${g.n} · ${money(g.amount)}`}</Pill>)}</div>
+          <Table head={["Date", "Invoice", "Patient", "Before discount", "Discount", "How", "Reason", "By"]}>
+            {data.map(d => (
+              <tr key={d.id}>
+                <Td>{fmtDate(d.account_date)}</Td><Td>{d.invoice_number}</Td>
+                <Td>
+                  <button type="button" disabled={!can("patients.view")} onClick={() => openPatient(d.patient_id)} className="text-left font-semibold text-brand hover:underline disabled:text-ink disabled:no-underline">{d.patient_name}</button>
+                  {d.uhid && <div className="text-xs text-muted">{d.uhid}</div>}
+                </Td>
+                <Td>{money(d.subtotal)}</Td><Td>−{money(d.discount)}</Td><Td>{how(d)}</Td>
+                <Td>{d.discount_reason || <span className="text-muted">No reason recorded</span>}</Td><Td>{d.created_by_name ?? "—"}</Td>
+              </tr>
+            ))}
+          </Table>
+        </>
+      )}
+    </Card>
   );
 }
 

@@ -119,7 +119,7 @@ async function buildReport(pool, loc, from, to, settings) {
     const q = (sql, params = p) => pool.query(sql, params).then(r => r.rows);
     const thresholds = JSON.stringify(settings.meaningfulChange);
 
-    const [appts, sessions, days, revenue, programmes, progStatus, pharmacy, owed, therapists, rooms, outcomes, newPatients, clinicians, progByName] = await Promise.all([
+    const [appts, sessions, days, revenue, programmes, progStatus, pharmacy, owed, therapists, rooms, outcomes, newPatients, clinicians, progByName, neuro] = await Promise.all([
       q(`SELECT status, count(*)::int AS n FROM appointments WHERE location_id=$1 AND appointment_at >= $2::date AND appointment_at < $3::date + 1 GROUP BY status`),
       q(`SELECT upper(COALESCE(status,'COMPLETED')) AS status, count(*)::int AS n, count(DISTINCT patient_id)::int AS patients
            FROM treatment_sessions WHERE location_id=$1 AND session_date BETWEEN $2 AND $3 GROUP BY 1`),
@@ -161,6 +161,8 @@ async function buildReport(pool, loc, from, to, settings) {
                 count(*) FILTER (WHERE upper(s.status)='COMPLETED' AND s.session_type='PANCHAKARMA')::int AS panchakarma,
                 count(*) FILTER (WHERE upper(s.status)='COMPLETED' AND s.session_type='YOGA')::int AS yoga,
                 count(*) FILTER (WHERE upper(s.status)='COMPLETED' AND s.session_type='PHYSIOTHERAPY')::int AS physio,
+                count(*) FILTER (WHERE upper(s.status)='COMPLETED' AND s.session_type='SPEECH_THERAPY')::int AS speech,
+                count(*) FILTER (WHERE upper(s.status)='COMPLETED' AND s.session_type='NEURO_REHAB')::int AS neuro,
                 count(*) FILTER (WHERE upper(s.status)='COMPLETED' AND COALESCE(s.session_type,'OTHER')='OTHER')::int AS other,
                 avg((s.details->>'painBefore')::numeric) FILTER (WHERE upper(s.status)='COMPLETED' AND s.session_type='PHYSIOTHERAPY' AND s.details ? 'painBefore' AND s.details ? 'painAfter')::float AS pain_before,
                 avg((s.details->>'painAfter')::numeric) FILTER (WHERE upper(s.status)='COMPLETED' AND s.session_type='PHYSIOTHERAPY' AND s.details ? 'painBefore' AND s.details ? 'painAfter')::float AS pain_after,
@@ -233,6 +235,22 @@ async function buildReport(pool, loc, from, to, settings) {
                     count(*) FILTER (WHERE upper(status)<>'CANCELLED') AS total FROM treatment_sessions WHERE enrolment_id=e.enrolment_id) s ON true
           WHERE e.location_id=$1 AND e.start_date <= $3 AND e.end_date >= $2
           GROUP BY e.name ORDER BY count(*) DESC, e.name`),
+      // Neuro-rehabilitation: patients with two or more completed sessions in the period that record an assistance
+      // level; their first and last level compared (Independent best … Dependent worst).
+      q(`WITH lv AS (
+             SELECT s.patient_id, s.session_date, s.start_time, s.created_at,
+                    array_position(ARRAY['Independent','Supervision','Minimal assistance','Moderate assistance','Maximal assistance','Dependent'], s.details->>'assistance') AS level
+               FROM treatment_sessions s
+              WHERE s.location_id=$1 AND s.session_date BETWEEN $2 AND $3 AND upper(s.status)='COMPLETED'
+                AND s.session_type='NEURO_REHAB' AND s.details ? 'assistance'),
+           fl AS (
+             SELECT patient_id,
+                    (array_agg(level ORDER BY session_date, start_time NULLS FIRST, created_at))[1] AS first_level,
+                    (array_agg(level ORDER BY session_date DESC, start_time DESC NULLS LAST, created_at DESC))[1] AS last_level
+               FROM lv WHERE level IS NOT NULL GROUP BY patient_id HAVING count(*) >= 2)
+         SELECT count(*)::int AS patients, count(*) FILTER (WHERE last_level < first_level)::int AS improved,
+                count(*) FILTER (WHERE last_level = first_level)::int AS same, count(*) FILTER (WHERE last_level > first_level)::int AS worse
+           FROM fl`),
     ]);
 
     const count = (rows, status) => rows.find(r => r.status === status)?.n ?? 0;
@@ -274,6 +292,7 @@ async function buildReport(pool, loc, from, to, settings) {
           attendanceRate: c.attended + c.no_show ? round((c.attended / (c.attended + c.no_show)) * 100, 1) : null };
       }),
       outcomes: outcomes.map(withRate),
+      neuroRehab: neuro[0] ?? { patients: 0, improved: 0, same: 0, worse: 0 },
     };
     summary.kpis = kpiResults(summary, settings, wd);
     summary.actuals = kpiActuals(summary, wd);

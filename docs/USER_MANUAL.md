@@ -90,6 +90,11 @@ its column in blue ("Appointment · consultation"); click one to open the patien
 appointment details and the dashboard's upcoming appointments also show the room.
 
 **Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it.
+- **Discounts**: a line can have its own discount %. **Discount on the whole invoice** takes a % or an amount (€) off
+  the whole invoice; it is shared over the lines in proportion to their amount before PDV, so each line's PDV stays
+  right, and the printed invoice shows each line's effective discount. Any discount needs a **Reason** (pick one or type
+  your own, for example "Programme package"); the reason is kept on the invoice (Details) and in the audit log but is
+  not printed.
 - **Take payment** records a payment (cash, card, bank transfer…) and prints a receipt number (`R n/year`).
 - **Request refund** (anyone who bills) asks for money to be paid back. Nothing is paid yet: the request waits in
   **Refunds waiting for approval** until a second person (Finance or a Manager, never the one who asked) approves it.
@@ -99,6 +104,11 @@ appointment details and the dashboard's upcoming appointments also show the room
   like a refund, and is numbered `DR n/year` when approved.
 - Invoice numbers follow the location's series (`PR 12/2026` main clinic, e.g. `PR-LDN 3/2026` London).
 - **Details** shows lines, payments and receipts; **Print** prints the invoice. Printing is recorded in the audit log.
+  Once something is paid, the printed invoice also shows Paid, Refunded, Net paid and Balance due.
+- In **Details**, each payment and refund has **Print**: a receipt in Montenegrin and English ("Priznanica / Payment
+  receipt" or "Povraćaj novca / Refund") with the number, date, patient, invoice, method, reason (refund), amount and
+  signature lines. It is not a fiscal receipt.
+- With two Super Administrators, one asks for the refund and the other approves it (the person who asked cannot).
 
 **Finance**: Daily receipts (what was taken today, by method — for the till close) and the Financial summary (invoiced,
 received, refunded, still owed) for a period. Both print. Deposits taken and returned count as cash in and out;
@@ -107,6 +117,9 @@ for approval are listed at the top of Daily receipts. The Financial summary also
 treatment, medicine or programme brought in during the period, with its share). **Money owed** lists every open invoice
 that is still not fully paid, oldest first, grouped by age (0–30, 31–60, 61–90 and over 90 days since the invoice
 date); click a group to see only those invoices, click a patient to open their billing, and **Print** the list.
+**Discounts** lists the invoices with a discount in a period: date, invoice, patient, amount before discount, the
+discount and how it was given (per line, on the whole invoice), the reason and who made the invoice, with a total per
+reason; **Print** it. Void invoices are left out.
 
 ## 4. Clinical work
 
@@ -140,14 +153,37 @@ date); click a group to see only those invoices, click a patient to open their b
     Doctor page itself no longer shows these fields (clinic's request).
 - **Treatment plan** (under **More**): the plan made from the assessment. The top card shows the newest **Doctor's
   assessment** (diagnosis) and **Ayurveda assessment** (Prakriti, Vikriti, Ayurvedic diagnosis); the plan is linked to
-  them when saved. Add therapies under **Panchakarma**, **Yoga** and **Physiotherapy**: the therapy box suggests the
+  them when saved. Add therapies under **Panchakarma**, **Yoga**, **Physiotherapy**, **Speech therapy** and
+  **Neuro-rehabilitation**: the therapy box suggests the
   Treatment Master therapies of that category and fills in their usual frequency and duration (a name can also be
   typed). Then **Diet**, **Lifestyle**, **Goals**, a **Review date** and the **Status** (Active, On hold, Completed).
   Press **Sign and save treatment plan**; each save is a new signed version and earlier plans are listed below. Plans
   show in the Patient record (filter **Treatment plans**) and in the Clinical history summary. For therapies to be
-  suggested, give them the category Panchakarma, Yoga or Physiotherapy in the Treatment Master.
-- **Clinical documents** (on the Doctor page and on Documents): make a **Consultation report** or a **Treatment
-  plan** (the Ayurveda assessment is hidden at the clinic's request) as a PDF on the clinic letterhead, in English or Montenegrin. The content comes
+  suggested, give them the category Panchakarma, Yoga, Physiotherapy, Speech therapy or Neuro-rehabilitation in the
+  Treatment Master. Every part is printed in the Treatment plan PDF (in Montenegrin: Logopedska terapija,
+  Neurorehabilitacija).
+  - **Doctor review:** once a plan is saved, the **Doctor review** card at the top shows the last review and the next
+    review date (**Review due** when it has passed). Press **Review plan**, choose the patient's **progress** (Better /
+    Same / Worse) and a **decision**, and write a note or reason:
+    - **Continue**: choose the next review date and press **Sign review**. The plan is signed again unchanged, with the
+      review on it.
+    - **Modify**: press **Continue to edit the plan**, change the therapies, diet or goals below, then **Sign and save
+      treatment plan**. The new version carries the review and its reason. **Cancel review** drops the review.
+    - **Stop**: choose whether the plan becomes **Completed** or **On hold** and press **Sign review**.
+    Each review is part of the signed plan version, so it shows in Earlier treatment plans, the Patient record and the
+    Clinical history summary as "Doctor review".
+  - **Running programme:** when the patient is in a programme, the Doctor review card shows it with its dates, the
+    sessions done and its last programme review (decision and tolerance). **Review programme** opens Treatments, where
+    the programme itself is reviewed (continue, modify or stop its sessions).
+  - **What changed:** each plan version after the first lists its **Changes** from the version before: "+" a therapy
+    added, "−" a therapy removed, "~" a therapy's frequency, duration or notes changed, diet, lifestyle, goals, status,
+    next review or a newer linked assessment. A Continue review usually shows only "~ Next review". The
+    current version's changes are under **Changes in the current version** in the Doctor review card; older versions
+    show them in Earlier treatment plans, the Patient record and the Clinical history summary.
+- **Clinical documents** (on the Doctor page and on Documents): make a **Consultation report**, a **Clinical assessment report** (history, current medicines, vitals,
+  examination, findings, investigation results with review notes, diagnosis and impression; no medicines or plan) or a **Treatment
+  plan** (the Ayurveda assessment report is not offered here at the clinic's request; it is printed with **Print report** on
+  More > Ayurveda assessment, in English or Crnogorski, and can be saved to Documents from there) as a PDF on the clinic letterhead, in English or Montenegrin. The content comes
   from the patient's latest saved assessment, Ayurveda assessment, treatment plan, initial exam, vitals, allergies,
   prescription, programmes and next appointment, so save the assessment first. The Ayurveda diagnosis comes from the
   **Ayurveda assessment** page (older doctor assessments are used when there is none). When a **Treatment plan** has
@@ -157,11 +193,43 @@ date); click a group to see only those invoices, click a patient to open their b
   save to Documents**: it is filed under the patient's Documents as a REPORT with today's date and opens on screen.
   Empty sections are left out. Doctors can change the title, opening and closing text of each document under **Edit
   templates**; the letterhead is the one under Prescription settings. Therapists can preview but not save.
+- **Other printable documents** (Documents > Clinical documents): a list of the patient's documents that print from
+  their own pages (prescription, discharge summary, medical and treatment letters, investigation requests and reports,
+  Ayurveda assessment report, invoices and receipts), each with where it prints and a link to that page; only those the
+  user may open are listed.
+- **Branding:** every generated PDF (consultation report, treatment plan, shipping documents) and every printout
+  (prescription, invoice, receipt, letter, discharge summary, investigation request) carries the Ayush logo at the top.
+  The PDFs put the letterhead text beside the logo, with a green rule under the letterhead and above the footer. The logo
+  is `web/public/logo.png` (printouts) and `server/assets/ayush-logo.png` (PDFs); replace both files to change it.
 - **Prescription**: medicines, herbal therapy (elixirs, powders, herbal capsules, herbal tablets, oil capsules and oils) and
   treatments. The pharmacy sees it for dispensing. **Print** in English or Montenegrin on the clinic letterhead.
+- **Treatments to schedule** (Dashboard, for staff who can see clinical records): what doctors prescribed in the last
+  180 days for patients of this location that nobody has booked yet, oldest first: treatment lines with sessions
+  still to book ("3 of 6 to book"; "As required" when none is booked) and prescribed programmes not enrolled
+  ("To enrol"). Clicking a row opens the patient's Treatments page to book or enrol. A line disappears once all its
+  sessions are booked.
+- **Prescribed programme:** on the **Prescription** page the doctor can choose a programme (retreat) in **Programme**,
+  with an optional start date and a note; a prescription may hold only a programme. It is printed on the prescription
+  ("Programme: 7-day Panchakarma retreat, 7 days, starting 18.01.2027.") and shows in Prescription history as
+  **To enrol** or **Enrolled**. On **Treatments**, **Retreats & programmes** lists it under "Prescribed by the doctor,
+  to enrol"; **Enrol** fills in the programme, start date and note, then **Enrol and book sessions** books its sessions
+  and links the enrolment to the prescription. A prescribed programme can be enrolled only once.
+- **Prescribed treatments** (top of **Treatments**): every treatment written in the patient's prescriptions, with how
+  many sessions the doctor asked for (times a day × days: "Twice daily · 7 days" is 14; "As required" has no number),
+  how many are booked, done and missed, and **N to schedule**. **Book sessions** books the rest: choose the first day,
+  the time (one per session of the day for twice or thrice daily), the minutes, how many sessions (all still to
+  schedule by default; required for "As required"), and optionally a room and therapist. Sessions are booked day after
+  day from the first day and linked to the prescription line, so they show on the Room schedule and the Dashboard's
+  Today's treatments for therapists to record. A room or therapist that is not free at a time is left empty on that
+  session and listed, to fix on the Room schedule.
 - **Treatments** (formerly Therapy sessions): record each session given. Each session has a **Session type**: Panchakarma,
-  Yoga, Physiotherapy or Other. It is filled in from the therapy's Treatment Master category (or the therapist's role) and
-  can be changed. A **Yoga** session also records asanas, pranayama, meditation / relaxation, modifications and home
+  Yoga, Physiotherapy, Speech therapy, Neuro-rehabilitation or Other. It is filled in from the therapy's Treatment
+  Master category (a category containing "Speech" or "Neuro" picks those types) or the therapist's role, and can be
+  changed. A **Speech therapy** session records the area worked on (speech / articulation, language, voice, fluency,
+  swallowing, cognitive-communication), session goals, activities, performance / accuracy, swallowing safety and diet
+  texture, and home practice. A **Neuro-rehabilitation** session records the condition, the **assistance level**
+  (Independent, Supervision, Minimal, Moderate or Maximal assistance, Dependent), balance and gait, motor / upper limb
+  function, techniques, functional progress and the home programme. A **Yoga** session also records asanas, pranayama, meditation / relaxation, modifications and home
   practice. A **Physiotherapy** session records body region, pain before and after (0–10), range of motion, techniques,
   exercises, home exercise programme and functional progress. Sessions saved before this have no type and keep all
   their notes. Above Previous sessions, buttons show only one type (All, Yoga, Physiotherapy…). A physiotherapy
@@ -182,6 +250,11 @@ date); click a group to see only those invoices, click a patient to open their b
   shows **Requested**, **Result received**, **Reviewed** or **Cancelled**. **Print request** prints it on the clinic
   letterhead (English or Crnogorski, chosen above the list) with the patient's details and allergies, to hand to the lab
   or save as PDF. **Cancel request** (with a reason) while it is still waiting for its result.
+  Once a result is in, **Print report** prints the **Investigation report** on the letterhead: the test, type, lab,
+  request and result dates, the result (marked abnormal or within normal limits), the attached report's name, who
+  entered it and the doctor's review. **Print all results** (above the list, with optional from / to dates) prints every
+  result of the patient in one **Investigation results** report. Both print in the language chosen above the list and
+  are recorded in the audit log.
   When the result comes back, **Add result**: the result date, a summary, **Abnormal result** if it is outside the
   normal range, and the report. The report must first be uploaded on the patient's **Documents** page; it then appears
   in the **Report (from Documents)** list. The request shows **Result received** and a link to open the report. Until a
@@ -202,10 +275,15 @@ date); click a group to see only those invoices, click a patient to open their b
   The title, opening text and closing text come from the **Discharge summary** template (Doctor > Clinical documents >
   **Edit templates**, in both languages); the letterhead is the one in Prescription settings.
 - **Letter templates** (Doctor or Documents > Clinical documents > **Letter templates**, for doctors): the clinic's
-  letters: Referral letter, Medical certificate, Sick leave / fitness for work and To whom it may concern to start with.
+  letters: Referral letter, Medical certificate, Sick leave / fitness for work, Treatment letter and To whom it may concern
+  to start with. (The Treatment letter is also added to a list the clinic saved before it existed; once the list is
+  saved again, it stays as the clinic left it.)
   Each has a name and a subject and text in English and Crnogorski (an empty Crnogorski text uses the English one).
   Words in braces are filled in from the record when a letter is written: {patient_name}, {dob}, {uhid}, {sex},
-  {date}, {doctor}, {diagnosis}, {recipient}. Add a template with **Add template**; remove one with **Remove this
+  {date}, {doctor}, {diagnosis}, {recipient}, and for treatment: {medicines} (latest prescription), {treatments} (the
+  treatment plan's therapies and the prescription's treatments), {programme} (the running programme, else the one
+  prescribed), {plan_goals} and {next_review} (from the treatment plan); one item per line, "—" when there is none.
+  Add a template with **Add template**; remove one with **Remove this
   template** (letters already written are kept).
 - **Letters** (Discharge page > **Write a letter**, for doctors): choose a letter template and English or Crnogorski;
   the subject and text are filled in from the patient's record (name, date of birth, patient number, latest diagnosis,
@@ -232,10 +310,36 @@ Open the patient → More → **Red flags & privacy**.
 
 ## 6. Pharmacy
 
+- **Medicines** (Pharmacy & catalogue): the medicine master list, one entry per medicine with its **name**,
+  **formulation** (herbal elixir, powder, capsules, tablets, oil capsules, oil, other), **strength**, **unit**,
+  **ingredients**, a category and notes. Linking an entry to its **Herbal product** copies the product's ingredients.
+  The same name with the same formulation and strength can be in the list only once. **Archive** takes a medicine out
+  of use; **Show archived** and **Restore** bring it back. **Import from stock and herbal products** adds an entry for
+  every medicine name in stock and every herbal product not in the list yet, and links stock batches to it; check the
+  new entries and fill in strength and ingredients. The list shows how many stock batches each medicine has.
+  Doctors and pharmacists can change the list; everyone who sees products can read it.
+- **Stock and prescriptions use the list.** In **Pharmacy → Stock → Add stock**, **From the medicine list** fills the
+  name, formulation, strength and unit and links the batch to the medicine; its ingredients show under the medicine
+  in the stock list. On the **Prescription** page the medicine name suggestions come from the list (then from stock);
+  for a listed medicine the row shows its formulation, strength and ingredients, and choosing a name with only one
+  formulation sets it.
 - **Dispensing**: each prescription first needs the pharmacist's review. Tick the checks (patient and allergies, doses,
   interactions, prescription complete) and press **Validate**, or write a note and press **Query prescriber** if
   something must be checked — a queried prescription stays in the list, marked Queried, until it is validated.
   Then **Dispense**: pick the batches actually handed over for each prescription line. Stock is deducted at once.
+  A batch whose formulation is written as its name (for example "Herbal powder") matches a prescription line of that
+  formulation.
+- **Dispensing history** (patient's Prescription page, under Prescription history): everything the pharmacy handed
+  out to this patient, newest first: when, the prescription number, who dispensed it, the location, and for each
+  medicine the quantity, batch and expiry date (an expired date is shown in red). Prescriptions with medicines still
+  waiting at the pharmacy are listed first with their review state (To check, Checked to dispense, Queried). Prescription
+  history shows the date and person next to **Dispensed**. The same dispensings appear in the Patient record
+  (filter **Dispensing**) and in the Clinical history summary (**Medicines dispensed**).
+- **Pharmacy → Dispensed**: every medicine line dispensed from this location's stock, newest first: when, the patient
+  and number, the prescription, the medicine, batch, expiry, quantity and who dispensed it. Search by patient, number,
+  medicine or prescription number, and choose a date range. **Batch trace** (for a recall): type a batch number, or
+  click a batch in the list, to see every patient who received that batch. **Export CSV** saves the lines shown.
+  Click a patient to open their Prescription page. Opening the log is recorded in the audit log.
 - **Pharmacy → Stock**: batches per location with expiry and quantity. "Storage place" is the shelf.
   **Adjust** writes stock off or corrects it with a reason: expired, damaged, lost, returned to supplier (remove);
   found in count, returned by patient (add); count correction or other (either way, with a note). Every adjustment,
@@ -254,7 +358,11 @@ Open the patient → More → **Red flags & privacy**.
 ## 7. Dashboard and reports
 
 The **Dashboard** shows today's appointments, red flags, reviews due, open invoices and stock alerts for your role.
-Administrators also see when the **last backup** was written (green when within a day; details in System health).
+Administrators also see when the **last backup** was made (green when within the backup policy, 7 days unless changed;
+details and the backup log in System health).
+**Reviews due · 14 days** lists review points and, for clinical staff, **Treatment plan review**: each active treatment
+plan whose next review date has passed (Overdue) or falls in the next 14 days, for patients registered at your
+location. Clicking a plan review opens the patient's Treatment plan, where **Review plan** records it.
 **Today's treatments** (staff who see appointments): every treatment session booked today at your location, in time
 order, with the patient, therapy, room, therapist, programme and status (Planned, Done, Missed; cancelled ones are
 left out), and how many are done and still to come. Therapists with sessions today can tick **Only mine**. Click a
@@ -270,6 +378,7 @@ shows only those you requested. Click a row to open the patient's Clinical modul
 it reviewed. Reviewed and cancelled investigations leave the list.
 **Prescriptions awaiting dispensing** (pharmacist and Super Administrator): the prescriptions still to be dispensed, oldest first: the patient, the prescription number, the prescriber, how many medicines and how long it has been waiting. The label shows the pharmacist's review (Not reviewed, Validated, or Queried with the query note) and a red **Allergies** label when the patient has active allergies (hover to see them). Click a row or **Open dispensing** to dispense.
 **Your prescriptions waiting** (doctors): your own prescriptions that the pharmacy has not dispensed yet. Any the pharmacist has **Queried** come first, with who queried and the note, and the card shows how many are queried; click the row to open the patient's Prescription page, for example to write a corrected prescription, and let the pharmacist know. The card is hidden when nothing of yours is waiting.
+**Refunds waiting for approval** (whoever can approve refunds): refunds and deposit returns that are waiting, with the patient, invoice, amount, reason, who asked and how long it has waited. **To approve** marks the ones you can approve; **Yours: another person approves** the ones you asked for. Click a row to open Finance, where you approve or reject. The card is hidden when nothing is waiting.
 **Outstanding** and **Open invoices** (reception, finance, managers): Outstanding is what is still owed on open invoices at your location (invoice totals less payments, plus refunds), the same figure as on Billing. The Open invoices card starts with **Received today**: the money taken today after refunds, split by Cash, Card and Bank, with a link to the Finance page's daily receipts; its list shows each invoice's total and what is still owed on it.
 **Recent activity** (Super Administrators, managers, the medical director and auditors): the latest entries of the audit log: when, who, what (for example Opened patient chart, Dispensed prescription, Signed in), the patient's number, the location and details. The header shows how many events and failed sign-ins there were in the last 24 hours. Use **Patient records**, **Changes** or **Sign-ins** to narrow it, and **Open audit log** for everything, with search and export. Looking at a screen with no patient (a list, a report, the dashboard itself) is recorded in the audit log but left out of this feed.
 **Your recent activity** (everyone who can open patients): the patients you worked on in the last 14 days, most recent first: the last thing you changed for them (for example Wrote letter, Took payment, Booked appointment) or, if you only looked, the last screen you opened, and how many actions. Click a patient to pick up where you left off. It is built from your own audit entries only; nobody else's work shows here.
@@ -279,7 +388,10 @@ programme sales, therapist and room use, outcomes — for any period up to a yea
 hours booked against the hours available (their weekly hours from the online booking set-up, else 8 h days Mon–Sat,
 less all-day leave), and the assessments, Ayurveda assessments, initial exams, treatment plans and prescriptions they
 wrote for this location's patients. **Therapist utilisation** also splits each therapist's completed sessions by
-session type (Panchakarma, Yoga, Physio, Other) and shows the average physiotherapy pain before → after.
+session type (Panchakarma, Yoga, Physio, Speech, Neuro-rehab, Other) and shows the average physiotherapy pain before → after.
+Below the table, **Neuro-rehabilitation assistance level** counts the patients with two or more completed
+neuro-rehabilitation sessions in the period that record the assistance level, comparing their first and last session:
+improved (less assistance), unchanged, or needing more assistance. The printed report has the same figures.
 **Programme completion** lists each programme running in the period: enrolments active, completed, stopped by the
 doctor and cancelled; completion (completed out of those that ended, i.e. completed or stopped); sessions done of
 those booked, missed sessions and attendance.
@@ -297,6 +409,12 @@ The switched-on KPIs show at the top of Reports for the chosen period: the actua
 **Not met** or **No data** (with an icon), and how many are met; the print starts with the same table. Utilisation KPIs
 are total hours booked over total hours available (clinicians: only those with appointments); patients improved
 counts every scale that has a direction.
+
+## 7a. Settings (administrators)
+
+**Administration > Settings** shows all of the clinic's settings on one page with their current values and when they
+were last changed; **Open** goes to the page where each is changed, **Edit here** changes it on the page.
+**Print configuration** and **Export CSV** give the whole list on paper or as a file. See the admin guide.
 
 ## 8. Locations and departments (administrators)
 

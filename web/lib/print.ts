@@ -1,14 +1,17 @@
 import { api } from "./api";
 import { currencySymbol } from "./format";
-import type { BillingAccount, BillingItem, Discharge, InvoiceParty, InvoiceSeller, Investigation, Patient, Prescription, PrescriptionSettings } from "./types";
+import type { BillingAccount, BillingItem, Discharge, InvoiceParty, InvoiceSeller, Investigation, Patient, Prescription, PrescriptionSettings, Receipt } from "./types";
 import { LABELS, prescriptionItems, segHtml, type Lang } from "./prescription-text";
 
 /** Records in the audit log that something was printed (who, what, for which patient). Never blocks printing. */
-export function logPrint(kind: "INVOICE" | "PRESCRIPTION" | "LABELS" | "REPORT" | "DISCHARGE" | "LETTER" | "INVESTIGATION", info: { recordId?: string; patientId?: string; title?: string } = {}) {
+export function logPrint(kind: "INVOICE" | "RECEIPTS" | "PRESCRIPTION" | "LABELS" | "REPORT" | "DISCHARGE" | "LETTER" | "INVESTIGATION", info: { recordId?: string; patientId?: string; title?: string } = {}) {
   api("/api/audit/print", { body: { kind, ...info } }).catch(() => {});
 }
 
 /** Text for a CSS string literal (page footer), so a name cannot break out of the quotes. */
+/** The Ayush logo at the top of every printout (web/public/logo.png). Absolute, because the print window is about:blank. */
+const brandLogo = (cls = "brand") => `<img class="${cls}" src="${esc(window.location.origin)}/logo.png" alt="Ayush Ayurveda &amp; Yoga Therapy Centre">`;
+const BRAND_CSS = ".brand{display:block;height:58px;margin:0 auto 4px}.brand-l{display:block;height:62px}";
 const cssStr = (v: string) => v.replace(/[\\"\n<>]/g, c => (c === "\n" ? " " : `\\${c.charCodeAt(0).toString(16)} `));
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -47,6 +50,7 @@ export function printPrescription(patient: Patient, rx: Prescription, settings: 
 body{font:12px/1.45 Calibri,Carlito,"Segoe UI",Arial,sans-serif;color:#000;margin:0}
 .top{font-size:21px;white-space:pre;margin:0 0 10px 52px;letter-spacing:.2px}
 .lh{text-align:center;line-height:1.3;margin-bottom:4px}
+${BRAND_CSS}
 .lh .t1{font-size:16px;font-weight:700}
 .lnk{color:#0563c1;text-decoration:underline}
 .doc div:nth-child(2){font-weight:700}
@@ -68,6 +72,7 @@ li.t{margin-bottom:1px}
 </style></head><body>
 <div class="top">${esc(t.title)}</div>
 <div class="lh">
+  ${brandLogo()}
   ${head.map((l, i) => `<div class="${i === 0 ? "t1" : ""}">${contactHtml(l)}</div>`).join("")}
   <div class="sep">----------------------</div>
   <div class="doc">${doc.map(l => `<div>${esc(l)}</div>`).join("")}</div>
@@ -119,7 +124,8 @@ export function printInvoice(patient: Patient, inv: BillingAccount, items: Billi
     const net = Number(i.amount);
     const vat = Number(i.vat_amount ?? 0);
     return `<tr class="line"><td>${n + 1}</td><td>${esc(i.unit || "")}</td><td class="r">${esc(Number(i.quantity))}</td><td class="r">${num(i.unit_price)}</td>
-<td class="r">${esc(Number(i.discount_pct ?? (gross ? (1 - net / gross) * 100 : 0)).toFixed(0))}%</td><td class="r">${num(net)}</td>
+<td class="r">${esc((Number(i.invoice_discount ?? 0) > 0 || i.discount_pct === null || i.discount_pct === undefined
+  ? (gross ? (1 - net / gross) * 100 : 0) : Number(i.discount_pct)).toFixed(Number(i.invoice_discount ?? 0) > 0 ? 1 : 0))}%</td><td class="r">${num(net)}</td>
 <td class="r">${num(vat)} (${i.vat_rate === null || i.vat_rate === undefined ? "0%" : `${Number(i.vat_rate)}%`})</td><td class="r">${num(net + vat)}</td></tr>
 <tr class="desc"><td></td><td colspan="7"><b>${esc(i.description)}</b></td></tr>`;
   }).join("");
@@ -135,6 +141,7 @@ export function printInvoice(patient: Patient, inv: BillingAccount, items: Billi
   }
   const rates = [...groups].map(([k, g]) => `<tr><td>${esc(k)}</td><td>${num(g.base)}</td><td>${num(g.vat)}</td><td>${num(g.base + g.vat)}</td></tr>`).join("");
   const sub = Number(inv.subtotal ?? 0), disc = Number(inv.discount ?? 0), tax = Number(inv.tax ?? 0);
+  const paid = Number(inv.paid ?? 0), refunded = Number(inv.refunded ?? 0);
   const party = (p: InvoiceParty) => [p.address, p.city, p.country].filter(Boolean).map(x => esc(x)).join("<br>")
     + (p.pdv ? `<br>PDV: ${esc(p.pdv)}` : "") + (p.pib ? `<br>PIB: ${esc(p.pib)}` : "");
   const fiscal = inv.fiscal_number || inv.fiscal_ikof || inv.fiscal_jikr;
@@ -143,7 +150,8 @@ export function printInvoice(patient: Patient, inv: BillingAccount, items: Billi
 <style>
 @page{size:A4;margin:14mm}
 body{font:12px/1.4 "DejaVu Sans",Verdana,system-ui,sans-serif;color:#111;margin:0}
-.top{display:flex;justify-content:flex-end}
+.top{display:flex;justify-content:space-between;align-items:flex-start}
+${BRAND_CSS}
 .seller{text-align:right;max-width:420px}
 .bank{margin-top:6px;border:1px solid #bbb;padding:4px 8px;text-align:right}
 .mid{display:flex;gap:32px;margin-top:28px}
@@ -168,7 +176,7 @@ table{border-collapse:collapse;width:100%}
 .notes>div{width:48%}
 .fiscal{margin-top:30px;font-size:10px;color:#333;border-top:1px solid #ccc;padding-top:6px}
 </style></head><body>
-<div class="top"><div class="seller"><b>${esc(s.name)}</b><br>${esc(s.address || "")}${s.city ? `<br>${esc(s.city)}` : ""}<br>PDV: ${esc(s.pdv || "")}<br>PIB: ${esc(s.pib || "")}
+<div class="top">${brandLogo("brand-l")}<div class="seller"><b>${esc(s.name)}</b><br>${esc(s.address || "")}${s.city ? `<br>${esc(s.city)}` : ""}<br>PDV: ${esc(s.pdv || "")}<br>PIB: ${esc(s.pib || "")}
 ${s.phone ? `<br>${esc(s.phone)} ☎` : ""}${s.email ? `<br>${esc(s.email)} ✉` : ""}${s.bankAccount ? `<br><b>Žiro račun:</b><br>${esc(s.bankAccount)}` : ""}
 <div class="bank"><b>Žiro račun/IBAN:</b> ${esc(s.bankAccount || "")}<br><b>Naziv banke/Adresa:</b> ${esc(s.bankName || "")}<br><b>SWIFT Kod:</b> ${esc(s.swift || "")}</div></div></div>
 <div class="mid">
@@ -196,6 +204,8 @@ ${s.phone ? `<br>${esc(s.phone)} ☎` : ""}${s.email ? `<br>${esc(s.email)} ✉`
     <tr><td>Neto iznos bez PDV-a</td><td>${num(sub - disc)} ${esc(currencySymbol())}</td></tr>
     <tr><td>Ukupno PDV</td><td>${num(tax)} ${esc(currencySymbol())}</td></tr>
     <tr class="grand"><td>UKUPNO SA PDV-om:</td><td>${num(inv.total)} ${esc(currencySymbol())}</td></tr>
+    ${paid || refunded ? `<tr><td>Uplaćeno / Paid</td><td>${num(paid)} ${esc(currencySymbol())}</td></tr>${refunded ? `<tr><td>Vraćeno / Refunded</td><td>−${num(refunded)} ${esc(currencySymbol())}</td></tr><tr><td>Neto uplaćeno / Net paid</td><td>${num(paid - refunded)} ${esc(currencySymbol())}</td></tr>` : ""}
+    <tr><td><b>Preostalo za uplatu / Balance due</b></td><td><b>${num(Math.max(0, Number(inv.total) - paid))} ${esc(currencySymbol())}</b></td></tr>` : ""}
   </table>
 </div>
 <div class="notes">
@@ -208,8 +218,54 @@ ${fiscal ? `<div class="fiscal">Fiskalni račun: <b>${esc(inv.fiscal_number || "
   return true;
 }
 
+/** A payment or refund receipt (Priznanica / Povraćaj novca) in Montenegrin and English, with the seller from the invoice. */
+export function printReceipt(patient: Patient, inv: BillingAccount, r: Receipt, fallbackSeller?: InvoiceSeller) {
+  const w = window.open("", "_blank", "width=800,height=900");
+  if (!w) return false;
+  logPrint("RECEIPTS", { recordId: r.receipt_id, patientId: patient.patient_id, title: r.receipt_number });
+  const s: InvoiceSeller = inv.seller ?? fallbackSeller ?? { name: "" };
+  const refund = r.kind === "REFUND";
+  const cur = esc(currencySymbol());
+  const method: Record<string, string> = { CASH: "Gotovina / Cash", CARD: "Kartica / Card", BANK: "Bankovni transfer / Bank transfer", OTHER: "Drugo / Other", DEPOSIT: "Iz depozita / From deposit" };
+  const row = (k: string, v: string) => `<tr><th>${k}</th><td>${v}</td></tr>`;
+  w.document.write(`<!doctype html><html lang="sr-Latn-ME"><head><meta charset="utf-8"><title>${esc(r.receipt_number)}</title>
+<style>
+@page{size:A5 landscape;margin:12mm}
+body{font:13px/1.45 "DejaVu Sans",Verdana,system-ui,sans-serif;color:#111;margin:0}
+.seller{text-align:right;font-size:12px}
+${BRAND_CSS}
+h1{font-size:24px;font-weight:400;margin:18px 0 2px;border-bottom:2px solid #111;padding-bottom:4px}
+.nf{font-size:10px;color:#a00;margin:0 0 10px}
+table{border-collapse:collapse;width:100%}
+th{text-align:left;font-weight:400;color:#444;width:42%;padding:3px 8px 3px 0;vertical-align:top}
+td{padding:3px 0}
+.amount td{font-size:20px;font-weight:700}
+.sign{display:flex;justify-content:space-between;margin-top:40px;font-size:11px;color:#444}
+.sign div{width:42%;border-top:1px solid #111;padding-top:4px}
+</style></head><body>
+<div style="display:flex;justify-content:space-between;align-items:flex-start">${brandLogo("brand-l")}<div class="seller"><b>${esc(s.name)}</b><br>${esc(s.address || "")}${s.city ? ` · ${esc(s.city)}` : ""}${s.pib ? `<br>PIB: ${esc(s.pib)}` : ""}${s.pdv ? ` · PDV: ${esc(s.pdv)}` : ""}</div></div>
+<h1>${refund ? "Povraćaj novca / Refund" : "Priznanica / Payment receipt"}</h1>
+<div class="nf">Nije fiskalni račun · Not a fiscal receipt</div>
+<table>
+${row("Broj / Number", `<b>${esc(r.receipt_number)}</b>`)}
+${row("Datum / Date", esc(dmyTime(r.received_at)))}
+${row(refund ? "Vraćeno / Paid back to" : "Primljeno od / Received from", `${esc(patient.name)}${patient.uhid ? ` (${esc(patient.uhid)})` : ""}`)}
+${row("Predračun / Invoice", `${esc(inv.invoice_number)} · ${num(inv.total)} ${cur}`)}
+${row("Način / Method", esc(method[r.method] ?? r.method))}
+${r.reference ? row("Referenca / Reference", esc(r.reference)) : ""}
+${refund && r.reason ? row("Razlog / Reason", esc(r.reason)) : ""}
+<tr class="amount">${`<th>Iznos / Amount</th><td>${refund ? "−" : ""}${num(r.amount)} ${cur}</td>`}</tr>
+${r.created_by_name ? row("Izdao / Issued by", esc(r.created_by_name)) : ""}
+</table>
+<div class="sign"><div>${refund ? "Primio / Received by (patient)" : "Uplatio / Paid by"}</div><div>Za ustanovu / For the clinic</div></div>
+<script>window.onload=()=>window.print()</script></body></html>`);
+  w.document.close();
+  return true;
+}
+
 /** A plain printed report (daily receipts, summaries): a title, a subtitle line and simple tables. Cells are escaped. */
-export function printReport(title: string, subtitle: string, sections: { heading?: string; head: string[]; rows: (string | number)[][]; foot?: (string | number)[] }[]) {
+export function printReport(title: string, subtitle: string, sections: { heading?: string; head: string[]; rows: (string | number)[][]; foot?: (string | number)[] }[],
+  opts: { footer?: string } = {}) {
   const w = window.open("", "_blank", "width=900,height=1000");
   if (!w) return false;
   logPrint("REPORT", { title: `${title} · ${subtitle}` });
@@ -221,7 +277,7 @@ ${s.foot ? `<tfoot><tr>${s.foot.map(v => cell(v, "th")).join("")}</tr></tfoot>` 
 body{font:12px/1.45 Arial,Helvetica,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0}h2{font-size:13px;margin:18px 0 6px}.sub{color:#555;margin:2px 0 12px}
 table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left}thead th{background:#f3f3f3}tfoot th{border-top:2px solid #111}.r{text-align:right}
 .cur{color:#555;font-size:11px;margin-top:14px}</style></head><body><h1>${esc(title)}</h1><div class="sub">${esc(subtitle)}</div>${body}
-<div class="cur">Amounts in ${esc(currencySymbol())}. Printed ${esc(dmyTime(new Date().toISOString()))}.</div>
+<div class="cur">${esc(opts.footer ?? `Amounts in ${currencySymbol()}.`)} Printed ${esc(dmyTime(new Date().toISOString()))}.</div>
 <script>window.onload=()=>window.print()</script></body></html>`);
   w.document.close();
   return true;
@@ -287,6 +343,7 @@ export function printDischarge(patient: Patient, d: Discharge, letterhead?: { le
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font:12px/1.5 Calibri,Carlito,"Segoe UI",Arial,sans-serif;color:#111;margin:0}
 .lh{text-align:center;line-height:1.3;border-bottom:1px solid #808080;padding-bottom:8px;margin-bottom:12px}
+${BRAND_CSS}
 .lh .t1{font-size:16px;font-weight:700}.lnk{color:#0563c1;text-decoration:underline}.doc{margin-top:4px;font-weight:700}
 h1{font-size:20px;margin:0 0 10px;text-align:center;letter-spacing:.3px}
 .pat{display:grid;grid-template-columns:1fr 1fr;gap:2px 24px;border:1px solid #808080;padding:8px 10px;margin-bottom:14px}
@@ -296,7 +353,7 @@ section{margin:0 0 10px;break-inside:avoid}h2{font-size:12.5px;margin:0 0 2px;co
 .sign .line{border-top:1px solid #111;padding-top:3px;min-width:220px;text-align:center}
 .txt{margin:0 0 12px}
 </style></head><body>
-${head.length ? `<div class="lh">${head.map((l, i) => `<div class="${i === 0 ? "t1" : ""}">${contactHtml(l)}</div>`).join("")}${doc.length ? `<div class="doc">${doc.map(esc).join("<br>")}</div>` : ""}</div>` : ""}
+${head.length ? `<div class="lh">${brandLogo()}${head.map((l, i) => `<div class="${i === 0 ? "t1" : ""}">${contactHtml(l)}</div>`).join("")}${doc.length ? `<div class="doc">${doc.map(esc).join("<br>")}</div>` : ""}</div>` : ""}
 <h1>${esc(template?.title?.trim() || T.doc)}</h1>
 <div class="pat">
   ${row(T.patient, patient.name)}${row(T.number, patient.uhid)}
@@ -342,13 +399,14 @@ export function printLetter(patient: Patient, l: SavedLetter, letterhead?: { let
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font:12.5px/1.55 Calibri,Carlito,"Segoe UI",Arial,sans-serif;color:#111;margin:0}
 .lh{text-align:center;line-height:1.3;border-bottom:1px solid #808080;padding-bottom:8px;margin-bottom:18px}
+${BRAND_CSS}
 .lh .t1{font-size:16px;font-weight:700}.lnk{color:#0563c1;text-decoration:underline}.doc{margin-top:4px;font-weight:700}
 .meta{display:flex;justify-content:space-between;gap:24px;margin-bottom:16px}.to{white-space:pre-line}
 .subj{font-weight:700;font-size:14px;margin:0 0 4px}.re{color:#444;margin:0 0 14px}
 p{margin:0 0 10px}.sign{margin-top:36px;display:flex;justify-content:flex-end}
 .sign .line{border-top:1px solid #111;padding-top:3px;min-width:220px;text-align:center}
 </style></head><body>
-${head.length ? `<div class="lh">${head.map((x, i) => `<div class="${i === 0 ? "t1" : ""}">${contactHtml(x)}</div>`).join("")}${doc.length ? `<div class="doc">${doc.map(esc).join("<br>")}</div>` : ""}</div>` : ""}
+${head.length ? `<div class="lh">${brandLogo()}${head.map((x, i) => `<div class="${i === 0 ? "t1" : ""}">${contactHtml(x)}</div>`).join("")}${doc.length ? `<div class="doc">${doc.map(esc).join("<br>")}</div>` : ""}</div>` : ""}
 <div class="meta"><div class="to">${esc(l.recipient ?? "")}</div><div>${esc(T.date)}: ${esc(dmy(l.created_at))}</div></div>
 ${l.subject ? `<div class="subj">${esc(l.subject)}</div>` : ""}
 <div class="re">${esc(T.patient)}: ${esc(about)}</div>
@@ -368,6 +426,73 @@ const INVESTIGATION_TEXT = {
     reason: "Klinički podaci / razlog", urgency: "Hitnost", urgent: "HITNO", routine: "Redovno", lab: "Za", date: "Datum", requestedBy: "Uputio", signature: "Potpis", page: "Strana",
     allergies: "Alergije" },
 };
+
+const RESULT_TEXT = {
+  en: { title: "INVESTIGATION REPORT", titleAll: "INVESTIGATION RESULTS", patient: "Patient", born: "Date of birth", number: "Patient no.", sex: "Sex", allergies: "Allergies",
+    test: "Investigation", type: "Type", lab: "Laboratory / centre", requested: "Requested", requestedBy: "requested by", resultDate: "Result date", result: "Result",
+    abnormal: "Abnormal", normal: "Within normal limits", seeReport: "See the attached report", enteredBy: "Result entered by", reviewed: "Reviewed", notReviewed: "Not reviewed yet",
+    report: "Attached report", period: "Period", none: "No investigation results.", signature: "Signature", doctor: "Doctor", page: "Page" },
+  me: { title: "IZVJEŠTAJ O PRETRAZI", titleAll: "REZULTATI PRETRAGA", patient: "Pacijent", born: "Datum rođenja", number: "Broj pacijenta", sex: "Pol", allergies: "Alergije",
+    test: "Pretraga", type: "Vrsta", lab: "Laboratorija / centar", requested: "Upućeno", requestedBy: "uputio", resultDate: "Datum nalaza", result: "Nalaz",
+    abnormal: "Odstupa od normale", normal: "U granicama normale", seeReport: "Vidjeti priloženi nalaz", enteredBy: "Nalaz unio/la", reviewed: "Pregledano", notReviewed: "Još nije pregledano",
+    report: "Priloženi nalaz", period: "Period", none: "Nema rezultata pretraga.", signature: "Potpis", doctor: "Doktor", page: "Strana" },
+};
+
+/**
+ * Opens the results of one or more investigations on the clinic letterhead (one: "Investigation report"; several:
+ * "Investigation results", optionally for a period) and starts the print dialog (also "Save as PDF"). Only results
+ * (resulted or reviewed) are printed; the result text, lab and notes are printed as written.
+ */
+export function printInvestigationResults(patient: Patient, list: Investigation[], letterhead?: { letterhead: string; doctor: string } | null,
+  lang: Lang = "en", period?: { from?: string; to?: string }) {
+  const w = window.open("", "_blank", "width=900,height=1000");
+  if (!w) return false;
+  const T = RESULT_TEXT[lang];
+  const results = list.filter(x => x.status === "RESULTED" || x.status === "REVIEWED");
+  const one = results.length === 1 && !period;
+  const title = one ? T.title : T.titleAll;
+  logPrint("INVESTIGATION", { recordId: one ? results[0].id : undefined, patientId: patient.patient_id, title: one ? `Result: ${results[0].test_name}` : `Results (${results.length})` });
+  const head = (letterhead?.letterhead ?? "").split("\n").map(x => x.trim()).filter(Boolean);
+  const doc = (letterhead?.doctor ?? "").split("\n").map(x => x.trim()).filter(Boolean);
+  const dob = patient.dob ? (patient.dob_estimated ? patient.dob.slice(0, 4) : dmy(patient.dob)) : "—";
+  const allergies = (patient.allergies ?? []).map(a => a.allergen).join(", ");
+  const row = (k: string, v: string) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`;
+  const footer = `${patient.uhid.split("/")[0]}-${patient.name} · ${title} · ${T.page} `;
+  const block = (x: Investigation) => `<table class="res">
+${row(T.test, `<b>${esc(x.test_name)}</b>`)}${x.investigation_type ? row(T.type, esc(x.investigation_type)) : ""}${x.lab ? row(T.lab, esc(x.lab)) : ""}
+${row(T.requested, esc([dmy(x.requested_date ?? x.created_at ?? ""), x.ordered_by_name ? `${T.requestedBy} ${x.ordered_by_name}` : ""].filter(Boolean).join(" · ")))}
+${x.result_date ? row(T.resultDate, esc(dmy(x.result_date))) : ""}
+${row(T.result, `<span class="text">${esc(x.result_summary || T.seeReport)}</span>${x.abnormal_flag ? ` <span class="abn">${esc(T.abnormal)}</span>` : x.result_summary ? ` <span class="muted">(${esc(T.normal)})</span>` : ""}`)}
+${x.document_id ? row(T.report, esc(x.document_title || x.document_file_name || "")) : ""}
+${x.result_by_name ? row(T.enteredBy, esc(x.result_by_name)) : ""}
+${row(T.reviewed, x.status === "REVIEWED" ? esc([x.reviewed_by_name, x.reviewed_at ? dmy(x.reviewed_at) : "", x.review_note].filter(Boolean).join(" · ")) : `<span class="muted">${esc(T.notReviewed)}</span>`)}
+</table>`;
+  const span = period && (period.from || period.to) ? `<p class="period">${esc(T.period)}: ${esc(period.from ? dmy(period.from) : "…")} – ${esc(period.to ? dmy(period.to) : "…")}</p>` : "";
+  w.document.write(`<!doctype html><html lang="${lang === "me" ? "sr-Latn-ME" : "en"}"><head><meta charset="utf-8"><title>${esc(title)} · ${esc(patient.name)}</title>
+<style>
+@page{size:A4;margin:16mm 18mm 18mm;@bottom-center{content:"${cssStr(footer)}" counter(page);font:10px Arial,sans-serif;color:#555}}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{font:12.5px/1.55 Calibri,Carlito,"Segoe UI",Arial,sans-serif;color:#111;margin:0}
+.lh{text-align:center;line-height:1.3;border-bottom:1px solid #808080;padding-bottom:8px;margin-bottom:18px}
+${BRAND_CSS}
+.lh .t1{font-size:16px;font-weight:700}.lnk{color:#0563c1;text-decoration:underline}.doc{margin-top:4px;font-weight:700}
+h1{font-size:16px;text-align:center;margin:0 0 6px;letter-spacing:.04em}.period{text-align:center;margin:0 0 12px;color:#444}
+table{border-collapse:collapse;width:100%;margin-bottom:14px}th,td{border:1px solid #999;padding:6px 8px;text-align:left;vertical-align:top}th{width:32%;background:#f2f2f2;font-weight:600}
+table.res{break-inside:avoid}.abn{color:#b00020;font-weight:700}.muted{color:#666}.text{white-space:pre-line}
+.sign{margin-top:40px;display:flex;justify-content:flex-end}.sign .line{border-top:1px solid #111;padding-top:3px;min-width:220px;text-align:center}
+</style></head><body>
+${head.length ? `<div class="lh">${brandLogo()}${head.map((x, i) => `<div class="${i === 0 ? "t1" : ""}">${contactHtml(x)}</div>`).join("")}${doc.length ? `<div class="doc">${doc.map(esc).join("<br>")}</div>` : ""}</div>` : ""}
+<h1>${esc(title)}</h1>${span}
+<table>
+${row(T.patient, esc(patient.name))}${row(T.number, esc(patient.uhid))}${row(T.born, esc(dob))}${patient.sex ? row(T.sex, esc(patient.sex)) : ""}
+${allergies ? row(T.allergies, esc(allergies)) : ""}
+</table>
+${results.length ? results.map(block).join("") : `<p>${esc(T.none)}</p>`}
+<div class="sign"><div class="line">${esc(T.doctor)} · ${esc(T.signature)}</div></div>
+<script>window.onload=()=>window.print()</script></body></html>`);
+  w.document.close();
+  return true;
+}
 
 /**
  * Opens an investigation request on the clinic letterhead, to hand to the laboratory or imaging centre, and starts the
@@ -390,13 +515,14 @@ export function printInvestigationRequest(patient: Patient, inv: Investigation, 
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font:12.5px/1.55 Calibri,Carlito,"Segoe UI",Arial,sans-serif;color:#111;margin:0}
 .lh{text-align:center;line-height:1.3;border-bottom:1px solid #808080;padding-bottom:8px;margin-bottom:18px}
+${BRAND_CSS}
 .lh .t1{font-size:16px;font-weight:700}.lnk{color:#0563c1;text-decoration:underline}.doc{margin-top:4px;font-weight:700}
 h1{font-size:16px;text-align:center;margin:0 0 14px;letter-spacing:.04em}
 table{border-collapse:collapse;width:100%;margin-bottom:14px}th,td{border:1px solid #999;padding:6px 8px;text-align:left;vertical-align:top}th{width:32%;background:#f2f2f2;font-weight:600}
 .urgent{color:#b00020;font-weight:700}.text{white-space:pre-line}
 .sign{margin-top:40px;display:flex;justify-content:space-between;align-items:flex-end}.sign .line{border-top:1px solid #111;padding-top:3px;min-width:220px;text-align:center}
 </style></head><body>
-${head.length ? `<div class="lh">${head.map((x, i) => `<div class="${i === 0 ? "t1" : ""}">${contactHtml(x)}</div>`).join("")}${doc.length ? `<div class="doc">${doc.map(esc).join("<br>")}</div>` : ""}</div>` : ""}
+${head.length ? `<div class="lh">${brandLogo()}${head.map((x, i) => `<div class="${i === 0 ? "t1" : ""}">${contactHtml(x)}</div>`).join("")}${doc.length ? `<div class="doc">${doc.map(esc).join("<br>")}</div>` : ""}</div>` : ""}
 <h1>${esc(T.title)}</h1>
 <table>
 ${row(T.patient, esc(patient.name))}${row(T.number, esc(patient.uhid))}${row(T.born, esc(dob))}${patient.sex ? row(T.sex, esc(patient.sex)) : ""}

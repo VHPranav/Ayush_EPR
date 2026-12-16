@@ -16,7 +16,7 @@ import { Button, Card, Empty, Field, Input, PageHead, Pill, StatCard, Table, Td,
 interface Utilisation {
   name: string; done: number; missed?: number; hours: number; utilisation: number | null; leave_days?: number; closed_days?: number;
   /** Therapists only: completed sessions by type, and the average physiotherapy pain before / after. */
-  panchakarma?: number; yoga?: number; physio?: number; other?: number; pain_before?: number | null; pain_after?: number | null; pain_sessions?: number;
+  panchakarma?: number; yoga?: number; physio?: number; speech?: number; neuro?: number; other?: number; pain_before?: number | null; pain_after?: number | null; pain_sessions?: number;
 }
 /** One doctor / clinician: appointments booked with them and the clinical records they wrote in the period. */
 interface Clinician {
@@ -53,6 +53,8 @@ interface Kpis {
   clinicians?: Clinician[];
   kpis?: KpiResult[];
   rooms: Utilisation[];
+  /** Neuro-rehabilitation patients with 2+ sessions recording an assistance level: first vs last level. */
+  neuroRehab?: { patients: number; improved: number; same: number; worse: number };
   outcomes: { name: string; unit: string | null; higher_is_better: boolean | null; patients: number; avg_change: number; improved: number; unchanged: number; worse: number; improvedRate?: number | null }[];
 }
 
@@ -128,8 +130,9 @@ export default function ReportsPage() {
         rows: (d.programmes.byProgramme ?? []).map(p => [p.name, String(p.enrolments), String(p.active), String(p.completed), String(p.stopped), String(p.cancelled), pct(p.completionRate), `${p.sessions_done} / ${p.sessions_missed} / ${p.sessions_total}`, pct(p.attendanceRate)]) },
       { heading: "Clinician utilisation", head: ["Clinician", "Appointments", "Attended", "No-show", "Cancelled", "Hours booked / available", "Utilisation", "Assessments", "Initial exams", "Prescriptions"],
         rows: (d.clinicians ?? []).map(c => [c.name, String(c.total), `${c.attended} (${pct(c.attendanceRate)})`, String(c.no_show), String(c.cancelled), `${c.hours} / ${c.available}`, pct(c.utilisation), String(c.assessments + c.ayurveda), String(c.exams), String(c.prescriptions)]) },
-      { heading: `Therapist utilisation (${d.hoursPerDay} h days, Mon–Sat, less leave)`, head: ["Therapist", "Sessions done", "Missed", "Hours booked", "Utilisation", "Panchakarma / Yoga / Physio / Other", "Physio pain before → after"],
-        rows: d.therapists.map(t => [t.name, String(t.done), String(t.missed ?? 0), String(t.hours), pct(t.utilisation), `${t.panchakarma ?? 0} / ${t.yoga ?? 0} / ${t.physio ?? 0} / ${t.other ?? 0}`, painText(t)]) },
+      { heading: `Therapist utilisation (${d.hoursPerDay} h days, Mon–Sat, less leave)`, head: ["Therapist", "Sessions done", "Missed", "Hours booked", "Utilisation", "Panchakarma / Yoga / Physio / Speech / Neuro-rehab / Other", "Physio pain before → after"],
+        rows: d.therapists.map(t => [t.name, String(t.done), String(t.missed ?? 0), String(t.hours), pct(t.utilisation), `${t.panchakarma ?? 0} / ${t.yoga ?? 0} / ${t.physio ?? 0} / ${t.speech ?? 0} / ${t.neuro ?? 0} / ${t.other ?? 0}`, painText(t)]) },
+      { heading: "Neuro-rehabilitation: assistance level", head: ["Result"], rows: [[neuroText(d.neuroRehab)]] },
       { heading: "Room utilisation", head: ["Room", "Sessions done", "Hours booked", "Utilisation"], rows: d.rooms.map(r => [r.name, String(r.done), String(r.hours), pct(r.utilisation)]) },
       { heading: "Outcomes (baseline → latest score in the period)", head: ["Scale", "Patients", "Improved", "Unchanged", "Worse", "Average change"], rows: d.outcomes.map(o => [o.name, String(o.patients), String(o.improved), String(o.unchanged), String(o.worse), `${o.avg_change > 0 ? "+" : ""}${o.avg_change}${o.unit ? ` ${o.unit}` : ""}`]) },
       ...(outcomes.data?.scales ?? []).flatMap(o => [
@@ -230,6 +233,7 @@ function Report({ d, outcomes, outcomesError }: { d: Kpis; outcomes: OutcomeScal
       <div className="grid grid-cols-1 gap-x-5 xl:grid-cols-2 xl:items-start">
         <Card title="Therapist utilisation" aside={<span className="text-xs text-muted">{d.hoursPerDay} h days, Mon–Sat, less leave</span>}>
           <UtilisationTable rows={d.therapists} label="Therapist" empty="No sessions with a therapist in this period." byType />
+          <p className="m-0 mt-3 text-sm"><span className="font-semibold">Neuro-rehabilitation assistance level:</span> <span className="text-muted">{neuroText(d.neuroRehab)}</span></p>
         </Card>
         <Card title="Room utilisation" aside={<span className="text-xs text-muted">{d.workingDays} working days</span>}>
           <UtilisationTable rows={d.rooms} label="Room" empty="No rooms set up at this location." />
@@ -348,7 +352,10 @@ function ProgrammeCompletionTable({ rows }: { rows: ProgrammeCompletion[] }) {
 }
 
 const painText = (t: Utilisation) => (t.pain_sessions ? `${t.pain_before} → ${t.pain_after} (${plural(t.pain_sessions, "session")})` : "—");
-const TYPES = [["panchakarma", "Panchakarma"], ["yoga", "Yoga"], ["physio", "Physio"], ["other", "Other"]] as const;
+const TYPES = [["panchakarma", "Panchakarma"], ["yoga", "Yoga"], ["physio", "Physio"], ["speech", "Speech"], ["neuro", "Neuro-rehab"], ["other", "Other"]] as const;
+const neuroText = (n: Kpis["neuroRehab"]) => n?.patients
+  ? `${n.patients} patient(s) with 2+ sessions: ${n.improved} improved, ${n.same} unchanged, ${n.worse} needing more assistance (first → last session)`
+  : "No patient with two or more neuro-rehabilitation sessions recording the assistance level in this period.";
 
 function UtilisationTable({ rows, label, empty, byType }: { rows: Utilisation[]; label: string; empty: string; byType?: boolean }) {
   if (!rows.length) return <Empty>{empty}</Empty>;

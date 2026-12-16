@@ -1,6 +1,6 @@
 # Data dictionary
 
-_Generated 2026-12-12 from the database schema (migrations applied) by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-15 from the database schema (migrations applied) by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown in the clinic time zone); dates are calendar dates; money is `numeric(12,2)` in the clinic currency. PK = primary key, → = references.
 
@@ -12,6 +12,7 @@ Every table in the EPR database. Times are `timestamptz` (stored in UTC, shown i
 - [`appointments`](#appointments): Booked visits per patient, location and doctor; series_id groups bookings made with repeat.
 - [`assessment_scales`](#assessment_scales): Scored scales used to track progress (pain, sleep, WHO-5…), with ranges.
 - [`audit_log`](#audit_log): Append-only log of who read or changed what, when and from where.
+- [`backup_log`](#backup_log): 
 - [`billing_accounts`](#billing_accounts): Invoices: number/series, status, totals, location.
 - [`billing_items`](#billing_items): Lines of an invoice.
 - [`calendar_blocks`](#calendar_blocks): Staff time on the calendar that is not a patient visit (meeting, lunch) for one doctor/therapist or the whole clinic; it blocks bookings and online slots.
@@ -202,6 +203,23 @@ Append-only log of who read or changed what, when and from where.
 | user_agent | text | yes |  |  |
 | details | jsonb | yes |  |  |
 
+### backup_log
+
+
+
+| Column | Type | Null | Default | Key |
+|---|---|---|---|---|
+| log_id | uuid |  | gen_random_uuid() | PK |
+| kind | text |  |  |  |
+| taken_at | timestamp with time zone |  |  |  |
+| recorded_by | uuid | yes |  | → users.user_id |
+| file_name | text | yes |  |  |
+| bytes | bigint | yes |  |  |
+| stored_where | text | yes |  |  |
+| verified | boolean | yes |  |  |
+| note | text | yes |  |  |
+| created_at | timestamp with time zone |  | now() |  |
+
 ### billing_accounts
 
 Invoices: number/series, status, totals, location.
@@ -236,6 +254,9 @@ Invoices: number/series, status, totals, location.
 | appointment_id | uuid | yes |  | → appointments.appointment_id |
 | location_id | uuid |  | default_location_id() | → locations.location_id |
 | seq_prefix | text |  | 'PR'::text |  |
+| discount_reason | text | yes |  |  |
+| invoice_discount_type | text | yes |  |  |
+| invoice_discount_value | numeric | yes |  |  |
 
 ### billing_items
 
@@ -255,6 +276,7 @@ Lines of an invoice.
 | discount_pct | numeric |  | 0 |  |
 | vat_rate | numeric | yes |  |  |
 | vat_amount | numeric |  | 0 |  |
+| invoice_discount | numeric |  | 0 |  |
 
 ### calendar_blocks
 
@@ -773,6 +795,11 @@ Medicine catalogue.
 | unit | text | yes |  |  |
 | active | boolean |  | true |  |
 | created_at | timestamp with time zone |  | now() |  |
+| ingredients | text |  | ''::text |  |
+| category | text | yes |  |  |
+| notes | text | yes |  |  |
+| herbal_product_id | uuid | yes |  | → herbal_products.id |
+| updated_at | timestamp with time zone |  | now() |  |
 
 ### outcomes
 
@@ -914,6 +941,7 @@ Programmes and retreats sold to a patient.
 | created_by | uuid | yes |  | → users.user_id |
 | created_at | timestamp with time zone |  | now() |  |
 | location_id | uuid |  | default_location_id() | → locations.location_id |
+| prescription_id | uuid | yes |  | → prescriptions.prescription_id |
 
 ### patients
 
@@ -1064,6 +1092,11 @@ Prescriptions.
 | reviewed_by | uuid | yes |  | → users.user_id |
 | reviewed_at | timestamp with time zone | yes |  |  |
 | review_note | text | yes |  |  |
+| programme_id | uuid | yes |  | → programmes.programme_id |
+| programme_name | text | yes |  |  |
+| programme_days | integer | yes |  |  |
+| programme_start | date | yes |  |  |
+| programme_notes | text | yes |  |  |
 
 ### programme_items
 

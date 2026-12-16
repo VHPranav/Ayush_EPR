@@ -8,11 +8,13 @@ import { errMsg, fmtDateTime } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
-import type { Prescription as Rx, PrescriptionSettings, RxMedicine as RxLine, StockItem, TreatmentMaster } from "@/lib/types";
+import type { DispensingHistory, Medicine, Prescription as Rx, PrescriptionSettings, Programme, RxMedicine as RxLine, StockItem, TreatmentMaster } from "@/lib/types";
 import { printPrescription } from "@/lib/print";
 import { doseValue, FORMS, formOf, medicineSentence, parseDose, TIMINGS, UNITS, type Lang } from "@/lib/prescription-text";
 import { TherapyLabels } from "@/components/therapy-labels";
+import { DispensingHistoryCard } from "@/components/dispensing-history";
 import { AreaField, Button, Card, Empty, Field, Input, Modal, PageHead, Pill, RequirePatient, Select, TextField, ViewOnly } from "@/components/ui";
+import { PrescriptionSettingsCard } from "@/components/prescription-settings-card";
 
 /** Larger boxes for the therapy lines: taller, with slightly larger text. */
 const BOX = "h-12 text-[15px]";
@@ -47,7 +49,14 @@ function Prescription() {
   const master = (masterData ?? []).filter(t => t.offered_here !== false); // services this location offers
   const { data: stockData } = useFetch<StockItem[]>(can("pharmacy.read") ? "/api/pharmacy/stock" : null);
   const { data: settings } = useFetch<PrescriptionSettings>("/api/settings/prescription");
-  const stockNames = [...new Set((stockData ?? []).map(s => s.medicine_name))];
+  // The medicine list first, then names only found in stock.
+  const { data: medicineList } = useFetch<Medicine[]>(canWrite ? "/api/medicines" : null);
+  const stockNames = [...new Set([...(medicineList ?? []).map(m => m.name), ...(stockData ?? []).map(s => s.medicine_name)])];
+  /** The medicine list entry with this name (the one with the chosen formulation when there are several). */
+  const listed = (name: string, form?: string) => {
+    const same = (medicineList ?? []).filter(m => m.name.trim().toLowerCase() === name.trim().toLowerCase());
+    return same.find(m => m.form === form) ?? same[0];
+  };
   // The diagnosis and diet the doctor wrote in the initial exam start the prescription off.
   const exam = (patient!.clinicalRecords.find(r => r.section === "INITIAL_EXAM")?.payload ?? {}) as Record<string, unknown>;
   const [justSaved, setJustSaved] = useState<Rx | null>(null);
@@ -58,6 +67,13 @@ function Prescription() {
   const [changes, setChanges] = useState("");
   const [diet, setDiet] = useState(typeof exam.diet === "string" ? exam.diet : "");
   const [notes, setNotes] = useState("");
+  // A programme (retreat) the doctor prescribes; reception enrols the patient from the Treatments page.
+  const { data: programmes } = useFetch<Programme[]>(canWrite ? "/api/programmes" : null);
+  const canDispensing = can("prescriptions.read") || can("pharmacy.read") || can("clinical.read");
+  const { data: dispensing, error: dispensingError } = useFetch<DispensingHistory>(canDispensing ? `/api/patients/${patient!.patient_id}/dispensing` : null);
+  /** When and by whom each prescription was handed out (first dispensing of it). */
+  const dispensedOf = (id: string) => { const its = dispensing?.items.filter(i => i.prescription_id === id) ?? []; return its.length ? its[its.length - 1] : null; };
+  const [programme, setProgramme] = useState({ programmeId: "", startDate: "", notes: "" });
   const [shipping, setShipping] = useState<Rx | null>(null);
   const [labelsRx, setLabelsRx] = useState<Rx | null>(null);
 
@@ -69,6 +85,11 @@ function Prescription() {
   const addMedicine = (form = "ELIXIR") => setMedicines(r => [...r, { key: ++keySeq, form, name: "", amount: "", unit: form === "ELIXIR" ? "ml" : form === "POWDER" ? "gr" : form.includes("CAPSULE") ? "capsule" : form === "TABLET" ? "tablet" : form === "OIL" ? "drop" : "ml", timing: "", customTiming: "", mix: "", instructions: "" }]);
   const patchT = (key: number, p: Partial<TrRow>) => setTreatments(r => r.map(x => (x.key === key ? { ...x, ...p } : x)));
   const patchM = (key: number, p: Partial<MedRow>) => setMedicines(r => r.map(x => (x.key === key ? { ...x, ...p } : x)));
+  // Picking a name from the medicine list also takes its formulation when it has only one.
+  const setMedName = (key: number, name: string) => {
+    const same = (medicineList ?? []).filter(m => m.name.trim().toLowerCase() === name.trim().toLowerCase() && m.form);
+    patchM(key, { name, ...(same.length === 1 ? { form: same[0].form! } : {}) });
+  };
 
   const toLine = (m: MedRow) => ({
     name: m.name.trim(), form: m.form, dose: doseValue(m.amount, m.unit),
@@ -78,7 +99,7 @@ function Prescription() {
 
   async function save() {
     const meds = medicines.filter(m => m.name.trim());
-    if (!treatments.length && !meds.length) return toast("Add at least one therapy or treatment");
+    if (!treatments.length && !meds.length && !programme.programmeId) return toast("Add at least one therapy, treatment or programme");
     if (medicines.some(m => !m.name.trim())) return toast("Fill in or delete the empty therapy row");
     if (meds.some(m => !m.amount.trim() || !m.timing || (m.timing === "CUSTOM" && !m.customTiming.trim()))) return toast("Enter the dose and choose when to take it for every therapy");
     if (treatments.some(t => !t.frequency || !t.duration)) return toast("Choose a frequency and duration for every treatment");
@@ -89,6 +110,7 @@ function Prescription() {
           treatments: treatments.map(t => ({ name: master.find(m => m.treatment_id === t.treatmentId)?.name ?? "", frequency: t.frequency, duration: t.duration })),
           medicines: meds.map(toLine),
           language, diagnosis, medicationChanges: changes, diet, notes,
+          programme: programme.programmeId ? { programmeId: programme.programmeId, startDate: programme.startDate || null, notes: programme.notes } : null,
         },
       });
       const fresh = await api<{ prescriptions: Rx[] }>(`/api/patients/${patient!.patient_id}`);
@@ -98,6 +120,7 @@ function Prescription() {
       setMedicines([]);
       setChanges("");
       setNotes("");
+      setProgramme({ programmeId: "", startDate: "", notes: "" });
       toast("Prescription saved centrally");
     } catch (e) {
       toast(errMsg(e));
@@ -116,7 +139,7 @@ function Prescription() {
       {justSaved && (
         <div role="status" className="mb-3 rounded-2xl bg-good-soft p-5 text-good">
           <div className="font-semibold">Prescription {justSaved.prescription_no} saved</div>
-          <div className="mt-1 text-sm">{[...(justSaved.medicines ?? []).map(m => m.medicine_name), ...(justSaved.treatments ?? []).map(t => t.treatment_name)].join(", ")}</div>
+          <div className="mt-1 text-sm">{[...(justSaved.medicines ?? []).map(m => m.medicine_name), ...(justSaved.treatments ?? []).map(t => t.treatment_name), ...(justSaved.programme_name ? [justSaved.programme_name] : [])].join(", ")}</div>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => print(justSaved)}>Print</Button>
             <Button onClick={() => setJustSaved(null)}>Write another</Button>
@@ -147,7 +170,7 @@ function Prescription() {
                   <Select aria-label="Form" className={BOX} value={m.form} onChange={e => patchM(m.key, { form: e.target.value })}>
                     {FORMS.map(x => <option key={x.key} value={x.key}>{x.short}</option>)}
                   </Select>
-                  <Input className={BOX} placeholder="Formula / name, e.g. 3(1) + 14(1) + 15(3)" aria-label="Formula or name" list="stock-medicines" value={m.name} onChange={e => patchM(m.key, { name: e.target.value })} />
+                  <Input className={BOX} placeholder="Formula / name, e.g. 3(1) + 14(1) + 15(3)" aria-label="Formula or name" list="stock-medicines" value={m.name} onChange={e => setMedName(m.key, e.target.value)} />
                   <Button variant="danger" className="h-12" onClick={() => setMedicines(r => r.filter(x => x.key !== m.key))}>Delete</Button>
                 </div>
                 <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-[150px_130px_1fr]">
@@ -162,6 +185,16 @@ function Prescription() {
                   {f.oral && f.key !== "CAPSULE" && f.key !== "OIL_CAPSULE" && f.key !== "TABLET" && <Input className={BOX} placeholder={language === "me" ? "Pomiješati sa… (npr. eliksirom)" : "Mix with… (e.g. elixir)"} aria-label="Mix with" value={m.mix} onChange={e => patchM(m.key, { mix: e.target.value })} />}
                   <Input placeholder={language === "me" ? "Dodatna uputstva" : f.key === "OIL" ? "e.g. use on the vertex/crown of the head; wash or wipe in the morning" : "Extra instructions"} aria-label="Instructions" value={m.instructions} onChange={e => patchM(m.key, { instructions: e.target.value })} className={BOX} />
                 </div>
+                {(() => {
+                  const l = listed(m.name, m.form);
+                  return l ? (
+                    <p className="mb-0 mt-2 text-sm text-muted">
+                      Medicine list: {[formOf(l.form).short, l.strength, l.unit].filter(Boolean).join(" · ")}
+                      {l.form && l.form !== m.form ? <span className="text-warn"> (listed as {formOf(l.form).short})</span> : null}
+                      {l.ingredients ? <> · Ingredients: {l.ingredients}</> : " · no ingredients entered"}
+                    </p>
+                  ) : null;
+                })()}
                 <p className="mb-0 mt-3 text-[15px] text-ink-2"><b>{preview.heading}:</b> {preview.text}</p>
               </div>
             );
@@ -189,6 +222,22 @@ function Prescription() {
         {!master.length && <span className="ml-3 text-xs text-muted">No treatments yet — add some in <Link href="/treatment-master" className="underline">Treatment Master</Link>.</span>}
       </Card>
 
+      <Card title="Programme">
+        <div className="grid grid-cols-1 gap-x-4 md:grid-cols-[2fr_1fr_2fr]">
+          <Field label="Programme (optional)">
+            <Select aria-label="Programme" value={programme.programmeId} onChange={e => setProgramme(p => ({ ...p, programmeId: e.target.value }))}>
+              <option value="">No programme</option>
+              {(programmes ?? []).map(p => <option key={p.programme_id} value={p.programme_id}>{p.name} ({p.days} {p.days === 1 ? "day" : "days"})</option>)}
+            </Select>
+          </Field>
+          <TextField label="Start date (optional)" type="date" value={programme.startDate} onChange={v => setProgramme(p => ({ ...p, startDate: v }))} />
+          <TextField label="Notes for the programme" value={programme.notes} onChange={v => setProgramme(p => ({ ...p, notes: v }))} placeholder="e.g. start after the blood test" />
+        </div>
+        <p className="m-0 text-xs text-muted">
+          {programmes && !programmes.length ? <>No programmes yet: add them in <Link href="/programmes" className="underline">Retreats &amp; programmes</Link>.</> : "Printed on the prescription. Reception or the therapist enrols the patient from the Treatments page, which books its sessions."}
+        </p>
+      </Card>
+
       <Card>
         <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2">
           <AreaField label={language === "me" ? "Promjene u postojećim ljekovima (prazno = Nema)" : "Changes to existing medications (empty = None)"} value={changes} onChange={setChanges} />
@@ -206,6 +255,7 @@ function Prescription() {
             <div className="flex flex-wrap items-center gap-2">
               <b>{x.prescription_no}</b><span className="text-sm text-muted">{fmtDateTime(x.prescribed_at)}</span>
               <Pill tone={x.status === "DISPENSED" ? "gray" : "green"}>{x.status === "DISPENSED" ? "Dispensed" : "Issued"}</Pill>
+              {x.status === "DISPENSED" && dispensedOf(x.prescription_id) && <span className="text-sm text-muted">{fmtDateTime(dispensedOf(x.prescription_id)!.dispensed_at)}{dispensedOf(x.prescription_id)!.dispensed_by_name ? ` by ${dispensedOf(x.prescription_id)!.dispensed_by_name}` : ""}</span>}
               <Pill tone="sky">{x.language === "me" ? "Crnogorski" : "English"}</Pill>
               {x.diagnosis && <span className="text-sm text-ink-2">{x.diagnosis}</span>}
               <span className="ml-auto flex gap-1.5">
@@ -228,10 +278,18 @@ function Prescription() {
                 </ul>
               </div>
             ) : null}
+            {x.programme_name ? (
+              <div className="mt-2 text-sm text-ink-2">
+                <span className="text-xs font-medium uppercase tracking-wider text-muted">Programme</span>{" "}
+                <b className="text-ink">{x.programme_name}</b>{x.programme_days ? ` · ${x.programme_days} days` : ""}{x.programme_start ? ` · from ${x.programme_start.split("-").reverse().join("/")}` : ""}{x.programme_notes ? ` · ${x.programme_notes}` : ""}{" "}
+                <Pill tone={x.programme_enrolment_id ? "green" : "amber"}>{x.programme_enrolment_id ? "Enrolled" : "To enrol"}</Pill>
+              </div>
+            ) : null}
             {x.notes ? <p className="mb-0 mt-2 text-sm text-ink-2">Notes: {x.notes}</p> : null}
           </div>
         )) : <Empty>No prescriptions.</Empty>}
       </Card>
+      {canDispensing && <DispensingHistoryCard data={dispensing} error={dispensingError} />}
       <Modal open={labelsRx !== null} onClose={() => setLabelsRx(null)} title="Labels for making the therapy" width="max-w-3xl"
         description="One label per powder / elixir for the label maker: the total at the top and the weight of each part.">
         {labelsRx && <TherapyLabels key={labelsRx.prescription_id} rx={labelsRx} patientName={patient!.name} onDone={() => setLabelsRx(null)} />}
@@ -319,43 +377,5 @@ function ShippingForm({ rx, onDone }: { rx: Rx; onDone: () => void }) {
         <Button variant="primary" onClick={make} disabled={busy}>{busy ? "Making documents…" : "Make DHL documents"}</Button>
       </div>
     </>
-  );
-}
-
-/** Super Admin: letterhead, doctor block and standing advice printed on prescriptions, per language. */
-function PrescriptionSettingsCard() {
-  const { can } = useAuth();
-  const toast = useToast();
-  const { data, reload } = useFetch<PrescriptionSettings>(can("users.manage") ? "/api/settings/prescription" : null);
-  const [f, setF] = useState<PrescriptionSettings | null>(null);
-  const [lang, setLang] = useState<Lang>("en");
-  if (!can("users.manage") || !data) return null;
-  const set = (k: keyof PrescriptionSettings["en"]) => (v: string) => setF(s => ({ ...s!, [lang]: { ...s![lang], [k]: v } }));
-  async function save() {
-    try {
-      await api("/api/settings/prescription", { method: "PUT", body: f });
-      toast("Prescription settings saved");
-      setF(null);
-      reload();
-    } catch (e) {
-      toast(errMsg(e));
-    }
-  }
-  return (
-    <Card title="Prescription settings" aside={<Button onClick={() => setF(f ? null : data)}>{f ? "Close" : "Edit letterhead and advice"}</Button>}>
-      {!f ? <p className="m-0 text-sm text-muted">{data.en.letterhead.split("\n")[0]} · {data.en.doctor.split("\n")[1]} · {data.en.advice.split("\n").filter(Boolean).length} standing advice lines</p> : (
-        <>
-          <div className="mb-3 flex gap-2" role="group" aria-label="Language">
-            {LANGS.map(([k, l]) => <button key={k} type="button" aria-pressed={lang === k} onClick={() => setLang(k)} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${lang === k ? "bg-brand text-white" : "bg-hover text-ink-2"}`}>{l}</button>)}
-          </div>
-          <AreaField label="Letterhead (one line per row; the first is the large title)" value={f[lang].letterhead} onChange={set("letterhead")} rows={4} />
-          <AreaField label="Doctor (one line per row; the second is the name)" value={f[lang].doctor} onChange={set("doctor")} rows={5} />
-          <Field label="Title"><Input value={f[lang].title} onChange={e => set("title")(e.target.value)} /></Field>
-          <AreaField label="Added after the first oral therapy" value={f[lang].oralNote} onChange={set("oralNote")} />
-          <AreaField label="Standing advice (one numbered item per row, printed at the end)" value={f[lang].advice} onChange={set("advice")} rows={7} />
-          <Button variant="primary" onClick={save}>Save settings</Button>
-        </>
-      )}
-    </Card>
   );
 }

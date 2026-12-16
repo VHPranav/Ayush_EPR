@@ -149,7 +149,8 @@ let assets;
 const loadAssets = () => (assets ??= {
   regular: fs.readFileSync(path.join(DIR, 'fonts', 'NotoSans-Regular.ttf')),
   bold: fs.readFileSync(path.join(DIR, 'fonts', 'NotoSans-Bold.ttf')),
-  logo: fs.existsSync(path.join(DIR, 'assets', 'letterhead-logo.png')) ? fs.readFileSync(path.join(DIR, 'assets', 'letterhead-logo.png')) : null,
+  // The Ayush logo (the same one as on the clinical documents).
+  logo: fs.existsSync(path.join(DIR, 'assets', 'ayush-logo.png')) ? fs.readFileSync(path.join(DIR, 'assets', 'ayush-logo.png')) : null,
 });
 const dmy = d => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}.`;
 

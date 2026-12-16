@@ -207,7 +207,7 @@ ok((await call(tok.DIETITIAN, 'PUT', `/api/appointments/${ap.j.appointment_id}`,
 ok((await call(tok.RECEPTION, 'PUT', `/api/appointments/${ap.j.appointment_id}`, { status: 'BOGUS' })).s === 400, 'bad appointment status');
 ok((await call(tok.RECEPTION, 'PUT', `/api/appointments/${ap.j.appointment_id}`, { status: 'CANCELLED' })).s === 200, 'reception cancels appointment');
 ok(!(await call(tok.RECEPTION, 'GET', '/api/reception/followups?days=30')).j.some(x => x.appointment_id === ap.j.appointment_id), 'cancelled appointment leaves the list');
-const inv = await call(tok.RECEPTION, 'POST', `/api/patients/${P}/billing`, { items: [{ description: 'Consult', quantity: 2, unitPrice: 10 }], discount: 5, tax: 2 });
+const inv = await call(tok.RECEPTION, 'POST', `/api/patients/${P}/billing`, { items: [{ description: 'Consult', quantity: 2, unitPrice: 10 }], discount: 5, discountReason: 'Smoke test', tax: 2 });
 ok(inv.s === 201 && Number(inv.j.total) === 17, 'invoice total with discount and tax: ' + inv.j.total);
 ok((await call(tok.DIETITIAN, 'PUT', `/api/billing/${inv.j.id}`, { status: 'PAID' })).s === 403, 'dietitian cannot mark paid');
 ok((await call(tok.FINANCE, 'PUT', `/api/billing/${inv.j.id}`, { status: 'PAID' })).s === 200, 'finance marks paid');

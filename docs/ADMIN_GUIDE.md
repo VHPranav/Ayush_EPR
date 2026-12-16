@@ -16,6 +16,23 @@ Menu names below are from the left sidebar. Settings and who may change them:
 | KPI targets and meaningful change | Front desk → Reports → KPI targets | Super Administrator, Manager, Medical Director |
 | Online booking hours, Waflo connector | Administration → Waflo integration | Super Administrator, Manager |
 
+## Settings — Administration → Settings
+
+One page lists the clinic's configuration, grouped: **Clinic and documents** (letterhead and prescription text,
+invoice seller and bank details, document and letter templates), **Clinical** (review schedule, assessment scales, KPI
+targets), **Services and prices** (treatments, rooms, programmes, medicines, herbal products), **Locations and people**
+(locations, departments, cross-location access, users) and **Integration and system** (timezone, Waflo, system health,
+audit). Each row shows the current value in short, when and by whom it was last changed (for settings that keep this),
+the page where it is changed, and **Open** to go there. Rows marked **Check** need attention, for example a timezone
+other than Europe/Podgorica or a default country code other than +382. Each user sees only the settings they may change.
+**Edit here** changes a setting without leaving the page (and without opening a patient): the letterhead and
+prescription text, the invoice seller details, the review schedule and assessment scales open under their row; the
+document and letter templates open over the page. The other settings are changed on their own pages through **Open**.
+**Print configuration** prints every setting on the page (grouped, with its current value, where it is changed and
+when it was last changed, and any **Check** warning) for the clinic's records or a handover; **Export CSV** downloads
+the same list. Print one after changing the clinic's setup and keep it with the clinic's records. The print lists only
+the settings of the user who prints it, so print it as a Super Administrator.
+
 ## Users and roles
 
 **Administration → Users**
@@ -70,6 +87,9 @@ A patient at the user's own location always opens. Changing the setting is in th
   **Panchakarma**, **Yoga** or **Physiotherapy**. The Treatment plan page suggests therapies by category; sessions get
   their type (and the yoga or physio fields) from it; Reports count sessions by it. Other categories (e.g.
   Consultation) are fine for other services. Remove "TEST …" therapies once the real ones are in.
+- **Medicines** (Pharmacy & catalogue): run **Import from stock and herbal products** once, then complete each
+  medicine's formulation, strength and ingredients, merge look-alikes (archive the extra one) and remove "Test …"
+  medicines. Doctors and pharmacists can change the list.
 - **Retreats & programmes**, **Herbal products**, exam templates.
 - **Rooms** (Treatment Master → Rooms, per location): add every consultation room and treatment room. Rooms are used
   for therapy sessions (Room schedule) and, optionally, for appointments; one room never holds two bookings at the same
@@ -108,7 +128,14 @@ The targets supplied with the EPR are examples; set the clinic's own.
 - **Errors · 24 hours**: server failures and errors in staff browsers, with page, user and time. **Details** shows the
   technical message and request id — send it to the developer with the time. Errors are kept 90 days.
 - **Database / Documents**: connected, size; document storage readable.
-- **Last backup**: age of the newest encrypted backup (set `BACKUP_DIR` on the server). Amber after 26 hours.
+- **Last backup**: on an own server with `BACKUP_DIR` set, the newest encrypted backup file there (amber after 26 hours).
+  Otherwise (Render) the newest entry in the **Backups** log below, amber when older than the backup policy.
+- **Backups**: the backup log. Every **Download backup** is added on its own. Use **Record a backup or drill** for
+  backups made elsewhere: a Render database backup you checked (Render → database → Recovery), a manual database
+  export, a server backup (backup.sh), or a **restore drill** (a backup restored on a test machine to prove it works;
+  it does not count as a backup). Give when, where the backup is kept (or where it was restored) and whether it was
+  checked. **A backup is overdue after N days** (default 7, 1–90) sets when Last backup turns amber on System health
+  and the Dashboard, and when Settings marks Backups with Check.
 - **Waflo deliveries**: events waiting for the CRM; "failed" ones need attention in Waflo integration.
 - External monitoring (the server down entirely) must be done outside the EPR: see DEPLOYMENT.md §6.
 
@@ -119,6 +146,21 @@ and time. No patient details or query strings are logged.
 
 **Live system on Render:** see DEPLOYMENT.md §10 (Render database backups, an export before each deploy with a
 migration, and the documents disk). The rest of this section is for an own-server installation.
+
+**Download backup (System health, Super Administrators):** makes a backup of the whole database and all uploaded
+documents on the server and downloads it as one encrypted file (`ayush_….ayushbak`). Type a passphrase of 12 or more
+characters twice; the file is encrypted with it (AES-256-GCM) and the passphrase is not stored anywhere, so without it
+no one can open the backup. Keep the passphrase apart from the file (for example in the clinic's password safe) and
+store the file on an encrypted drive or approved storage, never on a shared computer. It can take a minute for a large
+database; one backup is made at a time. Each download is in the audit log (BACKUP_DOWNLOAD). Take one before every
+update with a database change and at least weekly.
+
+Check a downloaded backup on any computer with Node.js, without touching the live system: put the passphrase alone in
+a text file (`pass.txt`) and run `node deploy/scripts/verify-backup.mjs ayush_….ayushbak pass.txt` (it must end with
+VERIFIED). Add `--restore-test-local --pg-bin "<PostgreSQL bin folder>"` to also restore it into a throwaway database
+on that computer (PostgreSQL of the live database's version or newer, no Docker needed). Delete `pass.txt` afterwards.
+Restore is in DEPLOYMENT.md §10. Do a **restore drill** every 6 months and after a major update (DEPLOYMENT.md §11) and
+record it under System health → Backups.
 
 Daily encrypted backup (`deploy/scripts/backup.sh`), copied off the server, and checked after every run:
 

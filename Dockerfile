@@ -1,5 +1,7 @@
 FROM node:22-alpine
 ENV NODE_ENV=production
+# pg_dump for System health > Download backup (the database is postgres:16; tar is in Alpine already).
+RUN apk add --no-cache postgresql16-client
 WORKDIR /app
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force

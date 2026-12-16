@@ -11,6 +11,7 @@ import { usePatient } from "@/lib/patient";
 import { patientHome } from "@/lib/permissions";
 import { roleLabel } from "@/lib/roles";
 import { useToast } from "@/lib/toast";
+import type { RefundRequest } from "@/lib/types";
 import type { AuditEntry, ActiveAlert, DailyReceipts, PayMethod, DueReview, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, ScheduledSession, StockItem } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 import { useQueue } from "@/lib/queue";
@@ -49,6 +50,16 @@ const SESSION_STATUS: Record<string, { label: string; tone: "green" | "amber" | 
 
 /** A programme running now at this location (GET /api/programmes/ongoing). */
 /** An investigation still open at this location (GET /api/investigations/pending). */
+/** Prescribed but not scheduled yet at this location (GET /api/treatments/to-schedule). */
+interface ToScheduleLine {
+  row_id: string; treatment_name: string; frequency: string | null; duration: string | null; prescription_no: string; prescribed_at: string;
+  patient_id: string; patient_name: string; uhid: string; prescriber_name: string | null; prescribed: number | null; remaining: number | null;
+  planned: number; done: number; missed: number;
+}
+interface ToScheduleProgramme {
+  prescription_id: string; prescription_no: string; prescribed_at: string; programme_name: string; programme_days: number | null;
+  programme_start: string | null; patient_id: string; patient_name: string; uhid: string; prescriber_name: string | null;
+}
 /** One of my unsigned drafts (GET /api/drafts/mine). */
 interface MyDraft { patient_id: string; patient_name: string; uhid: string; section: string; created_at: string; updated_at: string }
 const DRAFT_FORM: Record<string, { label: string; href: string }> = {
@@ -147,7 +158,7 @@ export default function DashboardPage() {
   const audit = useFetch<AuditEntry[]>(showAudit ? "/api/audit" : null);
   const reviews = useFetch<DueReview[]>(showAppts && can("clinical.read") ? "/api/reviews/due?days=14" : null);
   // Administrators see when the last backup was written (same check as System health).
-  const health = useFetch<{ checkedAt: string; backups: { latest: string | null } | null }>(admin ? "/api/system/health" : null);
+  const health = useFetch<{ checkedAt: string; backups: { latest: string | null; maxAgeHours?: number; source?: string } | null }>(admin ? "/api/system/health" : null);
   const flags = useFetch<ActiveAlert[]>(can("clinical.read") ? "/api/alerts/active" : null);
   // Today's treatments at this location: the Room schedule's list for today (same permission).
   const today = now === null ? null : localDay(now);
@@ -158,9 +169,12 @@ export default function DashboardPage() {
   const myActivity = useFetch<MyActivity[]>(can("patients.view") ? "/api/activity/mine" : null);
   const [activity, setActivity] = useState<ActivityKind>("all");
   const [onlyMine, setOnlyMine] = useState(false);
+  const toSchedule = useFetch<{ treatments: ToScheduleLine[]; programmes: ToScheduleProgramme[] }>(can("clinical.read") ? "/api/treatments/to-schedule" : null);
   const ongoing = useFetch<OngoingProgramme[]>(can("clinical.read") ? "/api/programmes/ongoing" : null);
   const investigations = useFetch<PendingInvestigation[]>(can("chart.write") ? "/api/investigations/pending" : null);
   const [invMine, setInvMine] = useState(false);
+  // Refunds and deposit returns waiting for a second person: shown to whoever can approve them.
+  const refunds = useFetch<RefundRequest[]>(can("billing.refund") && can("billing.read") ? "/api/refund-requests?status=REQUESTED" : null);
   const drafts = useFetch<MyDraft[]>(can("clinical.write") ? "/api/drafts/mine" : null);
   const waiting = useQueue(showAppts);
 
@@ -191,10 +205,11 @@ export default function DashboardPage() {
   if (admin) {
     const latest = health.data?.backups?.latest;
     const ageH = latest ? (new Date(health.data!.checkedAt).getTime() - new Date(latest).getTime()) / 36e5 : null;
-    const label = !health.data ? null : !health.data.backups ? "Not monitored here" : ageH == null ? "No backup found" : ageH > 26 ? "Older than a day" : "Recent";
+    const maxH = health.data?.backups?.maxAgeHours ?? 26;
+    const label = !health.data ? null : !health.data.backups ? "Not monitored here" : ageH == null ? "No backup found" : ageH > maxH ? (maxH > 26 ? `Older than ${Math.round(maxH / 24)} days` : "Older than a day") : "Recent";
     cards.push(
       <StatCard key="bk" label="Last backup" value={health.loading ? "…" : latest ? fmtDateTime(latest) : "—"}
-        hint={label ? <Link href="/system"><Pill tone={!health.data!.backups ? "gray" : ageH == null ? "red" : ageH > 26 ? "amber" : "green"}>{label}</Pill></Link> : null} />,
+        hint={label ? <Link href="/system"><Pill tone={!health.data!.backups ? "gray" : ageH == null ? "red" : ageH > maxH ? "amber" : "green"}>{label}</Pill></Link> : null} />,
     );
   }
   if (showAppts) {
@@ -335,6 +350,40 @@ export default function DashboardPage() {
     </Card>
   );
 
+  // Treatments and programmes the doctor prescribed that nobody has booked yet, oldest first, to open the patient's Treatments page.
+  const scheduleItems = toSchedule.data ? [
+    ...toSchedule.data.programmes.map(p => ({ key: p.prescription_id, at: p.prescribed_at, patient_id: p.patient_id, patient_name: p.patient_name, uhid: p.uhid,
+      what: `Programme: ${p.programme_name}`, detail: [p.programme_days ? `${p.programme_days} days` : null, p.programme_start ? `from ${fmtDate(p.programme_start)}` : null].filter(Boolean).join(", "),
+      by: p.prescriber_name, rx: p.prescription_no, pill: "To enrol" })),
+    ...toSchedule.data.treatments.map(l => ({ key: l.row_id, at: l.prescribed_at, patient_id: l.patient_id, patient_name: l.patient_name, uhid: l.uhid,
+      what: l.treatment_name, detail: [l.frequency, l.duration].filter(Boolean).join(" · "),
+      by: l.prescriber_name, rx: l.prescription_no, pill: l.remaining === null ? "As required" : `${l.remaining} of ${l.prescribed} to book` })),
+  ].sort((a, b) => a.at.localeCompare(b.at)) : [];
+  const schedulePanel = can("clinical.read") && (
+    <Card title={`Treatments to schedule${toSchedule.data ? ` · ${scheduleItems.length}` : ""}`} bodyClass="p-0" aside={<span className="text-xs text-muted">prescribed, not booked yet</span>}>
+      {toSchedule.error ? <Empty>Could not load: {toSchedule.error}</Empty> : !toSchedule.data ? <Empty>Loading…</Empty> : scheduleItems.length ? (
+        <ul className="m-0 list-none divide-y divide-line p-0">
+          {scheduleItems.slice(0, 10).map(it => (
+            <li key={it.key}>
+              <button type="button" disabled={!can("patients.view")} onClick={async () => { try { await open(it.patient_id); router.push("/sessions"); } catch (err) { toast(errMsg(err)); } }}
+                className="flex w-full items-center gap-3 px-5 py-3 text-left enabled:hover:bg-subtle">
+                <Avatar name={it.patient_name} size={34} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold text-ink">{it.patient_name} <span className="font-normal text-muted">{it.uhid}</span></div>
+                  <div className="truncate text-xs text-muted">
+                    {[`${it.what}${it.detail ? ` (${it.detail})` : ""}`, `${it.rx} · ${fmtDate(it.at)}`, it.by].filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+                <Pill tone="amber">{it.pill}</Pill>
+              </button>
+            </li>
+          ))}
+          {scheduleItems.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {scheduleItems.length - 10} more</li>}
+        </ul>
+      ) : <Empty>Everything prescribed is booked.</Empty>}
+    </Card>
+  );
+
   // My unsigned drafts: forms started and saved automatically but not signed yet. Hidden when there are none.
   const draftsPanel = !!drafts.data?.length && (
     <Card title={`Unsigned drafts · ${drafts.data.length}`} bodyClass="p-0" aside={<span className="text-xs text-muted">saved automatically, not in the record until signed</span>}>
@@ -394,6 +443,37 @@ export default function DashboardPage() {
           {invShown.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {invShown.length - 10} more</li>}
         </ul>
       ) : <Empty>No investigations waiting for a result or a review.</Empty>}
+    </Card>
+  );
+
+  // Refunds waiting for approval: the ones someone else asked for can be approved by this user; their own wait for another.
+  const waitingRefunds = (refunds.data ?? []).filter(q => q.status === "REQUESTED");
+  const toApprove = waitingRefunds.filter(q => q.requested_by !== user?.id);
+  const refundPanel = can("billing.refund") && waitingRefunds.length > 0 && (
+    <Card title={`Refunds waiting for approval · ${waitingRefunds.length}`} bodyClass="p-0"
+      aside={<Link href="/finance" className="text-sm font-semibold text-brand hover:underline">Open finance</Link>}>
+      <ul className="m-0 list-none divide-y divide-line p-0">
+        {waitingRefunds.slice(0, 8).map(q => {
+          const own = q.requested_by === user?.id;
+          return (
+            <li key={q.request_id}>
+              <Link href="/finance" className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-subtle">
+                <Avatar name={q.patient_name} size={34} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold text-ink">{q.patient_name} <span className="font-normal text-muted">{q.uhid}</span></div>
+                  <div className="truncate text-xs text-muted">
+                    {[q.kind === "DEPOSIT_RETURN" ? "Deposit return" : q.invoice_number, fmtMoney(q.amount), q.reason, `asked by ${q.requested_by_name ?? "—"}`,
+                      now === null ? null : `waiting ${waited(q.requested_at, now)}`].filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+                <Pill tone={own ? "gray" : "amber"}>{own ? "Yours: another person approves" : "To approve"}</Pill>
+              </Link>
+            </li>
+          );
+        })}
+        {waitingRefunds.length > 8 && <li className="px-5 py-2.5 text-sm text-muted">and {waitingRefunds.length - 8} more</li>}
+      </ul>
+      {!!toApprove.length && <p className="m-0 border-t border-line px-5 py-2.5 text-xs text-muted">{toApprove.length} to approve or reject on the Finance page.</p>}
     </Card>
   );
 
@@ -564,6 +644,7 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {refundPanel}
       {rxPanel}
 
       {draftsPanel}
@@ -572,6 +653,7 @@ export default function DashboardPage() {
       {treatmentsPanel}
 
       {programmesPanel}
+      {schedulePanel}
       {investigationsPanel}
 
       {!!flags.data?.length && (
@@ -599,7 +681,7 @@ export default function DashboardPage() {
           <ul className="m-0 list-none divide-y divide-line p-0">
             {reviews.data.slice(0, 8).map(r => (
               <li key={r.review_id}>
-                <button type="button" onClick={async () => { try { await open(r.patient_id); router.push("/progress"); } catch (e) { toast(errMsg(e)); } }}
+                <button type="button" onClick={async () => { try { await open(r.patient_id); router.push(r.kind === "PLAN" ? "/treatment-plan" : "/progress"); } catch (e) { toast(errMsg(e)); } }}
                   className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-subtle">
                   <Avatar name={r.name} size={34} />
                   <div className="min-w-0 flex-1">

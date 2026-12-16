@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node --test permissions.test.js patient-import.test.js",
+    "test": "node --test permissions.test.js patient-import.test.js clinical-documents.test.js backup.test.js",
     "smoke": "node role-smoke.mjs",
     "export:permissions": "node export-permissions.mjs",
     "docs:generate": "node gen-docs.mjs",

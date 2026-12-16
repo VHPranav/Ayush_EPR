@@ -94,7 +94,7 @@ function cleanSettings(b) {
 }
 
 /** Validates the lines and works out each line's discount, PDV and the invoice totals. */
-export function priceLines(items, { discount = 0, tax = 0 } = {}) {
+export function priceLines(items, { discount = 0, tax = 0, invoiceDiscount = null } = {}) {
   if (!Array.isArray(items) || !items.length) fail(400, 'Each invoice line needs a description and a positive quantity and non-negative price');
   const lines = items.map((i, n) => {
     if (!hasText(i?.description) || !finiteNumber(i.quantity) || Number(i.quantity) <= 0 || !finiteNumber(i.unitPrice) || Number(i.unitPrice) < 0)
@@ -113,11 +113,36 @@ export function priceLines(items, { discount = 0, tax = 0 } = {}) {
     };
   });
   if (!nonNegative(discount) || !nonNegative(tax)) fail(400, 'Discount and tax cannot be negative');
+  // A discount on the whole invoice (a % or an amount) is spread over the lines in proportion to their net, before PDV,
+  // so every line's PDV stays right. The last line takes the rounding cent.
+  let whole = null;
+  if (invoiceDiscount && invoiceDiscount.value !== undefined && invoiceDiscount.value !== null && invoiceDiscount.value !== '' && Number(invoiceDiscount.value) !== 0) {
+    const type = invoiceDiscount.type === 'AMOUNT' ? 'AMOUNT' : invoiceDiscount.type === 'PCT' ? 'PCT' : fail(400, 'Invoice discount is a % or an amount');
+    const value = Number(invoiceDiscount.value);
+    if (!Number.isFinite(value) || value < 0) fail(400, 'Invoice discount cannot be negative');
+    const base = round2(lines.reduce((t, l) => t + l.net, 0));
+    if (type === 'PCT' && value > 100) fail(400, 'Invoice discount must be between 0 and 100 %');
+    if (type === 'AMOUNT' && value > base + 0.004) fail(400, `The invoice discount cannot be more than ${base.toFixed(2)} (the lines after their own discounts, before PDV)`);
+    const amount = round2(type === 'PCT' ? base * value / 100 : value);
+    let left = amount;
+    const last = lines.map(l => l.net > 0).lastIndexOf(true);
+    lines.forEach((l, n) => {
+      const share = n === last ? left : round2(base ? amount * l.net / base : 0);
+      const take = Math.min(round2(share), l.net);
+      left = round2(left - take);
+      l.invoiceDiscount = take;
+      l.lineDiscount = round2(l.lineDiscount + take);
+      l.net = round2(l.net - take);
+      l.vat = l.vatRate === null ? 0 : round2(l.net * l.vatRate / 100);
+    });
+    whole = { type, value: round2(value), amount };
+  }
+  for (const l of lines) l.invoiceDiscount ??= 0;
   const subtotal = round2(lines.reduce((s, l) => s + l.gross, 0));
   const totalDiscount = round2(lines.reduce((s, l) => s + l.lineDiscount, 0) + Number(discount || 0));
   const totalTax = round2(lines.reduce((s, l) => s + l.vat, 0) + Number(tax || 0));
   if (Number(discount || 0) > subtotal - (totalDiscount - Number(discount || 0)) + totalTax) fail(400, 'Discount cannot exceed the invoice amount');
-  return { lines, subtotal, discount: totalDiscount, tax: totalTax, total: round2(subtotal - totalDiscount + totalTax) };
+  return { lines, subtotal, discount: totalDiscount, tax: totalTax, total: round2(subtotal - totalDiscount + totalTax), whole };
 }
 
 export function registerInvoices({ app, pool, auth, audit }) {
@@ -144,7 +169,10 @@ export function registerInvoices({ app, pool, auth, audit }) {
 
   app.post('/api/patients/:id/billing', auth, requirePerm('billing.write'), transactional(pool, async (req, res, c) => {
     const b = req.body || {};
-    const priced = priceLines(b.items, { discount: b.discount, tax: b.tax });
+    const priced = priceLines(b.items, { discount: b.discount, tax: b.tax, invoiceDiscount: b.invoiceDiscount });
+    // Any discount needs a reason (kept on the invoice, not printed).
+    const discountReason = text(b.discountReason, 300, 'Discount reason');
+    if (priced.discount > 0 && !discountReason) fail(400, 'Give the reason for the discount');
     const patient = (await c.query('SELECT patient_id,name,address FROM patients WHERE patient_id=$1', [req.params.id])).rows[0];
     if (!patient) fail(404, 'Patient not found');
     const settings = await invoiceSettings(c, req.auth.location_id);
@@ -162,17 +190,19 @@ export function registerInvoices({ app, pool, auth, audit }) {
     const { seq, number } = await nextInvoiceNumber(c, prefix, year);
     const a = (await c.query(
       `INSERT INTO billing_accounts(patient_id,payer_type,invoice_number,status,subtotal,discount,tax,total,notes,created_by,
-         seq_year,seq_no,issued_at,due_date,period_from,period_to,place,buyer,seller,location_id,seq_prefix)
-       VALUES($1,$2,$3,'OPEN',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
+         seq_year,seq_no,issued_at,due_date,period_from,period_to,place,buyer,seller,location_id,seq_prefix,discount_reason,invoice_discount_type,invoice_discount_value)
+       VALUES($1,$2,$3,'OPEN',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING *`,
       [patient.patient_id, b.payerType || (given.name ? 'COMPANY' : 'SELF-PAY'), number, priced.subtotal, priced.discount, priced.tax, priced.total,
         text(b.notes, 2000, 'Note') || settings.note || null, req.auth.user_id, year, seq, issuedAt, due, periodFrom, periodTo,
-        text(b.place, 100, 'Place') || settings.place, JSON.stringify(buyer), JSON.stringify({ ...settings.seller, place: settings.place }), req.auth.location_id, prefix])).rows[0];
+        text(b.place, 100, 'Place') || settings.place, JSON.stringify(buyer), JSON.stringify({ ...settings.seller, place: settings.place }), req.auth.location_id, prefix,
+        priced.discount > 0 ? discountReason : null, priced.whole?.type ?? null, priced.whole?.value ?? null])).rows[0];
     for (const l of priced.lines) {
       await c.query(
-        `INSERT INTO billing_items(account_id,description,category,quantity,unit_price,amount,unit,discount_pct,vat_rate,vat_amount) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [a.id, l.description, l.category, l.quantity, l.unitPrice, l.net, l.unit, l.discountPct, l.vatRate, l.vat]);
+        `INSERT INTO billing_items(account_id,description,category,quantity,unit_price,amount,unit,discount_pct,vat_rate,vat_amount,invoice_discount) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [a.id, l.description, l.category, l.quantity, l.unitPrice, l.net, l.unit, l.discountPct, l.vatRate, l.vat, l.invoiceDiscount]);
     }
-    await audit(req, 'CREATE_INVOICE', 'billing_accounts', a.id, patient.patient_id, { invoice: number, total: a.total });
+    await audit(req, 'CREATE_INVOICE', 'billing_accounts', a.id, patient.patient_id, { invoice: number, total: a.total,
+      ...(priced.discount > 0 ? { discount: priced.discount, discountReason, ...(priced.whole ? { invoiceDiscount: priced.whole } : {}) } : {}) });
     res.status(201).json(a);
   }));
 

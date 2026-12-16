@@ -10,14 +10,14 @@ import { Plus, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { AYURVEDA_SECTION } from "@/lib/ayurveda";
-import { errMsg, fmtDateTime } from "@/lib/format";
+import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import {
-  PLAN_PARTS, PLAN_STATUSES, TREATMENT_PLAN_SECTION, blankItem, planRows, readPlan,
-  type PlanBasis, type PlanItem, type PlanPartKey, type TreatmentPlan,
+  PLAN_PARTS, PLAN_STATUSES, REVIEW_DECISIONS, REVIEW_PROGRESS, TREATMENT_PLAN_SECTION, blankItem, planChanges, planRows, previousPlan, readPlan, reviewText,
+  type PlanBasis, type PlanItem, type PlanPartKey, type PlanReview, type TreatmentPlan,
 } from "@/lib/treatment-plan";
-import type { ClinicalRecord, TreatmentMaster } from "@/lib/types";
+import type { ClinicalRecord, ProgrammeEnrolment, TreatmentMaster } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 import { AreaField, Button, Card, Field, Grid, Input, PageHead, Pill, RequirePatient, SelectField, ViewOnly } from "@/components/ui";
 
@@ -33,6 +33,13 @@ export default function TreatmentPlanPage() {
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+
+/** The last signed plan as the starting point of the form; its review belongs to that version, not the next one. */
+function startFrom(latest?: ClinicalRecord): TreatmentPlan {
+  const { review: _review, ...plan } = readPlan(latest?.payload);
+  void _review;
+  return plan;
+}
 
 /** The newest doctor's and Ayurveda assessment: what a plan saved now is based on. */
 function currentBasis(records: ClinicalRecord[]): PlanBasis {
@@ -51,19 +58,19 @@ function Plan() {
   const plans = patient!.clinicalRecords.filter(r => r.section === TREATMENT_PLAN_SECTION);
   return (
     <>
-      <PlanForm key={patient!.patient_id + (plans[0]?.record_id ?? "")} latest={plans[0]} />
-      <Previous records={plans.slice(1)} />
+      <PlanForm key={patient!.patient_id + (plans[0]?.record_id ?? "")} latest={plans[0]} previous={plans[1]} lastReviewed={plans.find(r => readPlan(r.payload).review)} />
+      <Previous records={plans.slice(1)} all={plans} />
     </>
   );
 }
 
-function PlanForm({ latest }: { latest?: ClinicalRecord }) {
+function PlanForm({ latest, previous, lastReviewed }: { latest?: ClinicalRecord; previous?: ClinicalRecord; lastReviewed?: ClinicalRecord }) {
   const { patient, refresh, markDirty } = usePatient();
   const { can } = useAuth();
   const toast = useToast();
   const canWrite = can("clinical.write");
   const { data: master } = useFetch<TreatmentMaster[]>(can("treatments.read") ? "/api/treatment-master" : null);
-  const [f, setF] = useState<TreatmentPlan>(() => readPlan(latest?.payload));
+  const [f, setF] = useState<TreatmentPlan>(() => startFrom(latest));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   // Typing is kept as an unsigned draft on the server until the record is signed.
@@ -75,7 +82,7 @@ function PlanForm({ latest }: { latest?: ClinicalRecord }) {
     if (!window.confirm("Discard your unsigned draft? The form goes back to the last signed plan.")) return;
     try {
       await draft.discard();
-      setF(readPlan(latest?.payload));
+      setF(startFrom(latest));
       setDirty(false);
       toast("Draft discarded");
     } catch (e) { toast(errMsg(e)); }
@@ -85,13 +92,41 @@ function PlanForm({ latest }: { latest?: ClinicalRecord }) {
   const edit = (next: (p: TreatmentPlan) => TreatmentPlan) => { setF(next); setDirty(true); markDirty(); };
   const set = (k: "diet" | "lifestyle" | "goals" | "reviewDate" | "status") => (v: string) => edit(p => ({ ...p, [k]: v }));
 
+  /** Review plan: Continue or Stop sign a new version of the unchanged plan; Modify waits for the edited plan to be signed. */
+  async function signReview(review: PlanReview, nextReview: string, stopStatus: string) {
+    if (!latest) return;
+    if (review.decision === "Modify") {
+      edit(p => ({ ...p, review, reviewDate: nextReview, status: "Active" }));
+      toast("Change the plan below, then sign it");
+      return true;
+    }
+    if (dirty) { toast("Sign or discard your changes to the plan first"); return false; }
+    const plan = startFrom(latest);
+    const payload: TreatmentPlan = { ...plan, review, reviewDate: nextReview, status: review.decision === "Stop" ? stopStatus : plan.status };
+    setBusy(true);
+    try {
+      await api(`/api/patients/${patient!.patient_id}/clinical-records`, {
+        body: { encounterId: patient!.encounters?.find(e => e.status === "OPEN")?.encounter_id, section: TREATMENT_PLAN_SECTION, payload },
+      });
+      await refresh();
+      toast(review.decision === "Stop" ? `Plan reviewed: ${stopStatus.toLowerCase()}` : "Plan reviewed: continues unchanged");
+      return true;
+    } catch (e) {
+      toast(errMsg(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function save() {
     const clean = (items: PlanItem[]) => items.map(i => ({ name: i.name.trim(), frequency: i.frequency.trim(), duration: i.duration.trim(), notes: i.notes.trim() })).filter(i => i.name);
     const payload: TreatmentPlan = {
       ...f, basedOn: basis,
-      panchakarma: clean(f.panchakarma), yoga: clean(f.yoga), physio: clean(f.physio),
+      panchakarma: clean(f.panchakarma), yoga: clean(f.yoga), physio: clean(f.physio), speech: clean(f.speech), neuro: clean(f.neuro),
       diet: f.diet.trim(), lifestyle: f.lifestyle.trim(), goals: f.goals.trim(),
     };
+    if (f.review && !f.review.note.trim()) return toast("Write the reason for the change in the review");
     if (!PLAN_PARTS.some(({ key }) => payload[key].length) && !payload.diet && !payload.lifestyle && !payload.goals) {
       return toast("Add a therapy, diet, lifestyle advice or a goal first");
     }
@@ -104,7 +139,7 @@ function PlanForm({ latest }: { latest?: ClinicalRecord }) {
       draft.signed();
       setDirty(false);
       await refresh();
-      toast("Treatment plan saved");
+      toast(f.review ? "Plan modified after review and signed" : "Treatment plan saved");
     } catch (e) {
       draft.resume();
       toast(errMsg(e));
@@ -117,6 +152,17 @@ function PlanForm({ latest }: { latest?: ClinicalRecord }) {
     <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
       {!canWrite && <ViewOnly what="the treatment plan" />}
       <DraftBanner draft={draft} signedBy={latest?.author_name} onDiscard={discardDraft} />
+      {latest && canWrite && (
+        <ReviewCard
+          latest={latest}
+          lastReviewed={lastReviewed}
+          changes={previous ? planChanges(previous.payload, latest.payload) : undefined}
+          pending={f.review}
+          busy={busy}
+          onSign={signReview}
+          onCancel={() => edit(p => { const { review: _r, ...rest } = p; void _r; return { ...rest, reviewDate: readPlan(latest.payload).reviewDate }; })}
+        />
+      )}
       <BasisCard basis={basis} />
 
       {PLAN_PARTS.map(part => (
@@ -158,6 +204,106 @@ function PlanForm({ latest }: { latest?: ClinicalRecord }) {
         </div>
       )}
     </fieldset>
+  );
+}
+
+const today = () => new Date().toLocaleDateString("en-CA");
+const PROGRAMME_DECISION = { CONTINUE: "continue", MODIFY: "modified", STOP: "stopped" } as const;
+const inDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString("en-CA"); };
+
+/** Doctor review of the current plan: progress, Continue / Modify / Stop, reason and the next review date. */
+function ReviewCard({ latest, lastReviewed, changes, pending, busy, onSign, onCancel }: {
+  latest: ClinicalRecord; lastReviewed?: ClinicalRecord; changes?: string[]; pending?: PlanReview; busy: boolean;
+  onSign: (review: PlanReview, nextReview: string, stopStatus: string) => Promise<boolean | undefined>; onCancel: () => void;
+}) {
+  const plan = readPlan(latest.payload);
+  const lastReview = lastReviewed ? readPlan(lastReviewed.payload).review : undefined;
+  const [open, setOpen] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [decision, setDecision] = useState("");
+  const [note, setNote] = useState("");
+  const [next, setNext] = useState(() => inDays(14));
+  const [stopStatus, setStopStatus] = useState("Completed");
+  const toast = useToast();
+  const { patient } = usePatient();
+  const { data: programmes } = useFetch<ProgrammeEnrolment[]>(`/api/patients/${patient!.patient_id}/programmes`);
+  const running = (programmes ?? []).filter(p => p.status === "ACTIVE");
+  const due = plan.reviewDate && plan.reviewDate <= today() && plan.status === "Active";
+
+  async function submit() {
+    if (!progress) return toast("Choose how the patient is progressing");
+    if (!decision) return toast("Choose continue, modify or stop");
+    if (!note.trim()) return toast(decision === "Continue" ? "Write a short review note" : "Write the reason");
+    if (decision !== "Stop" && (!next || next < today())) return toast("Choose the next review date (today or later)");
+    const review: PlanReview = {
+      decision: decision as PlanReview["decision"], progress: progress as PlanReview["progress"], note: note.trim(),
+      reviewedId: latest.record_id, reviewedAt: latest.created_at,
+    };
+    const ok = await onSign(review, decision === "Stop" ? "" : next, stopStatus);
+    if (ok) { setOpen(false); setProgress(""); setDecision(""); setNote(""); }
+  }
+
+  return (
+    <Card
+      title="Doctor review"
+      aside={pending ? <Pill tone="amber">Modifying after review</Pill> : due ? <Pill tone="amber">Review due</Pill> : <Pill tone="gray">{plan.status}</Pill>}
+    >
+      <p className="m-0 text-sm">
+        {lastReview && lastReviewed
+          ? <>Last review {fmtDateTime(lastReviewed.created_at)}{lastReviewed.author_name ? ` by ${lastReviewed.author_name}` : ""}: {reviewText(lastReview)}{lastReviewed !== latest ? " (the plan was changed since)" : ""}</>
+          : <span className="text-muted">This plan has not been reviewed yet.</span>}
+        {plan.reviewDate && <span className="text-muted"> · Next review {fmtDate(plan.reviewDate)}</span>}
+      </p>
+      {changes && (
+        <details className="mt-2 text-sm">
+          <summary className="cursor-pointer text-muted">Changes in the current version ({changes.length || "none"})</summary>
+          {changes.length
+            ? <ul className="m-0 mt-1 list-none space-y-0.5 p-0">{changes.map(c => <li key={c} className="whitespace-pre-wrap">{c}</li>)}</ul>
+            : <p className="m-0 mt-1 text-muted">No change to the plan.</p>}
+        </details>
+      )}
+      {running.map(p => (
+        <p key={p.enrolment_id} className="m-0 mt-2 text-sm">
+          <span className="font-medium">Running programme: {p.name}</span>
+          <span className="text-muted"> ({fmtDate(p.start_date)} – {fmtDate(p.end_date)}, {p.completed} of {p.total} sessions done)</span>
+          {" · "}
+          {p.last_review
+            ? <>programme review {fmtDateTime(p.last_review.reviewed_at)}{p.last_review.reviewed_by_name ? ` by ${p.last_review.reviewed_by_name}` : ""}: {PROGRAMME_DECISION[p.last_review.decision]}, tolerance {p.last_review.tolerance.toLowerCase()}</>
+            : <span className="text-muted">no programme review yet</span>}
+          {" · "}
+          <Link href="/sessions" className="font-semibold text-brand hover:underline">Review programme</Link>
+        </p>
+      ))}
+      {pending ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-subtle px-4 py-3 text-sm">
+          <span>Review: {reviewText(pending)}. Change the plan below, then <b>Sign and save treatment plan</b>.</span>
+          <Button onClick={onCancel}>Cancel review</Button>
+        </div>
+      ) : !open ? (
+        <div className="mt-3"><Button onClick={() => setOpen(true)}>Review plan</Button></div>
+      ) : (
+        <div className="mt-3 space-y-3">
+          <Grid cols={3}>
+            <SelectField label="Progress*" value={progress} onChange={setProgress} options={REVIEW_PROGRESS} placeholder="Select…" />
+            <SelectField label="Decision*" value={decision} onChange={setDecision} options={REVIEW_DECISIONS} placeholder="Select…" />
+            {decision === "Stop"
+              ? <SelectField label="Plan becomes" value={stopStatus} onChange={setStopStatus} options={["Completed", "On hold"]} />
+              : <Field label="Next review*"><Input type="date" min={today()} value={next} onChange={e => setNext(e.target.value)} /></Field>}
+          </Grid>
+          <AreaField
+            label={decision === "Continue" || !decision ? "Review note*" : "Reason*"}
+            value={note} onChange={setNote}
+            placeholder={decision === "Modify" ? "Why the plan changes…" : decision === "Stop" ? "Why the plan stops…" : "How the patient is doing on the plan…"}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" onClick={submit} disabled={busy}>
+              {decision === "Modify" ? "Continue to edit the plan" : busy ? "Saving…" : "Sign review"}
+            </Button>
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -246,15 +392,15 @@ function PartCard({ label, partKey, items, options, onChange, canWrite }: {
   );
 }
 
-function Previous({ records }: { records: ClinicalRecord[] }) {
+function Previous({ records, all }: { records: ClinicalRecord[]; all: ClinicalRecord[] }) {
   if (!records.length) return null;
   return (
     <Card title="Earlier treatment plans" aside={<Pill tone="gray">{records.length}</Pill>}>
       {records.map(r => (
         <details key={r.record_id} className="border-b border-line py-2 last:border-0">
-          <summary className="cursor-pointer text-sm"><b>{fmtDateTime(r.created_at)}</b>{r.author_name ? ` · ${r.author_name}` : ""} — {readPlan(r.payload).status}</summary>
+          <summary className="cursor-pointer text-sm"><b>{fmtDateTime(r.created_at)}</b>{r.author_name ? ` · ${r.author_name}` : ""} — {readPlan(r.payload).status}{readPlan(r.payload).review ? ` · review: ${readPlan(r.payload).review!.decision.toLowerCase()}` : ""}</summary>
           <dl className="m-0 mt-2 grid grid-cols-1 gap-x-6 gap-y-2 text-sm text-ink-2 md:grid-cols-2">
-            {planRows(r.payload).map(([k, v]) => <div key={k}><dt className="font-medium text-ink">{k}</dt><dd className="m-0 whitespace-pre-wrap">{v}</dd></div>)}
+            {planRows(r.payload, previousPlan(all, r)?.payload).map(([k, v]) => <div key={k}><dt className="font-medium text-ink">{k}</dt><dd className="m-0 whitespace-pre-wrap">{v}</dd></div>)}
           </dl>
         </details>
       ))}

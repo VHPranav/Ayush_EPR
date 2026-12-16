@@ -5,11 +5,11 @@ import { useAuth } from "@/lib/auth";
 import { fmtDateEU } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { printDischarge, printLetter, type SavedLetter } from "@/lib/print";
-import { fillLetter, type LetterTemplate } from "@/lib/letters";
+import { fillLetter, treatmentValues, type LetterTemplate } from "@/lib/letters";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { usePatientData } from "@/lib/use-patient-data";
-import type { Discharge, PrescriptionSettings } from "@/lib/types";
+import type { Discharge, PrescriptionSettings, ProgrammeEnrolment } from "@/lib/types";
 import type { Lang } from "@/lib/prescription-text";
 import { AreaField, Button, Card, DataList, Field, PageHead, RequirePatient, Select, TextField, ViewOnly } from "@/components/ui";
 
@@ -105,6 +105,7 @@ function Letters() {
   const { data, loading, error, post } = usePatientData<SavedLetter[]>("letters");
   const { data: tpl } = useFetch<{ templates: LetterTemplate[] }>(can("clinical.read") ? "/api/letter-templates" : null);
   const { data: settings } = useFetch<PrescriptionSettings>(can("prescriptions.read") ? "/api/settings/prescription" : null);
+  const { data: enrolments } = useFetch<ProgrammeEnrolment[]>(patient && can("clinical.read") ? `/api/patients/${patient.patient_id}/programmes` : null);
   const [lang, setLang] = useState<Lang>("en");
   const [templateId, setTemplateId] = useState("");
   const [f, setF] = useState({ recipient: "", subject: "", body: "" });
@@ -120,6 +121,7 @@ function Letters() {
       patient_name: patient.name, uhid: patient.uhid, sex: patient.sex ?? "", date: today(),
       dob: patient.dob ? (patient.dob_estimated ? patient.dob.slice(0, 4) : fmtDateEU(patient.dob)) : "",
       doctor: user?.name ?? "", diagnosis: latestDiagnosis(patient.clinicalRecords as { section?: string; payload?: unknown }[]), recipient: f.recipient,
+      ...treatmentValues(patient.clinicalRecords as { section?: string; payload?: unknown }[], patient.prescriptions, enrolments ?? [], l),
     };
     setTemplateId(id);
     setLang(l);

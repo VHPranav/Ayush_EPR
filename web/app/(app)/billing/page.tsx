@@ -10,14 +10,13 @@ import { useToast } from "@/lib/toast";
 import { usePatientData } from "@/lib/use-patient-data";
 import type { Billable, BillingAccount, BillingCatalog, BillingItem, CatalogItem, InvoiceParty, InvoiceRow, InvoiceSettings, InvoiceSummary, PatientDeposits, PayMethod, Receipt } from "@/lib/types";
 import { RefundRequests } from "@/components/refund-requests";
+import { InvoiceSettingsCard, VATS, vatOf, type Vat } from "@/components/invoice-settings-card";
 import { useFetch } from "@/lib/use-fetch";
 import { usePatient } from "@/lib/patient";
-import { printInvoice } from "@/lib/print";
+import { printInvoice, printReceipt } from "@/lib/print";
 import { Table, Td } from "@/components/ui";
 import { AreaField, Button, Card, Empty, Field, Grid, Input, Modal, PageHead, Pill, Select, TextField } from "@/components/ui";
 
-type Vat = "EXEMPT" | "0" | "7" | "15" | "21";
-const VATS: [Vat, string][] = [["EXEMPT", "Oslobođeno (exempt)"], ["0", "0 %"], ["7", "7 %"], ["15", "15 %"], ["21", "21 %"]];
 interface Row { description: string; category: string; unit: string; quantity: number; unitPrice: number; discountPct: number; vat: Vat }
 const BASE_CATEGORIES = ["Consultation", "Treatment", "Therapy", "Pharmacy", "Other"];
 const UNITS = ["kom", "Sat", "usluga", "pak", "ml", "gr"];
@@ -27,7 +26,7 @@ const METHOD_LABEL = { ...Object.fromEntries(METHODS), DEPOSIT: "From deposit" }
 /** What a payment, refund or pay-from-deposit dialog needs to know about the invoice. */
 interface MoneyTarget { id: string; invoice_number: string; kind: "PAYMENT" | "REFUND" | "FROM_DEPOSIT"; max: number }
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-const vatOf = (v: number | null | undefined): Vat => (v === null || v === undefined ? "EXEMPT" : (String(v) as Vat));
+
 
 /** Line maths, identical to server/invoices.js priceLines. */
 function priced(r: Row) {
@@ -37,6 +36,27 @@ function priced(r: Row) {
   const vat = r.vat === "EXEMPT" ? 0 : round2(net * Number(r.vat) / 100);
   return { gross, discount, net, vat, total: round2(net + vat) };
 }
+
+/** All lines with a discount on the whole invoice spread over them before PDV, as server/invoices.js priceLines does. */
+function pricedAll(rs: Row[], whole: { type: "PCT" | "AMOUNT"; value: number }) {
+  const ps = rs.map(priced);
+  const base = round2(ps.reduce((t, p) => t + p.net, 0));
+  const amount = !whole.value || whole.value < 0 ? 0 : round2(whole.type === "PCT" ? base * Math.min(whole.value, 100) / 100 : Math.min(whole.value, base));
+  if (amount > 0) {
+    let left = amount;
+    const last = ps.map(p => p.net > 0).lastIndexOf(true);
+    ps.forEach((p, n) => {
+      const take = Math.min(round2(n === last ? left : base ? amount * p.net / base : 0), p.net);
+      left = round2(left - take);
+      p.discount = round2(p.discount + take);
+      p.net = round2(p.net - take);
+      p.vat = rs[n].vat === "EXEMPT" ? 0 : round2(p.net * Number(rs[n].vat) / 100);
+      p.total = round2(p.net + p.vat);
+    });
+  }
+  return { lines: ps, base, wholeAmount: amount };
+}
+const DISCOUNT_REASONS = ["Programme package", "Returning patient", "Staff / family", "Goodwill", "Price match", "Charity / hardship"];
 
 export default function BillingPage() {
   return (
@@ -150,6 +170,9 @@ function Billing() {
   const [periodTo, setPeriodTo] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [wholeType, setWholeType] = useState<"PCT" | "AMOUNT">("PCT");
+  const [wholeValue, setWholeValue] = useState("");
+  const [discountReason, setDiscountReason] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [fiscalFor, setFiscalFor] = useState<BillingAccount | null>(null);
   const [payFor, setPayFor] = useState<MoneyTarget | null>(null);
@@ -166,7 +189,8 @@ function Billing() {
   const update = (i: number, patch: Partial<Row>) =>
     setRows(rs => (i >= rs.length ? [...rs, { ...newRow(), ...patch }] : rs.map((r, j) => (j === i ? { ...r, ...patch } : r))));
   const filled = rows.filter(r => r.description.trim() || r.unitPrice > 0);
-  const sums = filled.map(priced).reduce((s, p) => ({ gross: s.gross + p.gross, discount: s.discount + p.discount, vat: s.vat + p.vat, total: s.total + p.total }), { gross: 0, discount: 0, vat: 0, total: 0 });
+  const all = pricedAll(filled, { type: wholeType, value: Number(wholeValue) || 0 });
+  const sums = all.lines.reduce((s, p) => ({ gross: s.gross + p.gross, discount: s.discount + p.discount, vat: s.vat + p.vat, total: s.total + p.total }), { gross: 0, discount: 0, vat: 0, total: 0 });
 
   // Everything that can be billed, by name, so typing or picking a known item fills in its category and rate.
   const known = new Map<string, Row>();
@@ -210,15 +234,21 @@ function Billing() {
     if (filled.some(r => !r.description.trim())) return toast("Every line needs a description");
     if (filled.some(r => r.quantity <= 0 || r.unitPrice < 0)) return toast("Quantity must be above 0 and price cannot be negative");
     if (filled.some(r => r.discountPct < 0 || r.discountPct > 100)) return toast("Discount must be between 0 and 100 %");
+    const wv = Number(wholeValue) || 0;
+    if (wv < 0 || (wholeType === "PCT" && wv > 100)) return toast("Invoice discount must be between 0 and 100 %");
+    if (wholeType === "AMOUNT" && wv > all.base + 0.004) return toast(`The invoice discount cannot be more than ${money(all.base)}`);
+    if (sums.discount > 0 && !discountReason.trim()) return toast("Give the reason for the discount");
     if (billTo === "company" && !buyer.name.trim()) return toast("Enter the company name, or bill the patient");
     if (periodFrom && periodTo && periodTo < periodFrom) return toast("The service period ends before it starts");
     const body = {
       items: filled.map(r => ({ description: r.description, category: r.category, unit: r.unit, quantity: r.quantity, unitPrice: r.unitPrice, discountPct: r.discountPct, vatRate: r.vat === "EXEMPT" ? null : Number(r.vat) })),
       buyer: billTo === "company" ? buyer : undefined,
       periodFrom: periodFrom || undefined, periodTo: periodTo || undefined, dueDate: dueDate || undefined, notes: notes || undefined,
+      invoiceDiscount: wv ? { type: wholeType, value: wv } : undefined,
+      discountReason: sums.discount > 0 ? discountReason.trim() : undefined,
     };
     if (await post(body, "Invoice saved. Print it, enter it in the fiscal software, then record the fiscal codes.")) {
-      setRows([]); setPeriodFrom(""); setPeriodTo(""); setDueDate(""); setNotes("");
+      setRows([]); setPeriodFrom(""); setPeriodTo(""); setDueDate(""); setNotes(""); setWholeValue(""); setDiscountReason("");
     }
   }
 
@@ -309,6 +339,21 @@ function Billing() {
                 <Field label={`Pay by (Datum valute) · default ${fmtDate(defaultDue)}`}><Input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} /></Field>
               </Grid>
               <AreaField label="Napomena / note on the invoice" value={notes} onChange={setNotes} placeholder={settings?.note || "Optional"} />
+              <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                <Field label="Discount on the whole invoice">
+                  <div className="flex gap-2">
+                    <Input type="number" min={0} step="0.01" aria-label="Invoice discount" value={wholeValue} onChange={e => setWholeValue(e.target.value)} placeholder="0" />
+                    <Select aria-label="Invoice discount type" value={wholeType} onChange={e => setWholeType(e.target.value as "PCT" | "AMOUNT")} className="w-24">
+                      <option value="PCT">%</option><option value="AMOUNT">€</option>
+                    </Select>
+                  </div>
+                </Field>
+                <Field label={sums.discount > 0 ? "Reason for the discount (required, not printed)" : "Reason for the discount (when there is one)"}>
+                  <Input list="discount-reasons" value={discountReason} onChange={e => setDiscountReason(e.target.value)} placeholder="e.g. Programme package" aria-label="Reason for the discount" />
+                  <datalist id="discount-reasons">{DISCOUNT_REASONS.map(r => <option key={r} value={r} />)}</datalist>
+                </Field>
+              </div>
+              {all.wholeAmount > 0 && <p className="m-0 mt-1 text-xs text-muted">{money(all.wholeAmount)} off the whole invoice, shared over the lines before PDV.</p>}
             </div>
             <dl className="m-0 self-end rounded-xl bg-subtle p-4 text-sm">
               {([["Iznos bez PDV-a", sums.gross], ["Popust", sums.discount], ["Neto iznos bez PDV-a", sums.gross - sums.discount], ["Ukupno PDV", sums.vat]] as const).map(([k, v]) => (
@@ -362,12 +407,13 @@ function Billing() {
                     </div>
                   ))}
                   <div className="mt-1 flex justify-between border-t border-line pt-1 text-muted"><span>Iznos bez PDV-a</span><span>{money(a.subtotal)}</span></div>
-                  {Number(a.discount) > 0 && <div className="flex justify-between text-muted"><span>Popust</span><span>−{money(a.discount)}</span></div>}
+                  {Number(a.discount) > 0 && <div className="flex justify-between text-muted"><span>Popust{a.invoice_discount_type ? ` (incl. ${a.invoice_discount_type === "PCT" ? `${Number(a.invoice_discount_value)} %` : money(a.invoice_discount_value)} on the whole invoice)` : ""}</span><span>−{money(a.discount)}</span></div>}
+                  {Number(a.discount) > 0 && a.discount_reason && <div className="text-xs text-muted">Discount reason: {a.discount_reason}</div>}
                   {Number(a.tax) > 0 && <div className="flex justify-between text-muted"><span>PDV</span><span>{money(a.tax)}</span></div>}
                   <div className="flex justify-between font-semibold"><span>Ukupno</span><span>{money(a.total)}</span></div>
                   {a.due_date && <div className="mt-1 text-muted">Pay by {fmtDate(a.due_date)}{a.period_from ? ` · service ${fmtDate(a.period_from)} – ${fmtDate(a.period_to)}` : ""}</div>}
                   {(a.fiscal_ikof || a.fiscal_jikr) && <div className="mt-1 break-all text-xs text-muted">IKOF {a.fiscal_ikof || "—"} · JIKR {a.fiscal_jikr || "—"}</div>}
-                  <Receipts accountId={a.id} nonce={receiptsNonce} />
+                  <Receipts accountId={a.id} nonce={receiptsNonce} onPrint={r => { if (patient && !printReceipt(patient, a, r, settings?.seller)) toast("Allow pop-ups for this site to print"); }} />
                 </div>
               )}
             </div>
@@ -464,7 +510,7 @@ function DepositsCard({ patientId, data, onChanged }: { patientId: string; data:
 }
 
 /** Payments and refunds recorded against one invoice, shown in its details. */
-function Receipts({ accountId, nonce }: { accountId: string; nonce: number }) {
+function Receipts({ accountId, nonce, onPrint }: { accountId: string; nonce: number; onPrint: (r: Receipt) => void }) {
   const { data } = useFetch<Receipt[]>(`/api/billing/${accountId}/receipts?n=${nonce}`);
   if (!data?.length) return null;
   return (
@@ -475,7 +521,10 @@ function Receipts({ accountId, nonce }: { accountId: string; nonce: number }) {
           <span>
             <span className="font-medium">{r.receipt_number}</span> <span className="text-muted">· {fmtDateTime(r.received_at)} · {METHOD_LABEL[r.method]}{r.reference ? ` · ${r.reference}` : ""}{r.created_by_name ? ` · ${r.created_by_name}` : ""}{r.reason ? ` · ${r.reason}` : ""}</span>
           </span>
-          <span className={r.kind === "REFUND" ? "text-red-600" : ""}>{r.kind === "REFUND" ? "−" : ""}{money(r.amount)}</span>
+          <span className="flex shrink-0 items-center gap-2">
+            <span className={r.kind === "REFUND" ? "text-red-600" : ""}>{r.kind === "REFUND" ? "−" : ""}{money(r.amount)}</span>
+            <button type="button" onClick={() => onPrint(r)} className="text-xs font-semibold text-brand hover:underline" aria-label={`Print receipt ${r.receipt_number}`}>Print</button>
+          </span>
         </div>
       ))}
     </div>
@@ -579,84 +628,6 @@ function FiscalForm({ invoice, onCancel, onSaved }: { invoice: BillingAccount; o
         <Button onClick={onCancel}>Cancel</Button>
         <Button variant="primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</Button>
       </div>
-    </>
-  );
-}
-
-/** Seller details printed on every invoice (company, PIB, bank account …); Super Admin only. */
-function InvoiceSettingsCard() {
-  const { can, user } = useAuth();
-  const toast = useToast();
-  const multi = (user?.locations?.length ?? 0) > 1;
-  const { data, reload } = useFetch<InvoiceSettings>(can("users.manage") ? "/api/settings/invoice" : null);
-  const [open, setOpen] = useState(false);
-  if (!can("users.manage") || !data) return null;
-  return (
-    <Card title="Invoice settings" aside={<Button onClick={() => setOpen(o => !o)}>{open ? "Close" : "Edit seller details"}</Button>}>
-      {!open ? (
-        <>
-          <p className="m-0 text-sm text-muted">{data.seller.name} · PIB {data.seller.pib || "—"} · {data.seller.bankName || "no bank"} {data.seller.bankAccount} · pay within {data.dueDays} days</p>
-          {multi && (
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink-2">
-              <Pill tone="gray">Invoices here: {data.invoicePrefix ?? "PR"} n/year</Pill>
-              {data.ownForLocation ? <>
-                <Pill tone="sky">Own seller details for {user?.location?.name}</Pill>
-                <Button onClick={async () => { try { await api("/api/settings/invoice/location", { method: "DELETE" }); toast("This location now uses the shared seller details"); reload(); } catch (e) { toast(errMsg(e)); } }}>Use the shared details here</Button>
-              </> : <span className="text-xs text-muted">Shared by all locations</span>}
-            </div>
-          )}
-        </>
-      ) : <SettingsForm initial={data} locationName={multi ? user?.location?.name : undefined} onSaved={() => { setOpen(false); reload(); }} />}
-    </Card>
-  );
-}
-
-function SettingsForm({ initial, locationName, onSaved }: { initial: InvoiceSettings; locationName?: string; onSaved: () => void }) {
-  const toast = useToast();
-  const [f, setF] = useState(initial);
-  const [scope, setScope] = useState<"all" | "location">(initial.ownForLocation ? "location" : "all");
-  const seller = (k: keyof InvoiceSettings["seller"]) => (v: string) => setF(s => ({ ...s, seller: { ...s.seller, [k]: v } }));
-  async function save() {
-    try {
-      await api("/api/settings/invoice", { method: "PUT", body: { ...f, scope: locationName ? scope : "all" } });
-      toast("Invoice settings saved. New invoices use them; earlier invoices keep the details they were issued with.");
-      onSaved();
-    } catch (e) {
-      toast(errMsg(e));
-    }
-  }
-  return (
-    <>
-      {locationName && (
-        <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Applies to">
-          {([["all", "All locations"], ["location", `Only ${locationName}`]] as const).map(([k, label]) => (
-            <button key={k} type="button" aria-pressed={scope === k} onClick={() => setScope(k)}
-              className={`rounded-lg px-3 py-1.5 text-sm font-medium ${scope === k ? "bg-brand text-white" : "bg-hover text-ink-2 hover:text-ink"}`}>{label}</button>
-          ))}
-        </div>
-      )}
-      <AreaField label="Company name (as registered)" value={f.seller.name} onChange={seller("name")} />
-      <Grid cols={3}>
-        <TextField label="Address" value={f.seller.address ?? ""} onChange={seller("address")} />
-        <TextField label="Postcode and city" value={f.seller.city ?? ""} onChange={seller("city")} />
-        <TextField label="PIB" value={f.seller.pib ?? ""} onChange={seller("pib")} />
-        <TextField label="PDV no." value={f.seller.pdv ?? ""} onChange={seller("pdv")} />
-        <TextField label="Phone" value={f.seller.phone ?? ""} onChange={seller("phone")} />
-        <TextField label="Email" value={f.seller.email ?? ""} onChange={seller("email")} />
-        <TextField label="Bank account (Žiro račun / IBAN)" value={f.seller.bankAccount ?? ""} onChange={seller("bankAccount")} />
-        <TextField label="Bank name" value={f.seller.bankName ?? ""} onChange={seller("bankName")} />
-        <TextField label="SWIFT" value={f.seller.swift ?? ""} onChange={seller("swift")} />
-        <TextField label="Place of issue (Mjesto)" value={f.place} onChange={v => setF(s => ({ ...s, place: v }))} />
-        <TextField label="Payment term (days)" type="number" min={0} max={365} value={String(f.dueDays)} onChange={v => setF(s => ({ ...s, dueDays: Number(v) }))} />
-        <TextField label="Default unit (JM)" value={f.defaultUnit} onChange={v => setF(s => ({ ...s, defaultUnit: v }))} />
-        <Field label="Default PDV">
-          <Select value={vatOf(f.defaultVat)} onChange={e => setF(s => ({ ...s, defaultVat: e.target.value === "EXEMPT" ? null : Number(e.target.value) }))}>
-            {VATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </Select>
-        </Field>
-      </Grid>
-      <AreaField label="Default note (Napomena)" value={f.note} onChange={v => setF(s => ({ ...s, note: v }))} />
-      <Button variant="primary" onClick={save}>Save settings</Button>
     </>
   );
 }

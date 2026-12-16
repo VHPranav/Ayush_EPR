@@ -2,6 +2,12 @@
 // held on a patient, appointment change history and the print log.
 import { requirePerm } from './permissions.js';
 import { transactional } from './transaction.js';
+import { prescriptionSettings } from './prescription-settings.js';
+import { invoiceSettings } from './invoices.js';
+import { reviewWeeks } from './reviews.js';
+import { kpiSettings } from './reports.js';
+import { letterTemplates } from './clinical-documents.js';
+import { backupPolicy } from './monitoring.js';
 
 const text = (v, max = 2000) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const PRIVACY_KEYS = { contactEmail: 'contact_email', contactSms: 'contact_sms', contactPhone: 'contact_phone', reminders: 'reminders', marketing: 'marketing', shareWithGp: 'share_with_gp', research: 'research', photos: 'photos' };
@@ -9,7 +15,135 @@ const PRINT_KINDS = ['INVOICE', 'PRESCRIPTION', 'LABELS', 'REPORT', 'RECEIPTS', 
 // Tables never included in a patient export (security data, not the patient's record).
 const EXPORT_SKIP = new Set(['sessions', 'audit_log', 'integration_outbox']);
 
+/**
+ * One summary of the clinic's configuration for the Settings page: each setting with its current value in short, when
+ * and by whom it was last changed (where that is kept), the page where it is changed and the permission that page needs.
+ * Only the settings the user may open are returned.
+ */
+export async function settingsOverview(db, permissions) {
+  const q = async (sql, params = []) => (await db.query(sql, params)).rows;
+  const one = async (sql, params = []) => (await q(sql, params))[0] ?? {};
+  const changed = async keyPattern => one(
+    `SELECT s.updated_at AS "changedAt", u.display_name AS "changedBy" FROM app_settings s LEFT JOIN users u ON u.user_id=s.updated_by
+      WHERE s.key LIKE $1 ORDER BY s.updated_at DESC NULLS LAST LIMIT 1`, [keyPattern]);
+  const firstLine = t => String(t ?? '').split('\n').map(x => x.trim()).find(Boolean) ?? '';
+  const items = [];
+  const add = async (perm, item) => { if (permissions.includes(perm)) items.push({ perm, changedAt: null, changedBy: null, ...(await item()) }); };
+
+  // Clinic and documents
+  await add('users.manage', async () => {
+    const p = await prescriptionSettings(db);
+    return { group: 'Clinic and documents', id: 'letterhead', title: 'Letterhead and prescription text', href: '/prescription',
+      summary: [firstLine(p.en.letterhead), p.en.doctor.split('\n').map(x => x.trim()).filter(Boolean).slice(-1)[0], 'English and Crnogorski'].filter(Boolean).join(' · '),
+      where: 'Prescription > Edit letterhead', ...(await changed('prescription')) };
+  });
+  await add('users.manage', async () => {
+    const inv = await invoiceSettings(db);
+    const own = await one("SELECT count(*)::int AS n FROM app_settings WHERE key LIKE 'invoice:%'");
+    return { group: 'Clinic and documents', id: 'invoice', title: 'Invoice seller and bank details', href: '/billing',
+      summary: [inv.seller?.name, inv.seller?.pib ? `PIB ${inv.seller.pib}` : '', inv.seller?.bankAccount ? `account ${inv.seller.bankAccount}` : '', own.n ? `own details at ${own.n} location(s)` : ''].filter(Boolean).join(' · ') || 'Not set',
+      where: 'Billing > Invoice settings', ...(await changed('invoice%')) };
+  });
+  await add('templates.write', async () => {
+    const saved = (await one("SELECT value FROM app_settings WHERE key='document_templates'")).value ?? {};
+    const n = Object.keys(saved).length;
+    return { group: 'Clinic and documents', id: 'document-templates', title: 'Document templates', href: '/documents',
+      summary: `Consultation report, clinical assessment, Ayurveda assessment, treatment plan, discharge summary · ${n ? `${n} changed from the default` : 'all default'}`,
+      where: 'Documents > Clinical documents > Edit templates', ...(await changed('document_templates')) };
+  });
+  await add('templates.write', async () => {
+    const t = await letterTemplates(db);
+    return { group: 'Clinic and documents', id: 'letter-templates', title: 'Letter templates', href: '/documents',
+      summary: `${t.length} templates: ${t.map(x => x.name).join(', ')}`, where: 'Documents > Clinical documents > Letter templates', ...(await changed('letter_templates')) };
+  });
+
+  // Clinical
+  await add('users.manage', async () => ({ group: 'Clinical', id: 'reviews', title: 'Review schedule', href: '/treatment-master',
+    summary: `Reviews at ${(await reviewWeeks(db)).join(', ')} weeks`, where: 'Treatment Master > Assessment scales > Review schedule', ...(await changed('reviews')) }));
+  await add('templates.write', async () => {
+    const r = await one('SELECT count(*) FILTER (WHERE active)::int AS n, count(*)::int AS total FROM assessment_scales');
+    return { group: 'Clinical', id: 'scales', title: 'Assessment scales', href: '/treatment-master', summary: `${r.n} active of ${r.total}`, where: 'Treatment Master > Assessment scales' };
+  });
+  await add('reports.manage', async () => {
+    const k = await kpiSettings(db);
+    const on = Object.values(k.kpis).filter(x => x.enabled).length;
+    return { group: 'Clinical', id: 'kpi', title: 'KPI targets', href: '/reports/targets', summary: `${on} of ${Object.keys(k.kpis).length} key figures switched on`,
+      where: 'Reports > KPI targets', ...(await changed('kpi_targets')) };
+  });
+
+  // Services and prices
+  await add('treatments.read', async () => {
+    const r = await one('SELECT count(*) FILTER (WHERE active)::int AS n, count(*) FILTER (WHERE active AND rate IS NOT NULL)::int AS priced, count(DISTINCT category) FILTER (WHERE active)::int AS cats FROM treatment_master');
+    return { group: 'Services and prices', id: 'treatments', title: 'Treatments and prices', href: '/treatment-master',
+      summary: `${r.n} active treatments in ${r.cats} categories · ${r.priced} with a price`, where: 'Treatment Master' };
+  });
+  await add('treatments.read', async () => {
+    const r = await one('SELECT count(*) FILTER (WHERE active)::int AS n FROM treatment_rooms');
+    return { group: 'Services and prices', id: 'rooms', title: 'Treatment rooms', href: '/treatment-master', summary: `${r.n} active rooms`, where: 'Treatment Master > Rooms' };
+  });
+  await add('treatments.read', async () => {
+    const r = await q('SELECT days FROM programmes WHERE active ORDER BY days');
+    return { group: 'Services and prices', id: 'programmes', title: 'Retreats and programmes', href: '/programmes',
+      summary: r.length ? `${r.length} active (${[...new Set(r.map(x => x.days))].join(', ')} days)` : 'None yet', where: 'Retreats & programmes' };
+  });
+  await add('products.read', async () => {
+    const r = await one('SELECT count(*) FILTER (WHERE active)::int AS n, count(*) FILTER (WHERE active AND btrim(ingredients)<>\'\')::int AS ing, max(updated_at) AS "changedAt" FROM medicine_master');
+    return { group: 'Services and prices', id: 'medicines', title: 'Medicines', href: '/medicines', summary: `${r.n} active · ${r.ing} with ingredients`, where: 'Medicines', changedAt: r.changedAt };
+  });
+  await add('products.read', async () => {
+    const r = await one('SELECT count(*) FILTER (WHERE active)::int AS n, max(updated_at) AS "changedAt" FROM herbal_products');
+    return { group: 'Services and prices', id: 'products', title: 'Herbal products', href: '/products', summary: `${r.n} active`, where: 'Herbal products', changedAt: r.changedAt };
+  });
+
+  // Locations and people
+  await add('users.manage', async () => {
+    const l = await q('SELECT name, is_default FROM locations WHERE active ORDER BY is_default DESC, sort_order, name');
+    const d = await one('SELECT count(*) FILTER (WHERE active)::int AS n FROM departments');
+    const policy = (await one("SELECT value->>'policy' AS p FROM app_settings WHERE key='cross_location_access'")).p ?? 'OPEN';
+    return { group: 'Locations and people', id: 'locations', title: 'Locations, departments and access', href: '/locations',
+      summary: `${l.length} location(s): ${l.map(x => x.name).join(', ')} · ${d.n} departments · other locations' records: ${policy === 'OPEN' ? 'open' : policy.toLowerCase().replace(/_/g, ' ')}`,
+      where: 'Locations & departments', ...(await changed('cross_location_access')) };
+  });
+  await add('users.manage', async () => {
+    const r = await one('SELECT count(*) FILTER (WHERE active)::int AS n, count(*) FILTER (WHERE NOT active)::int AS off FROM users');
+    return { group: 'Locations and people', id: 'users', title: 'Users and roles', href: '/users', summary: `${r.n} active users${r.off ? ` · ${r.off} switched off` : ''}`, where: 'Users' };
+  });
+
+  // Integration and system
+  await add('integration.manage', async () => {
+    const i = await one('SELECT timezone, billing_currency, default_country_code, enabled FROM integration_settings LIMIT 1');
+    const d = await one('SELECT count(*)::int AS n FROM doctor_availability');
+    return { group: 'Integration and system', id: 'integration', title: 'Timezone and Waflo integration', href: '/integration',
+      summary: [i.timezone ? `Timezone ${i.timezone}` : '', i.billing_currency ? `currency ${i.billing_currency}` : '', i.default_country_code ? `country code +${String(i.default_country_code).replace(/^\+/, '')}` : '',
+        `Waflo ${i.enabled ? 'on' : 'off'}`, `${d.n} doctor(s) with online booking hours`].filter(Boolean).join(' · '),
+      where: 'Waflo integration', warning: [i.timezone && i.timezone !== 'Europe/Podgorica' ? `Timezone is ${i.timezone}; the clinic is in Europe/Podgorica` : '',
+        i.default_country_code && String(i.default_country_code).replace(/^\+/, '') !== '382' ? `Default country code is +${String(i.default_country_code).replace(/^\+/, '')}; Montenegro is +382` : ''].filter(Boolean).join('. ') || null };
+  });
+  await add('users.manage', async () => ({ group: 'Integration and system', id: 'system', title: 'System health', href: '/system', summary: 'Database, storage, errors and sign-ins', where: 'System health' }));
+  await add('users.manage', async () => {
+    const p = await backupPolicy(db);
+    const last = await one(`SELECT max(taken_at) AS at FROM backup_log WHERE kind <> 'RESTORE_DRILL'`);
+    const drill = await one(`SELECT max(taken_at) AS at FROM backup_log WHERE kind = 'RESTORE_DRILL'`);
+    const ageDays = last.at ? (Date.now() - new Date(last.at).getTime()) / 864e5 : null;
+    return { group: 'Integration and system', id: 'backups', title: 'Backups', href: '/system',
+      summary: [`A backup at least every ${p.maxAgeDays} day${p.maxAgeDays === 1 ? '' : 's'}`, last.at ? `last ${new Date(last.at).toISOString().slice(0, 10)}` : 'none recorded',
+        drill.at ? `last restore drill ${new Date(drill.at).toISOString().slice(0, 10)}` : 'no restore drill recorded'].join(' · '),
+      where: 'System health > Backups', ...(await changed('backup_policy')),
+      warning: process.env.BACKUP_DIR ? null : ageDays == null ? 'No backup is recorded' : ageDays > p.maxAgeDays ? `The last backup is ${Math.floor(ageDays)} days old` : null };
+  });
+  await add('audit.read', async () => {
+    const r = await one(`SELECT count(*)::int AS n FROM audit_log WHERE event_time > now() - interval '7 days'`);
+    return { group: 'Integration and system', id: 'audit', title: 'Audit log', href: '/audit', summary: `${r.n} entries in the last 7 days`, where: 'Audit' };
+  });
+  return items;
+}
+
 export function registerGovernance({ app, pool, auth, audit }) {
+  // ---- Settings overview -------------------------------------------------------------------------------------------
+  app.get('/api/settings/overview', auth, async (req, res) => {
+    res.json(await settingsOverview(pool, req.auth.permissions));
+  });
+
   // ---- Red-flag alerts ---------------------------------------------------------------------------------------------
   app.get('/api/patients/:id/alerts', auth, requirePerm('patients.view'), async (req, res) => {
     const { rows } = await pool.query(

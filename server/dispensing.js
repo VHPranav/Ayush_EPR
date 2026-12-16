@@ -3,6 +3,8 @@ import { finiteNumber } from './validation.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const normalized = value => String(value ?? '').trim().toLowerCase();
+/** One spelling per formulation: the prescription's key (POWDER) and the stock's label (Herbal powder) are the same. */
+export const formKey = value => normalized(value).replace(/^herbal\s+/, '').replace(/s$/, '').replace(/[\s-]+/g, '_');
 
 export async function dispensePrescription(client, prescriptionId, items, userId, locationId = null) {
   const rx = (await client.query(`SELECT prescription_id,patient_id,prescription_no,status,review_status FROM prescriptions
@@ -41,7 +43,7 @@ export async function dispensePrescription(client, prescriptionId, items, userId
     if (locationId && batch.location_id !== locationId) fail(409, 'A selected stock batch is held at another location');
     if (batch.expired) fail(409, 'Expired stock cannot be dispensed');
     if (normalized(batch.medicine_name) !== normalized(medicine.medicine_name) ||
-        (medicine.form && normalized(batch.form) !== normalized(medicine.form)))
+        (medicine.form && formKey(batch.form) !== formKey(medicine.form)))
       fail(400, 'The selected stock batch does not match the prescribed medicine and form');
     totals.set(item.stockId, (totals.get(item.stockId) || 0) + Math.round(Number(item.quantity) * 1000));
   }

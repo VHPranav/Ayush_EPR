@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useDraft } from "@/lib/use-draft";
 import { DiscardDraftButton, DraftBanner, DraftStatus } from "@/components/draft-status";
+import { AyurvedaReportButton } from "@/components/clinical-documents";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { AGNI, AMA, ASHTAVIDHA, AYURVEDA_SECTION, KOSHTA, NIDRA, OJAS, PRAKRITI, ayurvedaSummaryRows, type AshtavidhaKey } from "@/lib/ayurveda";
@@ -42,7 +43,7 @@ const hasAyurveda = (r: ClinicalRecord) => {
 export default function AyurvedaPage() {
   return (
     <>
-      <PageHead title="Ayurveda assessment" subtitle="Prakriti, Vikriti, Agni, Ama and the traditional examination (Ashtavidha Pariksha)." />
+      <PageHead title="Ayurveda assessment" subtitle="Prakriti, Vikriti, Agni, Ama and the traditional examination (Ashtavidha Pariksha)." actions={<AyurvedaReportButton />} />
       <RequirePatient><Ayurveda /></RequirePatient>
     </>
   );

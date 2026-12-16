@@ -156,6 +156,8 @@ function DispenseForm({ prescription, stock, onDone }: { prescription: QueueItem
   const [busy, setBusy] = useState(false);
   const [rows, setRows] = useState<Allocation[]>(() => prescription.medicines.map((m, key) => ({ key, medicineId: m.row_id!, stockId: "", quantity: "" })));
   const normalize = (value: string | null | undefined) => (value ?? "").trim().toLowerCase();
+  // The prescription stores the formulation key (POWDER), stock may hold its label (Herbal powder): same formulation.
+  const formKey = (value: string | null | undefined) => normalize(value).replace(/^herbal\s+/, "").replace(/s$/, "").replace(/[\s-]+/g, "_");
   const patch = (key: number, values: Partial<Allocation>) => setRows(all => all.map(r => r.key === key ? { ...r, ...values } : r));
 
   async function save() {
@@ -181,7 +183,7 @@ function DispenseForm({ prescription, stock, onDone }: { prescription: QueueItem
   return (
     <div className="w-full rounded-xl border border-line bg-subtle p-4">
       {prescription.medicines.map(m => {
-        const batches = (stock ?? []).filter(s => !s.expired && Number(s.quantity) > 0 && normalize(s.medicine_name) === normalize(m.medicine_name) && (!m.form || normalize(s.form) === normalize(m.form)));
+        const batches = (stock ?? []).filter(s => !s.expired && Number(s.quantity) > 0 && normalize(s.medicine_name) === normalize(m.medicine_name) && (!m.form || formKey(s.form) === formKey(m.form)));
         const allocations = rows.filter(r => r.medicineId === m.row_id);
         return (
           <div key={m.row_id} className="mb-4">

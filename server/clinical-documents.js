@@ -1,5 +1,5 @@
-// Clinical documents generated from the electronic record: a consultation report, an Ayurveda assessment and a
-// treatment plan, in English or Montenegrin. The content is taken from the patient's latest signed records
+// Clinical documents generated from the electronic record: a consultation report, a clinical assessment report,
+// an Ayurveda assessment and a treatment plan, in English or Montenegrin. The content is taken from the patient's latest signed records
 // (integrated assessment, Ayurveda assessment, treatment plan, initial exam, vitals, active allergies, latest
 // prescription, active programmes and the next appointment); the title, opening and closing text come from editable templates (app_settings key
 // 'document_templates'). "Create" renders the PDF and files it under the patient's documents (type REPORT);
@@ -14,7 +14,7 @@ import { requirePerm } from './permissions.js';
 import { transactional } from './transaction.js';
 import { prescriptionSettings } from './prescription-settings.js';
 
-export const DOC_KINDS = ['CONSULTATION_REPORT', 'AYURVEDA_ASSESSMENT', 'TREATMENT_PLAN'];
+export const DOC_KINDS = ['CONSULTATION_REPORT', 'CLINICAL_ASSESSMENT', 'AYURVEDA_ASSESSMENT', 'TREATMENT_PLAN'];
 const LANGS = ['en', 'me'];
 /** Kinds with an editable template: the generated documents plus the discharge summary (printed in the browser). */
 export const TEMPLATE_KINDS = [...DOC_KINDS, 'DISCHARGE_SUMMARY'];
@@ -25,6 +25,10 @@ export const DEFAULT_TEMPLATES = {
   CONSULTATION_REPORT: {
     en: { title: 'CONSULTATION REPORT', intro: 'The patient was seen at our centre. The findings of the consultation are summarised below.', closing: 'Please contact us if you have any questions about this report.' },
     me: { title: 'IZVJEŠTAJ SA KONSULTACIJE', intro: 'Pacijent je pregledan u našem centru. Nalazi konsultacije su sažeti u nastavku.', closing: 'Za sva pitanja u vezi sa ovim izvještajem obratite nam se.' },
+  },
+  CLINICAL_ASSESSMENT: {
+    en: { title: 'CLINICAL ASSESSMENT REPORT', intro: 'Clinical assessment of the patient at our centre: history, examination, investigation results and diagnosis.', closing: 'Please contact us if you have any questions about this assessment.' },
+    me: { title: 'IZVJEŠTAJ O KLINIČKOJ PROCJENI', intro: 'Klinička procjena pacijenta u našem centru: anamneza, pregled, rezultati pretraga i dijagnoza.', closing: 'Za sva pitanja u vezi sa ovom procjenom obratite nam se.' },
   },
   AYURVEDA_ASSESSMENT: {
     en: { title: 'AYURVEDA ASSESSMENT', intro: 'Ayurvedic assessment of the patient\'s constitution and present state, based on the examination at our centre.', closing: '' },
@@ -57,7 +61,8 @@ const L = {
     parts: { nadi: 'Nadi (pulse)', mutra: 'Mutra (urine)', mala: 'Mala (stool)', jihwa: 'Jihwa (tongue)', shabda: 'Shabda (voice)', sparsha: 'Sparsha (touch)', drik: 'Drik (eyes)', akriti: 'Akriti (build)' },
     sexes: { M: 'Male', F: 'Female', MALE: 'Male', FEMALE: 'Female' },
     until: 'until', liquids: 'Liquids',
-    panchakarma: 'Panchakarma', yoga: 'Yoga', physio: 'Physiotherapy', review: 'Review date',
+    panchakarma: 'Panchakarma', yoga: 'Yoga', physio: 'Physiotherapy', speech: 'Speech therapy', neuro: 'Neuro-rehabilitation', review: 'Review date',
+    currentMedicines: 'Current medicines', investigations: 'Investigation results', abnormal: 'abnormal', reviewedBy: 'reviewed by',
   },
   me: {
     patient: 'Pacijent', uhid: 'Broj pacijenta', dob: 'Datum rođenja', sex: 'Pol', date: 'Datum', notes: 'Dodatne napomene',
@@ -74,13 +79,20 @@ const L = {
     parts: { nadi: 'Nadi (puls)', mutra: 'Mutra (urin)', mala: 'Mala (stolica)', jihwa: 'Jihwa (jezik)', shabda: 'Shabda (glas)', sparsha: 'Sparsha (dodir)', drik: 'Drik (oči)', akriti: 'Akriti (građa)' },
     sexes: { M: 'Muški', F: 'Ženski', MALE: 'Muški', FEMALE: 'Ženski' },
     until: 'do', liquids: 'Tečnosti',
-    panchakarma: 'Panchakarma', yoga: 'Joga', physio: 'Fizioterapija', review: 'Datum kontrole',
+    panchakarma: 'Panchakarma', yoga: 'Joga', physio: 'Fizioterapija', speech: 'Logopedska terapija', neuro: 'Neurorehabilitacija', review: 'Datum kontrole',
+    currentMedicines: 'Trenutni lijekovi', investigations: 'Rezultati pretraga', abnormal: 'odstupa od normale', reviewedBy: 'pregledao/la',
   },
 };
 
 // Letter templates (referral, certificates…), each with a subject and body in English and Montenegrin. The body may
 // use placeholders that the Letters screen fills from the record: see LETTER_PLACEHOLDERS.
-export const LETTER_PLACEHOLDERS = ['patient_name', 'dob', 'uhid', 'sex', 'date', 'doctor', 'diagnosis', 'recipient'];
+export const LETTER_PLACEHOLDERS = ['patient_name', 'dob', 'uhid', 'sex', 'date', 'doctor', 'diagnosis', 'recipient',
+  'medicines', 'treatments', 'programme', 'plan_goals', 'next_review'];
+/** The treatment letter, added in Dec 2026: also offered to clinics that had saved their own templates before it. */
+const TREATMENT_LETTER = { id: 'treatment-letter', name: 'Treatment letter',
+  en: { subject: 'Treatment letter: {patient_name}', body: 'To whom it may concern,\n\n{patient_name} (born {dob}, patient no. {uhid}) is under treatment at the Ayush Ayurveda and Yoga Therapy Centre.\n\nDiagnosis: {diagnosis}\n\nCurrent medicines:\n{medicines}\n\nTreatments:\n{treatments}\n\nTreatment programme: {programme}\n\nGoals of treatment:\n{plan_goals}\n\nNext review: {next_review}\n\n\n{doctor}' },
+  me: { subject: 'Pismo o liječenju: {patient_name}', body: 'Za koga se tiče,\n\n{patient_name} (rođen/a {dob}, broj pacijenta {uhid}) je na liječenju u Ayush centru za ajurvedu i jogu.\n\nDijagnoza: {diagnosis}\n\nTrenutni lijekovi:\n{medicines}\n\nTerapije:\n{treatments}\n\nProgram liječenja: {programme}\n\nCiljevi liječenja:\n{plan_goals}\n\nSljedeća kontrola: {next_review}\n\n\n{doctor}' } };
+const TREATMENT_LETTER_ADDED = new Date('2026-12-16T00:00:00Z');
 export const DEFAULT_LETTER_TEMPLATES = [
   { id: 'referral', name: 'Referral letter',
     en: { subject: 'Referral: {patient_name}', body: 'Dear colleague,\n\nI am referring {patient_name} (born {dob}, patient no. {uhid}), who has been under our care at the Ayush Ayurveda and Yoga Therapy Centre.\n\nDiagnosis: {diagnosis}\n\nReason for referral:\n\nTreatment so far:\n\nI would be grateful for your assessment and advice.\n\nKind regards,\n{doctor}' },
@@ -91,6 +103,7 @@ export const DEFAULT_LETTER_TEMPLATES = [
   { id: 'fitness-for-work', name: 'Sick leave / fitness for work',
     en: { subject: 'Sick leave / fitness for work', body: '{patient_name}, born {dob}, is under treatment at our centre.\n\nIn my opinion the patient is unfit for work from ________ to ________ / fit to return to work from ________.\n\nRestrictions or advice:\n\n{doctor}' },
     me: { subject: 'Bolovanje / radna sposobnost', body: '{patient_name}, rođen/a {dob}, je na liječenju u našem centru.\n\nPo mom mišljenju pacijent je nesposoban za rad od ________ do ________ / sposoban za povratak na posao od ________.\n\nOgraničenja ili savjeti:\n\n{doctor}' } },
+  TREATMENT_LETTER,
   { id: 'to-whom-it-may-concern', name: 'To whom it may concern',
     en: { subject: 'To whom it may concern', body: 'To whom it may concern,\n\nThis letter confirms that {patient_name}, born {dob}, is a patient of the Ayush Ayurveda and Yoga Therapy Centre.\n\n\n\n{doctor}' },
     me: { subject: 'Za koga se tiče', body: 'Za koga se tiče,\n\nOvim pismom potvrđujemo da je {patient_name}, rođen/a {dob}, pacijent Ayush centra za ajurvedu i jogu.\n\n\n\n{doctor}' } },
@@ -98,8 +111,12 @@ export const DEFAULT_LETTER_TEMPLATES = [
 
 /** The clinic's letter templates (the defaults until they are changed). */
 export async function letterTemplates(db) {
-  const saved = (await db.query("SELECT value FROM app_settings WHERE key='letter_templates'")).rows[0]?.value;
-  return Array.isArray(saved) && saved.length ? saved : DEFAULT_LETTER_TEMPLATES;
+  const row = (await db.query("SELECT value,updated_at FROM app_settings WHERE key='letter_templates'")).rows[0];
+  const saved = row?.value;
+  if (!(Array.isArray(saved) && saved.length)) return DEFAULT_LETTER_TEMPLATES;
+  // Templates saved before the treatment letter existed get it added; once saved after that, the clinic's list is kept as is.
+  if (!saved.some(t => t?.id === TREATMENT_LETTER.id) && !(row.updated_at >= TREATMENT_LETTER_ADDED)) return [...saved, TREATMENT_LETTER];
+  return saved;
 }
 
 /** Checks a list of letter templates sent by the editor; returns the cleaned list or throws a 400. */
@@ -172,7 +189,12 @@ export async function collectSources(db, patientId) {
     `SELECT a.appointment_id,to_char(a.appointment_at,'YYYY-MM-DD HH24:MI') AS at,a.type,u.display_name AS provider FROM appointments a
       LEFT JOIN users u ON u.user_id=a.provider_user WHERE a.patient_id=$1 AND a.status='SCHEDULED' AND a.appointment_at>now()
       ORDER BY a.appointment_at LIMIT 1`, [patientId])).rows[0] ?? null;
-  return { patient, assessment, ayurveda, plan, exam, vitals, allergies, rx, medicines, treatments, programmes, next };
+  // Investigation results (not requests still waiting, not cancelled ones), newest first.
+  const investigations = (await db.query(
+    `SELECT i.test_name,i.investigation_type,i.result_date,i.requested_date,i.result_summary,i.abnormal_flag,i.status,i.review_note,u.display_name AS reviewer
+       FROM investigations i LEFT JOIN users u ON u.user_id=i.reviewed_by
+      WHERE i.patient_id=$1 AND i.status IN ('RESULTED','REVIEWED') ORDER BY COALESCE(i.result_date,i.requested_date) DESC NULLS LAST LIMIT 30`, [patientId])).rows;
+  return { patient, assessment, ayurveda, plan, exam, vitals, allergies, rx, medicines, treatments, programmes, next, investigations };
 }
 
 /** Builds the document as a title plus a list of sections: { heading, rows?: [label,value][], text?, table? }. */
@@ -222,6 +244,28 @@ export function buildContent(kind, lang, src, notes) {
     para(l.therapies, therapyText());
     para(l.diet, src.rx?.diet || e.diet);
     para(l.followUp, followUp);
+  } else if (kind === 'CLINICAL_ASSESSMENT') {
+    // History, examination, investigation results and diagnosis: no medicines, therapies or plan.
+    para(l.complaints, a.chiefComplaints);
+    para(l.hpi, a.hpi);
+    para(l.past, a.pastHistory);
+    para(l.family, a.familyHistory);
+    para(l.allergies, allergyText);
+    para(l.currentMedicines, (Array.isArray(e.medicines) ? e.medicines : []).filter(m => txt(m?.name))
+      .map(m => [[txt(m.name), txt(m.generic)].filter(Boolean).join(' · '), txt(m.reason)].filter(Boolean).join(' — ')).join('\n'));
+    rows(l.vitals, vitalRows);
+    para(l.observations, e.observations);
+    para(l.findings, a.findings);
+    para(l.modernFindings, a.modernFindings);
+    para(l.ayurvedaFindings, a.ayurvedaFindings);
+    para(l.investigations, (src.investigations ?? []).map(i => {
+      const head = [fmtDay(i.result_date || i.requested_date), [txt(i.test_name), txt(i.investigation_type)].filter(Boolean).join(' · ')].filter(Boolean).join(' — ');
+      const res = [txt(i.result_summary), i.abnormal_flag ? `(${l.abnormal})` : ''].filter(Boolean).join(' ');
+      const rev = i.status === 'REVIEWED' ? [`${l.reviewedBy} ${txt(i.reviewer)}`.trim(), txt(i.review_note)].filter(Boolean).join(': ') : '';
+      return [head, res && `   ${res}`, rev && `   ${rev}`].filter(Boolean).join('\n');
+    }).join('\n'));
+    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.diagnosis, diagnosis], [l.differential, a.differentialDiagnosis]]);
+    para(l.impression, a.integratedImpression);
   } else if (kind === 'AYURVEDA_ASSESSMENT') {
     rows(l.constitution, Object.entries(l.ayur).map(([k, name]) => [name, ay[k]]));
     const parts = ay.ashtavidhaParts ?? {};
@@ -246,8 +290,10 @@ export function buildContent(kind, lang, src, notes) {
     para(l.panchakarma, items(plan.panchakarma));
     para(l.yoga, items(plan.yoga));
     para(l.physio, items(plan.physio));
+    para(l.speech, items(plan.speech));
+    para(l.neuro, items(plan.neuro));
     // No therapies in the plan itself: print those of the latest prescription, as before.
-    if (![plan.panchakarma, plan.yoga, plan.physio].some(x => items(x))) para(l.therapies, therapyText());
+    if (![plan.panchakarma, plan.yoga, plan.physio, plan.speech, plan.neuro].some(x => items(x))) para(l.therapies, therapyText());
     para(l.programmes, src.programmes.map(p => `${p.name} — ${fmtDay(p.start_date)} ${l.until} ${fmtDay(p.end_date)}`).join('\n'));
     medicineTable();
     para(l.diet, plan.diet || src.rx?.diet || e.diet);
@@ -274,6 +320,7 @@ export function buildContent(kind, lang, src, notes) {
 export function missingSource(kind, src) {
   if (kind === 'AYURVEDA_ASSESSMENT' && !src.assessment && !src.ayurveda) return 'An Ayurveda assessment needs a saved Ayurveda or clinical assessment for this patient';
   if (kind === 'TREATMENT_PLAN' && !src.plan && !src.assessment && !src.exam && !src.rx && !src.programmes.length) return 'A treatment plan needs an assessment, exam, prescription or programme for this patient';
+  if (kind === 'CLINICAL_ASSESSMENT' && !src.assessment && !src.exam) return 'A clinical assessment report needs a saved exam or clinical assessment for this patient';
   if (kind === 'CONSULTATION_REPORT' && !src.assessment && !src.exam) return 'A consultation report needs a saved exam or clinical assessment for this patient';
   return null;
 }
@@ -283,7 +330,15 @@ let fontBytes;
 const fonts = () => (fontBytes ??= {
   regular: fs.readFileSync(path.join(FONT_DIR, 'NotoSans-Regular.ttf')),
   bold: fs.readFileSync(path.join(FONT_DIR, 'NotoSans-Bold.ttf')),
+  logo: brandLogo(),
 });
+/** The Ayush logo printed on every generated document (server/assets/ayush-logo.png), or null when it is missing. */
+export function brandLogo() {
+  const file = path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets', 'ayush-logo.png');
+  return fs.existsSync(file) ? fs.readFileSync(file) : null;
+}
+/** The Ayush brand green of the logo, used for the letterhead rule and the footer. */
+export const BRAND_GREEN = rgb(0.36, 0.66, 0.22);
 
 /** Renders the document as an A4 PDF. */
 export async function renderClinicalPdf({ lang, template, letterhead, patient, sections, doctor, createdAt }) {
@@ -292,6 +347,7 @@ export async function renderClinicalPdf({ lang, template, letterhead, patient, s
   doc.registerFontkit(fontkit);
   const regular = await doc.embedFont(fonts().regular, { subset: false });
   const bold = await doc.embedFont(fonts().bold, { subset: false });
+  const logo = fonts().logo ? await doc.embedPng(fonts().logo) : null;
   doc.setTitle(`${template.title} — ${patient.name}`);
   doc.setSubject(template.title);
   doc.setCreationDate(createdAt);
@@ -327,12 +383,21 @@ export async function renderClinicalPdf({ lang, template, letterhead, patient, s
   const newPage = () => {
     page = doc.addPage([W, H]);
     y = H - 46;
+    // Letterhead: the Ayush logo on the left, the clinic's letterhead text beside it, a brand-green rule below.
+    const top = y, logoH = 64, logoW = logo ? (logo.width / logo.height) * logoH : 0;
+    if (logo) page.drawImage(logo, { x: M, y: top - logoH + 12, width: logoW, height: logoH });
+    const tx = logo ? M + logoW + 14 : M, tw = W - M - tx;
     head.forEach((t, i) => {
       const font = i < 2 ? bold : regular, size = i === 0 ? 13 : i === 1 ? 10 : 8;
-      for (const part of wrap(t, font, size, W - 2 * M)) { centre(part, font, size, i < 2 ? ink : muted); y -= size + 4; }
+      for (const part of wrap(t, font, size, tw)) {
+        if (logo) page.drawText(part, { x: tx, y, size, font, color: i === 0 ? green : i < 2 ? ink : muted });
+        else centre(part, font, size, i < 2 ? ink : muted);
+        y -= size + 4;
+      }
     });
+    if (logo) y = Math.min(y, top - logoH + 4);
     y += 2;
-    page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.8, color: line });
+    page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 1.2, color: BRAND_GREEN });
     y -= 22;
   };
   const ensure = h => { if (y - h < 70) newPage(); };
@@ -408,6 +473,7 @@ export async function renderClinicalPdf({ lang, template, letterhead, patient, s
 
   const pages = doc.getPages();
   pages.forEach((p, i) => {
+    p.drawLine({ start: { x: M, y: 42 }, end: { x: W - M, y: 42 }, thickness: 0.6, color: BRAND_GREEN });
     p.drawText(`${l.generated} · ${createdAt.toISOString().replace('T', ' ').slice(0, 16)} UTC`, { x: M, y: 30, size: 7.5, font: regular, color: muted });
     const t = `${patient.uhid} · ${l.page} ${i + 1} / ${pages.length}`;
     p.drawText(t, { x: W - M - regular.widthOfTextAtSize(t, 8), y: 30, size: 8, font: regular, color: muted });
@@ -448,7 +514,9 @@ export function registerClinicalDocuments({ app, pool, auth, audit, storageDir }
       await audit(req, 'PREVIEW_CLINICAL_DOCUMENT', 'patients', src.patient.patient_id, src.patient.patient_id, { kind: b.kind, language: lang });
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
-      return res.send(pdf);
+      // Sent after the commit, so the preview's audit entry is kept.
+      req.sendAfterCommit = pdf;
+      return;
     }
     const storageKey = crypto.randomUUID() + '.pdf';
     const file = path.join(storageDir, storageKey);

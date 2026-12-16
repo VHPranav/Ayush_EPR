@@ -173,7 +173,35 @@ forward with a new commit.
   *External Database URL* from an approved, encrypted machine). Store exports encrypted and off Render.
 - **Documents:** uploaded files are on the service's disk at `/app/api/storage`. Without a disk they are lost on every
   deploy. Copy them with the database export.
+- **Download backup** (System health, Super Administrator): the database (`pg_dump`) and the documents in one
+  passphrase-encrypted file, made on the service itself. `Dockerfile.render` installs `postgresql16-client` for it:
+  the client must be the same major version as the database (`postgresMajorVersion` in render.yaml). If the database
+  is upgraded, change the package too, or the download fails with "server version mismatch".
+- **Restoring a downloaded backup:** on an approved, encrypted machine, write the passphrase alone to a file and run
+  `node deploy/scripts/verify-backup.mjs backup.ayushbak pass.txt`. Then decrypt it
+  (`node deploy/scripts/backup-crypto.mjs decrypt backup.ayushbak bundle.tar pass.txt`, `tar -xf bundle.tar`) and restore
+  `database.dump` into an empty database with `pg_restore --no-owner --exit-on-error --single-transaction -d <URL>`;
+  unpack `documents.tar` into the service's storage disk. The service's PASSWORD_SALT must equal the one in
+  `environment.env`, or no one can sign in. On an own server, `restore-encrypted.sh` accepts the same file and pass file.
 - Never copy live data to a development or test system.
+
+## 11. Restore drill (every 6 months, and after a major update)
+
+A backup is only proven when it has been restored. Do this on an approved, encrypted computer, never on the live system,
+and never copy the restored data anywhere else. It takes about 30 minutes for the current database size.
+
+| # | Who | Step | Done when |
+|---|---|---|---|
+| 1 | Super Administrator | System health → **Download backup** with a new passphrase; write the passphrase to `pass.txt` on the drill computer | The `.ayushbak` file is on the drill computer |
+| 2 | Operator | Install PostgreSQL of the same major version as the live database (or newer) and Node.js 22; check out this repository | `pg_restore --version` works |
+| 3 | Operator | `node deploy/scripts/verify-backup.mjs ayush_….ayushbak pass.txt --restore-test-local --pg-bin "<PostgreSQL bin folder>"` (or `--restore-test` with Docker) | It ends with **VERIFIED**: decrypted, checksums, dump, documents, migrations, a real restore into a throwaway database, the patient / record / invoice counts, and a file for every document |
+| 4 | Super Administrator | Compare the restored counts with the live system (Dashboard, Reports): patients and documents should match the day of the backup | Counts match |
+| 5 | Operator | For a full rehearsal, restore into an empty database and start the app against it with the backed-up PASSWORD_SALT (§10 restore steps); sign in, open two test charts and one document | Sign-in works; the charts and document open |
+| 6 | Super Administrator | System health → Backups → **Record a backup or drill** → Restore drill: when, the drill computer, "The restore worked" ticked, a note with the counts and any problem | The drill is in the backup log; Settings shows the date of the last restore drill |
+| 7 | Operator | Delete the restored data, the decrypted files and `pass.txt` from the drill computer | Nothing of the backup is left except the encrypted file in approved storage |
+
+If any step fails, the backups cannot be relied on: record the drill with the problem in the note, tell the clinic and
+the developer the same day, and fix it before the next update.
 
 ## Roles
 Defined in `server/permissions.js`; run `npm --prefix server test` after changing them, and `npm --prefix server run docs:generate`

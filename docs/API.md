@@ -1,6 +1,6 @@
 # API reference
 
-_Generated 2026-12-12 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
+_Generated 2026-12-15 from the route declarations in `server/*.js` by `server/gen-docs.mjs`. Do not edit by hand: change the source and regenerate._
 
 All endpoints are under `/api` and take and return JSON. Sign in with `POST /api/auth/login` and send the returned token as `Authorization: Bearer <token>`.
 
@@ -134,6 +134,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 |---|---|---|---|
 | GET | `/api/finance/ageing` | `reports.read` | GET /api/finance/ageing: open invoices at this location that are still owed, grouped by how old they are today (days since the invoice date), oldest first. |
 | GET | `/api/finance/daily` | `billing.read` | GET /api/finance/daily?date=YYYY-MM-DD: the day's payments and refunds at this location, with totals per method. |
+| GET | `/api/finance/discounts` | `reports.read` | GET /api/finance/discounts?from=&to=: invoices with a discount at this location in the period: how much, how (per line, on the whole invoice), why and who gave it. Void invoices are left out. |
 | GET | `/api/finance/summary` | `reports.read` | GET /api/finance/summary?from=&to=: invoiced, received, refunded and owed at this location, by category and month. |
 
 ## health
@@ -187,6 +188,15 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | GET | `/api/me` | signed in |  |
+
+## medicines
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/medicines` | signed in |  |
+| POST | `/api/medicines` | `products.write` |  |
+| PATCH | `/api/medicines/:id` | `products.write` |  |
+| POST | `/api/medicines/import` | `products.write` | POST /api/medicines/import: adds a master entry for every medicine name in stock (batches not linked to the list yet) and every herbal product that is not in the list yet (same name + formulation + strength), so the clinic starts from what it already has. |
 
 ## other
 
@@ -246,6 +256,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | GET | `/api/patients/:id/discharge` | `clinical.read` |  |
 | POST | `/api/patients/:id/discharge` | `discharge.write` |  |
 | POST | `/api/patients/:id/discharge-summaries` | `discharge.write` |  |
+| GET | `/api/patients/:id/dispensing` | signed in | A patient's dispensing history: every medicine line handed out (batch, expiry, quantity, who, where), newest first, plus the prescriptions with medicines that are still waiting at the pharmacy. |
 | GET | `/api/patients/:id/documents` | `documents.read` |  |
 | POST | `/api/patients/:id/documents` | `documents.write` |  |
 | GET | `/api/patients/:id/drafts` | `clinical.write` |  |
@@ -267,6 +278,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | POST | `/api/patients/:id/outcomes` | `outcomes.write` | A score on a standard scale (scaleId: domain, name and unit come from the scale and the score must be in its range), or a free-text outcome (domain required). Optional: timepoint, patient-reported, the session or review it belongs to. |
 | GET | `/api/patients/:id/portal-links` | `patients.view` |  |
 | POST | `/api/patients/:id/portal-links` | `patients.register` |  |
+| GET | `/api/patients/:id/prescribed-treatments` | `clinical.read` | GET /api/patients/:id/prescribed-treatments: the treatments written in the patient's prescriptions (not cancelled) with how many sessions were prescribed (times a day × days; none for "As required") and how many are booked, done or missed, so reception and therapists can see what is still to schedul |
 | POST | `/api/patients/:id/prescriptions` | `prescriptions.write` |  |
 | POST | `/api/patients/:id/prescriptions/:recordId/cancel` | `prescriptions.write` |  |
 | POST | `/api/patients/:id/prescriptions/:recordId/shipping-documents` | `products.read` | POST /api/patients/:id/prescriptions/:recordId/shipping-documents { date?, sinceYear?, days, distributor?, items: [{ lineId, quantity, mfgDate?, bestBefore? }] } |
@@ -293,6 +305,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | GET | `/api/pharmacy/adjustments` | `pharmacy.read` | GET /api/pharmacy/adjustments?from=&to=&stockId=: this location's adjustments, newest first. |
+| GET | `/api/pharmacy/dispensed` | `pharmacy.read` | GET /api/pharmacy/dispensed?from&to&q&batch: every medicine line dispensed from this location's stock, newest first. q matches the patient (name or number), the medicine or the prescription number; batch finds every patient who received a batch (recall). Up to 2000 lines. |
 | GET | `/api/pharmacy/queue` | `pharmacy.write` | Prescriptions waiting to be dispensed, oldest first, with each patient's active allergies for the safety check. |
 | GET | `/api/pharmacy/stock` | `pharmacy.read` |  |
 | POST | `/api/pharmacy/stock` | `pharmacy.write` |  |
@@ -312,6 +325,12 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | DELETE | `/api/portal-links/:id` | `patients.register` |  |
+
+## prescription-treatments
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| POST | `/api/prescription-treatments/:id/book` | `sessions.write` | POST /api/prescription-treatments/:id/book { startDate, times: ['09:00', …], durationMinutes, roomId?, therapistId?, sessionType?, sessions? } books the sessions of a prescribed treatment still to schedule, one per time a day from the start date. sessions: how many to book (default: all still to sch |
 
 ## prescriptions
 
@@ -396,7 +415,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | PATCH | `/api/reviews/:id` | `outcomes.write` | PATCH /api/reviews/:id { status?, notes?, dueDate? } |
-| GET | `/api/reviews/due` | `appointments.read` | GET /api/reviews/due?days=14: reviews still to do at this location, overdue first. |
+| GET | `/api/reviews/due` | `appointments.read` | GET /api/reviews/due?days=14: reviews still to do at this location, overdue first. kind SCALE is a scored review point; kind PLAN (only for users who can read clinical records) is an active treatment plan whose latest signed version has a review date in that window, for patients registered at this l |
 
 ## room-appointments
 
@@ -419,6 +438,7 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | GET | `/api/settings/invoice` | `billing.read` |  |
 | PUT | `/api/settings/invoice` | `users.manage` |  |
 | DELETE | `/api/settings/invoice/location` | `users.manage` | DELETE /api/settings/invoice/location: this location goes back to the clinic-wide seller details. |
+| GET | `/api/settings/overview` | signed in |  |
 | GET | `/api/settings/patient-number` | `patients.view` |  |
 | PUT | `/api/settings/patient-number` | `users.manage` |  |
 | GET | `/api/settings/prescription` | `prescriptions.read` |  |
@@ -444,6 +464,10 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 
 | Method | Path | Access | Notes |
 |---|---|---|---|
+| POST | `/api/system/backup` | `users.manage` |  |
+| PUT | `/api/system/backup-policy` | `users.manage` | PUT { maxAgeDays }: how old the last backup may be before it is shown as overdue. |
+| GET | `/api/system/backups` | `users.manage` | GET: the backup log, newest first (last 100). POST: record a backup made outside the EPR, or a restore drill. |
+| POST | `/api/system/backups` | `users.manage` |  |
 | GET | `/api/system/health` | `users.manage` |  |
 
 ## therapists
@@ -474,6 +498,12 @@ Errors are `{ "error": "message" }` with a 4xx/5xx status. Every response has an
 | Method | Path | Access | Notes |
 |---|---|---|---|
 | PATCH | `/api/treatment-sessions/:id` | `sessions.write` | PATCH /api/treatment-sessions/:id: change a planned session (move it, change room or therapist, cancel it, or record it as done). Completed and cancelled sessions are part of the record and stay as they are. |
+
+## treatments
+
+| Method | Path | Access | Notes |
+|---|---|---|---|
+| GET | `/api/treatments/to-schedule` | `clinical.read` | GET /api/treatments/to-schedule: for the Dashboard, what doctors prescribed in the last 180 days for patients of this location that is not scheduled yet: treatment lines with sessions still to book ("As required" ones with none booked) and prescribed programmes nobody enrolled the patient in. Oldest |
 
 ## users
 

@@ -6,11 +6,12 @@ import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import { AYURVEDA_SECTION, ayurvedaSummaryRows } from "@/lib/ayurveda";
 import { fmtDate, fmtDateTime } from "@/lib/format";
-import { TREATMENT_PLAN_SECTION, planRows, readPlan } from "@/lib/treatment-plan";
+import { TREATMENT_PLAN_SECTION, planRows, previousPlan, readPlan } from "@/lib/treatment-plan";
 import { usePatient } from "@/lib/patient";
 import { SESSION_TYPES, detailRows, sessionTypeLabel } from "@/lib/session-types";
 import { INV_STATUS } from "@/lib/investigations";
-import type { ClinicalRecord, Investigation, MedRec, TreatmentSession } from "@/lib/types";
+import type { ClinicalRecord, DispensingHistory, Investigation, MedRec, TreatmentSession } from "@/lib/types";
+import { DispensedLine, dispensingGroups } from "@/components/dispensing-history";
 import type { SavedLetter } from "@/lib/print";
 import { useFetch } from "@/lib/use-fetch";
 import { Card, Pill } from "@/components/ui";
@@ -120,6 +121,7 @@ export function ClinicalHistorySummary() {
     <PlanHistory records={records.filter(r => r.section === TREATMENT_PLAN_SECTION)} />
     <SessionHistory patientId={patient!.patient_id} />
     <InvestigationHistory patientId={patient!.patient_id} />
+    {(can("prescriptions.read") || can("pharmacy.read") || can("clinical.read")) && <DispensingSummary patientId={patient!.patient_id} />}
     <AyurvedaHistory records={records.filter(r => r.section === AYURVEDA_SECTION)} />
     <ExamHistory records={records.filter(r => r.section === "INITIAL_EXAM")} />
     <VitalsHistory rows={allVitals} />
@@ -185,7 +187,7 @@ function PlanHistory({ records }: { records: ClinicalRecord[] }) {
     <Card title="Treatment plan history" aside={<span className="flex items-center gap-3"><Pill tone="gray">{records.length}</Pill><Link href="/treatment-plan" className="text-xs font-semibold text-brand hover:underline">Open Treatment plan</Link></span>}>
       {!records.length ? <None>No treatment plan saved yet.</None> : records.map((r, i) => (
         <Entry key={r.record_id} r={r} title={readPlan(r.payload).status} open={i === 0}>
-          <Fields rows={planRows(r.payload)} />
+          <Fields rows={planRows(r.payload, previousPlan(records, r)?.payload)} />
         </Entry>
       ))}
     </Card>
@@ -220,6 +222,22 @@ function InvestigationHistory({ patientId }: { patientId: string }) {
           </details>
         );
       })}
+    </Card>
+  );
+}
+
+/** Medicines the pharmacy handed out (batch, quantity, who), newest first, and prescriptions still waiting. */
+function DispensingSummary({ patientId }: { patientId: string }) {
+  const { data, error, loading } = useFetch<DispensingHistory>(`/api/patients/${patientId}/dispensing`);
+  const groups = dispensingGroups(data?.items ?? []);
+  return (
+    <Card title="Medicines dispensed" aside={<span className="flex items-center gap-3"><Pill tone="gray">{groups.length}</Pill>{!!data?.waiting.length && <Pill tone="amber">{`${data.waiting.length} waiting at the pharmacy`}</Pill>}<Link href="/prescription" className="text-xs font-semibold text-brand hover:underline">Open Prescription</Link></span>}>
+      {error ? <None>Could not load: {error}</None> : loading && !data ? <None>Loading…</None> : !groups.length ? <None>Nothing dispensed yet.</None> : groups.map((g, i) => (
+        <details key={g.key} open={i === 0} className="border-b border-line py-3 last:border-0">
+          <summary className="cursor-pointer text-sm"><b>{fmtDateTime(g.at)}</b> — {g.rxNo}{g.by ? ` · ${g.by}` : ""}{g.where ? ` · ${g.where}` : ""}</summary>
+          <ul className="m-0 mt-2 pl-5 text-sm text-ink-2">{g.lines.map(it => <DispensedLine key={it.id} it={it} />)}</ul>
+        </details>
+      ))}
     </Card>
   );
 }

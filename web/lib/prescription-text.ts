@@ -122,8 +122,8 @@ export function treatmentSentence(t: RxTreatment, lang: Lang) {
 
 /** Header labels as on the clinic's prescriptions (the English one also says PAT IME / REGN NO). */
 export const LABELS = {
-  en: { name: "PAT IME", reg: "REGN NO", diagnosis: "Diagnosis", date: "DATE", advice: "ADVICE", changes: "Changes to existing medications:", diet: "Dietary recommendations:", none: "None.", page: "Page" },
-  me: { name: "PAT IME", reg: "REGN NO", diagnosis: "DIJAGNOZA", date: "DATE", advice: "SAVJETI", changes: "Promjene u postojećim ljekovima:", diet: "Preporuka za ishranu:", none: "Nema.", page: "Page" },
+  en: { name: "PAT IME", reg: "REGN NO", diagnosis: "Diagnosis", date: "DATE", advice: "ADVICE", changes: "Changes to existing medications:", diet: "Dietary recommendations:", none: "None.", page: "Page", programme: "Programme", days: "days", day: "day", from: "starting" },
+  me: { name: "PAT IME", reg: "REGN NO", diagnosis: "DIJAGNOZA", date: "DATE", advice: "SAVJETI", changes: "Promjene u postojećim ljekovima:", diet: "Preporuka za ishranu:", none: "Nema.", page: "Page", programme: "Program", days: "dana", day: "dan", from: "od" },
 } as const;
 
 /** One numbered item: a bold heading (inline, or on its own line with the text indented below) and its text. */
@@ -151,6 +151,11 @@ export function prescriptionItems(rx: Prescription, lang: Lang, oralNote: string
     items.push({ heading: s.heading, segs });
   }
   for (const t of rx.treatments ?? []) { const s = treatmentSentence(t, lang); items.push({ heading: s.heading, segs: [s.text] }); }
+  if (rx.programme_name) {
+    const d = rx.programme_days, start = rx.programme_start?.split("-").reverse().join(".");
+    const text = [rx.programme_name, d ? `${d} ${d === 1 ? L.day : L.days}` : "", start ? `${L.from} ${start}` : ""].filter(Boolean).join(", ") + ".";
+    items.push({ heading: L.programme, segs: [[text, rx.programme_notes?.trim()].filter(Boolean).join(" ")] });
+  }
   const [first, ...rest] = advice.split("\n").map(x => x.trim()).filter(Boolean);
   if (first) {
     const c = first.indexOf(":");

@@ -5,16 +5,17 @@
 import Link from "next/link";
 import { detailRows, sessionTypeLabel } from "@/lib/session-types";
 import { useState, type ReactNode } from "react";
-import { FileText, Flower2, FlaskConical, Leaf, ListChecks, MessageSquareText, NotebookPen, Pencil, Stethoscope, type LucideIcon } from "lucide-react";
+import { FileText, Flower2, FlaskConical, Leaf, ListChecks, MessageSquareText, NotebookPen, Pencil, PillBottle, Stethoscope, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { AYURVEDA_SECTION, ayurvedaRows, ayurvedaSummaryRows } from "@/lib/ayurveda";
 import { usePatient } from "@/lib/patient";
-import { TREATMENT_PLAN_SECTION, planRows } from "@/lib/treatment-plan";
+import { TREATMENT_PLAN_SECTION, planRows, previousPlan } from "@/lib/treatment-plan";
 import { medicineSentence, treatmentSentence } from "@/lib/prescription-text";
 import { usePatientData } from "@/lib/use-patient-data";
 import { INV_STATUS } from "@/lib/investigations";
-import type { ClinicalRecord, Investigation, Prescription, TreatmentSession } from "@/lib/types";
+import type { ClinicalRecord, DispensingHistory, Investigation, Prescription, TreatmentSession } from "@/lib/types";
+import { DispensedLine, dispensingGroups } from "@/components/dispensing-history";
 import { Card, Empty, PageHead, Pill, RequirePatient } from "@/components/ui";
 
 export default function RecordPage() {
@@ -26,7 +27,7 @@ export default function RecordPage() {
   );
 }
 
-type Kind = "note" | "doctor" | "ayurveda" | "plan" | "rx" | "investigation" | "session";
+type Kind = "note" | "doctor" | "ayurveda" | "plan" | "rx" | "dispensing" | "investigation" | "session";
 interface Entry { key: string; at: string; kind: Kind; node: ReactNode }
 const KIND: Record<Kind, { label: string; one: string; icon: LucideIcon; href: string }> = {
   note: { label: "Clinical notes", one: "Clinical note", icon: MessageSquareText, href: "/notes" },
@@ -34,6 +35,7 @@ const KIND: Record<Kind, { label: string; one: string; icon: LucideIcon; href: s
   ayurveda: { label: "Ayurveda", one: "Ayurveda assessment", icon: Flower2, href: "/ayurveda" },
   plan: { label: "Treatment plans", one: "Treatment plan", icon: ListChecks, href: "/treatment-plan" },
   rx: { label: "Prescriptions", one: "Prescription", icon: FileText, href: "/prescription" },
+  dispensing: { label: "Dispensing", one: "Dispensed", icon: PillBottle, href: "/prescription" },
   investigation: { label: "Investigations", one: "Investigation", icon: FlaskConical, href: "/clinical" },
   session: { label: "Treatments", one: "Treatment", icon: Leaf, href: "/sessions" },
 };
@@ -53,7 +55,8 @@ function Record() {
   const { can } = useAuth();
   const sessions = usePatientData<TreatmentSession[]>("treatment-sessions");
   const investigations = usePatientData<Investigation[]>("investigations");
-  const [show, setShow] = useState<Set<Kind>>(() => new Set(["note", "doctor", "ayurveda", "plan", "rx", "investigation", "session"]));
+  const dispensing = usePatientData<DispensingHistory>("dispensing");
+  const [show, setShow] = useState<Set<Kind>>(() => new Set(["note", "doctor", "ayurveda", "plan", "rx", "dispensing", "investigation", "session"]));
   const [newestFirst, setNewestFirst] = useState(false);
   const records = patient!.clinicalRecords;
   const exam = current(records, "INITIAL_EXAM")[0];
@@ -62,8 +65,9 @@ function Record() {
     ...current(records, "NOTE").map(r => ({ key: r.record_id, at: r.created_at, kind: "note" as const, node: <NoteEntry r={r} /> })),
     ...current(records, "INTEGRATED_CLINICAL_ASSESSMENT").map(r => ({ key: r.record_id, at: r.created_at, kind: "doctor" as const, node: <DoctorEntry r={r} /> })),
     ...current(records, AYURVEDA_SECTION).map(r => ({ key: r.record_id, at: r.created_at, kind: "ayurveda" as const, node: <AyurvedaEntry r={r} /> })),
-    ...current(records, TREATMENT_PLAN_SECTION).map(r => ({ key: r.record_id, at: r.created_at, kind: "plan" as const, node: <PlanEntry r={r} /> })),
+    ...current(records, TREATMENT_PLAN_SECTION).map(r => ({ key: r.record_id, at: r.created_at, kind: "plan" as const, node: <PlanEntry r={r} prev={previousPlan(records, r)} /> })),
     ...(can("prescriptions.read") ? patient!.prescriptions ?? [] : []).map(rx => ({ key: rx.prescription_id, at: rx.prescribed_at, kind: "rx" as const, node: <RxEntry rx={rx} /> })),
+    ...dispensingGroups(dispensing.data?.items ?? []).map(g => ({ key: g.key, at: g.at, kind: "dispensing" as const, node: <DispensingEntry g={g} /> })),
     ...(investigations.data ?? []).map(x => ({ key: x.id, at: x.created_at ?? `${(x.requested_date ?? "").slice(0, 10)}T12:00`, kind: "investigation" as const, node: <InvestigationEntry x={x} /> })),
     ...(sessions.data ?? []).map(s => ({ key: s.id, at: `${s.session_date.slice(0, 10)}T${s.start_time?.slice(0, 5) ?? "12:00"}`, kind: "session" as const, node: <SessionEntry s={s} /> })),
   ].filter(e => show.has(e.kind)).sort((a, b) => (newestFirst ? -1 : 1) * (new Date(a.at).getTime() - new Date(b.at).getTime()));
@@ -203,10 +207,10 @@ function NoteEntry({ r }: { r: ClinicalRecord }) {
   );
 }
 
-function PlanEntry({ r }: { r: ClinicalRecord }) {
+function PlanEntry({ r, prev }: { r: ClinicalRecord; prev?: ClinicalRecord }) {
   return (
     <EntryCard kind="plan" at={r.created_at} by={r.author_name} tags={r.signed_at ? <Pill>Signed</Pill> : undefined}>
-      <Rows rows={planRows(r.payload)} />
+      <Rows rows={planRows(r.payload, prev?.payload)} />
     </EntryCard>
   );
 }
@@ -238,6 +242,18 @@ function DoctorEntry({ r }: { r: ClinicalRecord }) {
         <Rows cols={1} rows={[["Correlation", p.correlation]]} />
         <Rows rows={[["Impression", p.integratedImpression], ["Goals / safety / monitoring", p.goalsSafety]]} />
       </div>
+    </EntryCard>
+  );
+}
+
+/** Medicines handed out by the pharmacy at one time for one prescription. */
+function DispensingEntry({ g }: { g: ReturnType<typeof dispensingGroups>[number] }) {
+  return (
+    <EntryCard kind="dispensing" at={g.at} by={g.by} tags={<>
+      <b className="text-sm text-ink">{g.rxNo}</b>
+      {g.where && <Pill tone="sky">{g.where}</Pill>}
+    </>}>
+      <ul className="m-0 pl-5 text-sm text-ink-2">{g.lines.map(it => <DispensedLine key={it.id} it={it} />)}</ul>
     </EntryCard>
   );
 }

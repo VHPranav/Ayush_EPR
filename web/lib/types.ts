@@ -88,6 +88,19 @@ export interface Prescription {
   diet?: string | null;
   medicines?: RxMedicine[];
   treatments?: RxTreatment[];
+  /** A programme (retreat) the doctor prescribed, copied by name and length; enrolled when programme_enrolment_id is set. */
+  programme_id?: string | null;
+  programme_name?: string | null;
+  programme_days?: number | null;
+  programme_start?: string | null;
+  programme_notes?: string | null;
+  programme_enrolment_id?: string | null;
+}
+/** An entry of the medicine master catalogue (GET /api/medicines). form is a prescription formulation key (FORMS). */
+export interface Medicine {
+  medicine_id: string; name: string; form: string | null; strength: string | null; unit: string | null; ingredients: string;
+  category: string | null; notes: string | null; herbal_product_id: string | null; herbal_product_code: string | null; herbal_product_name: string | null;
+  active: boolean; stock_batches: number; updated_at: string;
 }
 export interface PrescriptionText { letterhead: string; doctor: string; title: string; oralNote: string; advice: string }
 export type PrescriptionSettings = Record<"en" | "me", PrescriptionText>;
@@ -145,7 +158,7 @@ export interface ReviewPoint {
   review_id: string; label: string; weeks: number | null; due_date: string; status: "DUE" | "DONE" | "CANCELLED"; notes: string | null; done_at: string | null;
   done_by_name?: string | null; programme_name?: string | null; location_name?: string; scores?: number;
 }
-export interface DueReview { review_id: string; label: string; due_date: string; patient_id: string; name: string; uhid: string; phone: string | null; overdue: boolean }
+export interface DueReview { review_id: string; kind?: "SCALE" | "PLAN"; label: string; due_date: string; patient_id: string; name: string; uhid: string; phone: string | null; overdue: boolean }
 export interface ActiveAlert { alert_id: string; severity: "CRITICAL" | "WARNING"; category: string; title: string; created_at: string; patient_id: string; name: string; uhid: string }
 export interface ScaleProgress {
   scale_id: string; name: string; domain: string; unit: string | null; min_score: number; max_score: number; higher_is_better: boolean | null;
@@ -176,7 +189,7 @@ export interface ProgrammeItem { item_id?: string; treatment_name: string; day_f
 export interface Programme { programme_id: string; name: string; description: string | null; days: number; price: string | number | null; active: boolean; items: ProgrammeItem[] }
 /** A patient enrolled in a programme, with attendance counted from its sessions. */
 export interface ProgrammeEnrolment {
-  enrolment_id: string; programme_id: string | null; name: string; start_date: string; end_date: string; price: string | number | null; status: "ACTIVE" | "COMPLETED" | "CANCELLED" | "STOPPED"; notes: string | null;
+  enrolment_id: string; programme_id: string | null; prescription_id?: string | null; name: string; start_date: string; end_date: string; price: string | number | null; status: "ACTIVE" | "COMPLETED" | "CANCELLED" | "STOPPED"; notes: string | null;
   total: number; completed: number; missed: number; planned: number; without_room: number;
   review_count?: number;
   last_review?: { reviewed_at: string; decision: ProgrammeReview["decision"]; tolerance: ProgrammeReview["tolerance"]; day_number: number; reviewed_by_name: string | null } | null;
@@ -198,12 +211,21 @@ export interface BillingAccount {
   id: string; invoice_number: string; total: number | string; status: string; account_date?: string; subtotal?: number | string; discount?: number | string; tax?: number | string;
   notes?: string | null; issued_at?: string | null; due_date?: string | null; period_from?: string | null; period_to?: string | null; place?: string | null;
   buyer?: InvoiceParty | null; seller?: InvoiceSeller | null; seq_no?: number | null;
+  discount_reason?: string | null; invoice_discount_type?: "PCT" | "AMOUNT" | null; invoice_discount_value?: number | string | null;
   paid?: number | string; refunded?: number | string; location_name?: string;
   fiscal_number?: string | null; fiscal_ikof?: string | null; fiscal_jikr?: string | null; created_at?: string;
 }
 export interface BillingItem {
   id: string; account_id: string; description: string; category: string | null; quantity: number | string; unit_price: number | string; amount: number | string;
   unit?: string | null; discount_pct?: number | string | null; vat_rate?: number | string | null; vat_amount?: number | string | null;
+  invoice_discount?: number | string | null;
+}
+
+/** An invoice with a discount, from GET /api/finance/discounts. */
+export interface DiscountRow {
+  id: string; invoice_number: string; account_date: string; issued_at: string | null; subtotal: number; discount: number; total: number;
+  discount_reason: string | null; invoice_discount_type: "PCT" | "AMOUNT" | null; invoice_discount_value: number | null;
+  patient_id: string; patient_name: string; uhid: string | null; created_by_name: string | null; line_discount: number; whole_discount: number;
 }
 export interface InvoiceSettings { seller: InvoiceSeller; place: string; dueDays: number; defaultUnit: string; defaultVat: number | null; note: string; vatRates?: number[]; ownForLocation?: boolean; invoicePrefix?: string }
 /** A signed discharge summary. Older rows used the second set of columns (final_diagnosis…); both are printed. */
@@ -220,6 +242,8 @@ export interface StockItem {
   medicine_name: string; form: string | null; strength?: string | null; batch_no: string | null; expiry_date: string | null;
   quantity: number | string; unit: string | null; reorder_level: number | string; supplier?: string | null; location?: string | null;
   sale_price?: number | string | null; purchase_price?: number | string | null;
+  /** The medicine list entry this batch belongs to, and its ingredients. */
+  medicine_id?: string | null; medicine_ingredients?: string | null;
   low_stock?: boolean; expired?: boolean;
 }
 export interface TreatmentMaster {
@@ -356,4 +380,24 @@ export interface RefundRequest {
   amount: number | string; method: PayMethod; reference: string | null; reason: string; status: "REQUESTED" | "APPROVED" | "REJECTED" | "CANCELLED";
   requested_by: string; requested_by_name: string | null; requested_at: string; decided_by_name: string | null; decided_at: string | null; decision_note: string | null;
   receipt_number: string | null; deposit_entry_number: string | null;
+}
+
+/** One medicine line handed out by the pharmacy, from GET /api/patients/:id/dispensing. */
+export interface DispensedItem {
+  id: string; dispensed_at: string; quantity: string | number;
+  prescription_id: string; prescription_no: string; prescribed_at: string;
+  prescribed_name: string; prescribed_form: string | null; dose: string | null; frequency: string | null; duration: string | null;
+  medicine_name: string; form: string | null; strength: string | null; unit: string | null; batch_no: string | null; expiry_date: string | null;
+  dispensed_by_name: string | null; location_name: string | null;
+}
+export interface DispensingHistory {
+  items: DispensedItem[];
+  waiting: { prescription_id: string; prescription_no: string; prescribed_at: string; review_status: string | null; prescriber_name: string | null; medicines: number }[];
+}
+
+/** One line of the pharmacy's dispensing log, from GET /api/pharmacy/dispensed. */
+export interface DispensedLogLine {
+  id: string; dispensed_at: string; quantity: string | number; prescription_id: string; prescription_no: string;
+  patient_id: string; patient_name: string; uhid: string | null; stock_id: string; medicine_name: string; form: string | null;
+  strength: string | null; unit: string | null; batch_no: string | null; expiry_date: string | null; prescribed_name: string; dispensed_by_name: string | null;
 }
