@@ -1,7 +1,8 @@
 FROM node:22-alpine
 ENV NODE_ENV=production
-# pg_dump for System health > Download backup (the database is postgres:16; tar is in Alpine already).
-RUN apk add --no-cache postgresql16-client
+# pg_dump for System health > Download backup. No version number: Alpine keeps only its current PostgreSQL clients
+# (postgresql16-client was removed), and a newer pg_dump backs up an older database. Its version is in the backup manifest.
+RUN apk add --no-cache postgresql-client
 WORKDIR /app
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force

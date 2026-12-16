@@ -95,7 +95,12 @@ export async function buildBackup({ databaseUrl, storageDir, passphrase }) {
     fs.cpSync(path.join(HERE, 'migrations'), path.join(stage, 'migrations'), { recursive: true });
     const files = ['database.dump', 'documents.tar', 'environment.env', 'schema.sql'];
     const sums = Object.fromEntries(await Promise.all(files.map(async f => [f, await sha256(path.join(stage, f))])));
-    fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify({ format: 1, createdAt: new Date().toISOString(), source: 'EPR download', files: sums }, null, 2));
+    // The pg_dump version decides which pg_restore can read the dump (the same major version or newer).
+    const pgDump = await new Promise(resolve => {
+      const p = spawn(process.env.PG_DUMP || 'pg_dump', ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      let out = ''; p.stdout.on('data', d => { out += d; }); p.on('error', () => resolve(null)); p.on('close', () => resolve(out.trim() || null));
+    });
+    fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify({ format: 1, createdAt: new Date().toISOString(), source: 'EPR download', pgDump, files: sums }, null, 2));
     const bundle = path.join(dir, 'bundle.tar');
     await run('tar', ['-cf', 'bundle.tar', '-C', stage, ...files, 'migrations', 'manifest.json'], { cwd: dir });
     fs.rmSync(stage, { recursive: true, force: true });

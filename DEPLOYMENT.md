@@ -174,9 +174,10 @@ forward with a new commit.
 - **Documents:** uploaded files are on the service's disk at `/app/api/storage`. Without a disk they are lost on every
   deploy. Copy them with the database export.
 - **Download backup** (System health, Super Administrator): the database (`pg_dump`) and the documents in one
-  passphrase-encrypted file, made on the service itself. `Dockerfile.render` installs `postgresql16-client` for it:
-  the client must be the same major version as the database (`postgresMajorVersion` in render.yaml). If the database
-  is upgraded, change the package too, or the download fails with "server version mismatch".
+  passphrase-encrypted file, made on the service itself. `Dockerfile.render` installs Alpine's current
+  `postgresql-client` for it; it must be the same major version as the database or newer (a newer pg_dump backs up an
+  older database; an older one fails with "server version mismatch"). The backup's manifest records the pg_dump version:
+  restore it with that PostgreSQL version or newer (verify-backup.mjs shows it under "Made with").
 - **Restoring a downloaded backup:** on an approved, encrypted machine, write the passphrase alone to a file and run
   `node deploy/scripts/verify-backup.mjs backup.ayushbak pass.txt`. Then decrypt it
   (`node deploy/scripts/backup-crypto.mjs decrypt backup.ayushbak bundle.tar pass.txt`, `tar -xf bundle.tar`) and restore

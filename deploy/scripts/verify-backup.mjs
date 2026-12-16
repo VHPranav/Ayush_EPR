@@ -5,7 +5,8 @@
 //
 // Always: authenticates and decrypts the bundle, checks every file against the manifest checksums, checks the database
 // dump is a PostgreSQL custom-format archive, lists the documents archive and the migrations it contains.
-// --restore-test (needs Docker): restores the dump into a throwaway postgres:16 container, counts patients, records,
+// --restore-test (needs Docker): restores the dump into a throwaway postgres container (16, or the pg_dump version in the
+// manifest when that is newer, since only the same or a newer pg_restore reads a dump), counts patients, records,
 // invoices and documents, checks every recorded migration is in the bundle and every document file is in the archive,
 // then removes the container. Nothing is written to the live database or document storage.
 // --restore-test-local [--pg-bin DIR]: the same restore test without Docker, in a throwaway PostgreSQL cluster made with
@@ -73,6 +74,8 @@ try {
     (await sha256(p)) === expected ? ok(`Checksum ${file}`) : fail(`Checksum ${file}`, 'does not match the manifest');
   }
   ok('Backup taken', manifest.createdAt ?? 'unknown time');
+  const dumpMajor = Math.max(16, Number(/(\d+)(?:\.\d+)?\s*$/.exec(manifest.pgDump ?? '')?.[1]) || 16);
+  if (manifest.pgDump) ok('Made with', `${manifest.pgDump}: restore with PostgreSQL ${dumpMajor} or newer`);
 
   // 3. Contents look right.
   const dump = path.join(stage, 'database.dump');
@@ -111,7 +114,7 @@ try {
   } else if (flag('--restore-test')) {
     if (run('docker', ['version', '--format', '{{.Server.Version}}']).status !== 0) { fail('Restore test', 'Docker is not available'); throw new Error('stop'); }
     container = `ayush-verify-${randomBytes(4).toString('hex')}`;
-    const up = run('docker', ['run', '-d', '--rm', '--name', container, '-e', 'POSTGRES_PASSWORD=verify-only', '-e', 'POSTGRES_DB=verify', '--network', 'none', 'postgres:16']);
+    const up = run('docker', ['run', '-d', '--rm', '--name', container, '-e', 'POSTGRES_PASSWORD=verify-only', '-e', 'POSTGRES_DB=verify', '--network', 'none', `postgres:${dumpMajor}`]);
     if (up.status !== 0) { fail('Restore test', up.stderr.trim()); throw new Error('stop'); }
     let ready = false;
     for (let i = 0; i < 60 && !ready; i++) {
@@ -121,7 +124,7 @@ try {
     if (!ready) { fail('Restore test', 'throwaway database did not start'); throw new Error('stop'); }
     const restore = run('docker', ['exec', '-i', container, 'pg_restore', '-U', 'postgres', '-d', 'verify', '--no-owner', '--exit-on-error', '--single-transaction'], { input: readFileSync(dump) });
     if (restore.status !== 0) { fail('Database restores', restore.stderr.trim().split('\n').slice(-3).join(' ')); throw new Error('stop'); }
-    ok('Database restores', 'into a throwaway postgres:16 container');
+    ok('Database restores', `into a throwaway postgres:${dumpMajor} container`);
     sql = q => {
       const r = run('docker', ['exec', container, 'psql', '-U', 'postgres', '-d', 'verify', '-At', '-F', '\t', '-c', q]);
       if (r.status !== 0) throw new Error(r.stderr.trim());
