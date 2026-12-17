@@ -6,19 +6,21 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import {
   BookOpenText, MapPin, CalendarDays, CalendarRange, ClipboardList, DoorOpen, FileCheck2, FileSpreadsheet, FileText, FlaskConical, PillBottle, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
   LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, Wallet, TrendingUp, ChartColumn, ShieldAlert, Activity, HeartPulse, Flower2, Settings, type LucideIcon,
-  GitMerge, Armchair,
+  GitMerge, Armchair, Lock,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { PatientProvider, usePatient } from "@/lib/patient";
 import type { Perm } from "@/lib/types";
 import { patientPanelPref, sidebarPref } from "@/lib/ui-prefs";
+import { tabletLock } from "@/lib/tablet-lock";
 import { roleLabel } from "@/lib/roles";
 import { DEMO } from "@/lib/api";
 import { useErrorReporter } from "@/lib/error-reporter";
 import { GlobalSearch } from "./global-search";
 import { CrossLocationGate } from "./cross-location-gate";
+import { StaffUnlock } from "./staff-unlock";
 import { isPatientRoute, PatientCard, PatientHead, PatientsPanel, PatientTabs } from "./patient-workspace";
-import { Avatar, Card, Empty } from "./ui";
+import { Avatar, Button, Card, Empty } from "./ui";
 
 /** `perm` is the permission needed to see the item and open the page (omitted = every signed-in user). */
 interface NavItem { href: string; label: string; icon: LucideIcon; perm?: Perm }
@@ -260,6 +262,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const panelHidden = useSyncExternalStore(patientPanelPref.subscribe, patientPanelPref.get, patientPanelPref.getServer);
+  const tabletLocked = useSyncExternalStore(tabletLock.subscribe, tabletLock.get, tabletLock.getServer);
   const panelSearch = useRef<HTMLInputElement>(null);
   const onPatientPage = isPatientRoute(pathname);
   const showPanel = !panelHidden && onPatientPage && !!user && can("patients.view");
@@ -282,6 +285,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   // segments are part of the prerendered tree; once we know the user is signed out, render nothing
   // while the redirect to /login happens.
   if (ready && (!user || user.chooseLocation)) return null;
+  // The intake tablet is with a patient: no EPR page (typed URL, reload, new tab) until the staff password.
+  if (ready && user && tabletLocked) return <TabletLockScreen username={user.username} onForm={() => router.push("/intake")} />;
 
   return (
     <PatientProvider>
@@ -312,5 +317,30 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </div>
     </PatientProvider>
+  );
+}
+
+/** Shown in place of every EPR page while the intake tablet is locked (see lib/tablet-lock). */
+function TabletLockScreen({ username, onForm }: { username: string; onForm: () => void }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <div className="grid min-h-screen place-items-center bg-panel p-6">
+      <div className="max-w-md rounded-3xl bg-white p-8 text-center shadow-card">
+        <Lock size={28} className="mx-auto text-muted" />
+        <h1 className="mt-3 text-xl font-semibold">This tablet is in patient mode</h1>
+        <p className="mt-2 text-muted">The EPR is locked while the tablet is with a patient. Please hand it back to the reception.</p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Button onClick={onForm} className="px-5 py-3">Back to the form</Button>
+          <Button variant="primary" onClick={() => setAsking(true)} className="px-5 py-3"><Lock size={16} /> Staff: unlock</Button>
+        </div>
+      </div>
+      <StaffUnlock
+        open={asking}
+        username={username}
+        purpose="Enter your password to unlock the EPR on this tablet."
+        onClose={() => setAsking(false)}
+        onUnlocked={() => { setAsking(false); tabletLock.unlock(); }}
+      />
+    </div>
   );
 }

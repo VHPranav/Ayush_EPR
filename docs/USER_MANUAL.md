@@ -46,7 +46,9 @@ patients arrive together, use **Add to list** for each (new or existing patients
 one patient submits, the thank-you screen offers **Next patient's form** without the staff password. After the last form
 in the list (or a single form) it still offers **Next patient's form**, a blank form for a new patient, so the tablet can
 go straight to the next person. Going back to the EPR, or choosing an existing patient (**Staff: choose a patient**),
-needs the staff password. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
+needs the staff password. While a form is with the patient the whole EPR is locked on that browser: typing another
+address, reloading or opening a new tab shows only "This tablet is in patient mode" until a staff member presses
+**Staff: unlock** and enters their password. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
 Timeline. When the patient has no initial exam yet, the **Initial exam** page opens already filled in from these answers
 (diagnosis, symptoms, history, allergies, habits, sleep, bowels, medicines and supplements), with a note saying so: check
 and change anything, then sign and save; nothing is recorded until then, and **Clear** empties the form. A form with no

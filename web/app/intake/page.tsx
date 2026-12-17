@@ -5,15 +5,17 @@
 // without the password; after the last one the tablet locks again.
 // On submit the server stores the answers on the patient record and files the signed PDF under Documents.
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, Lock, Plus, Search, UserPlus, X } from "lucide-react";
 import { api, PATIENT_KEY } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { patientHome } from "@/lib/permissions";
+import { tabletLock } from "@/lib/tablet-lock";
 import { errMsg, fmtDateEU } from "@/lib/format";
 import { amountValue, blankAnswers, INTAKE_STEPS, intakeProblem, joinPhone, MONTHS, parseAmount, PERIODS, splitPhone, T, visibleAnswers, type Amount, type IntakeAnswers, type IntakeField } from "@/lib/intake-form";
 import type { Patient, PatientSummary } from "@/lib/types";
-import { Button, Modal } from "@/components/ui";
+import { Button } from "@/components/ui";
+import { StaffUnlock } from "@/components/staff-unlock";
 import { CountryCodeSelect } from "@/components/country-code-select";
 import { SignaturePad, type SignaturePadHandle } from "@/components/signature-pad";
 
@@ -53,6 +55,8 @@ function Intake() {
   const [result, setResult] = useState<Result | null>(null);
   const [saved, setSaved] = useState<Result[]>([]);
   const [unlock, setUnlock] = useState<Unlock>(null);
+  // Locked while a form or the thank-you screen is showing; stays locked (other pages too) until the staff password.
+  const locked = useSyncExternalStore(tabletLock.subscribe, tabletLock.get, tabletLock.getServer);
   // Opened from a patient's record ("Intake form" button): that patient's form opens straight away, no patient list.
   const params = useSearchParams();
   const startFor = params.get("patient");
@@ -91,6 +95,7 @@ function Intake() {
   // While the tablet is with the patient, the browser Back button stays on this page.
   useEffect(() => {
     if (stage === "setup") return;
+    tabletLock.lock();
     const stay = () => window.history.pushState(null, "", window.location.href);
     stay();
     window.addEventListener("popstate", stay);
@@ -114,7 +119,14 @@ function Intake() {
 
   return (
     <Shell>
-      {stage === "setup" && (
+      {stage === "setup" && locked && (
+        <TabletLocked
+          canNewForm={canNewForm}
+          onNewForm={nextNewPatient}
+          onUnlock={() => setUnlock("done")}
+        />
+      )}
+      {stage === "setup" && !locked && (
         <StaffSetup
           canRegister={can("patients.register")}
           queue={queue}
@@ -189,6 +201,7 @@ function Intake() {
         onUnlocked={() => {
           const was = unlock;
           setUnlock(null);
+          tabletLock.unlock();
           if (was === "exit") {
             if (stage === "form" && !result) router.push("/dashboard");
             else backToEpr();
@@ -217,6 +230,21 @@ function Intake() {
         </div>
       )}
     </Shell>
+  );
+}
+
+/** The tablet was reloaded or a page was typed in while it was with a patient: nothing of the EPR until staff unlock. */
+function TabletLocked({ canNewForm, onNewForm, onUnlock }: { canNewForm: boolean; onNewForm: () => void; onUnlock: () => void }) {
+  return (
+    <div className="rounded-3xl bg-white p-8 text-center shadow-card">
+      <Lock size={28} className="mx-auto text-muted" />
+      <h1 className="mt-3 text-xl font-semibold">This tablet is in patient mode</h1>
+      <p className="mt-2 text-muted">Please hand the tablet back to the reception.</p>
+      <div className="mt-6 flex flex-wrap justify-center gap-3">
+        {canNewForm && <Button onClick={onNewForm} className="px-5 py-3"><UserPlus size={16} /> New patient form</Button>}
+        <Button variant="primary" onClick={onUnlock} className="px-5 py-3"><Lock size={16} /> Staff: unlock</Button>
+      </div>
+    </div>
   );
 }
 
@@ -693,53 +721,3 @@ function Review({ answers, onEdit }: { answers: IntakeAnswers; onEdit: (step: nu
   );
 }
 
-// ── Staff password gate ─────────────────────────────────────────────────────
-
-function StaffUnlock({ open, username, purpose, onClose, onUnlocked, children }: {
-  open: boolean; username: string; purpose: string; onClose: () => void; onUnlocked: () => void; children?: ReactNode;
-}) {
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function confirm() {
-    setBusy(true);
-    setError("");
-    try {
-      await api("/api/auth/verify-password", { body: { password } });
-      setPassword("");
-      onUnlocked();
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal
-      open={open}
-      onClose={() => { setPassword(""); setError(""); onClose(); }}
-      title="Staff only"
-      description={purpose}
-      footer={<>
-        <Button onClick={() => { setPassword(""); setError(""); onClose(); }}>Cancel</Button>
-        <Button variant="primary" onClick={confirm} disabled={busy || !password}>{busy ? "Checking…" : "Unlock"}</Button>
-      </>}
-    >
-      {children}
-      <label className="block">
-        <span className="mb-1.5 block text-sm font-medium text-ink-2">Password for {username}</span>
-        <input
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={e => setPassword(e.target.value)}
-          onKeyDown={e => { if (e.key === "Enter" && password) confirm(); }}
-          className="w-full rounded-xl border border-line-strong bg-white px-3.5 py-2.5 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand-ring"
-        />
-      </label>
-      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
-    </Modal>
-  );
-}
