@@ -74,7 +74,7 @@ const routes = [
   ['discharge.write', 'POST', `/api/patients/${P}/letters`, { type: 'REFERRAL', recipient: 'X', subject: 'S', body: 'B' }],
   ['discharge.write', 'POST', `/api/patients/${P}/discharge-summaries`, { attendingProvider: 'Dr', status: 'IMPROVED', reason: 'r' }],
   ['clinical.read', 'GET', `/api/patients/${P}/discharge`],
-  ['discharge.write', 'POST', `/api/patients/${P}/discharge`, { admissionSummary: 'x', diagnoses: 'Sciatica', procedures:'', medicines:'', treatmentCourse:'', conditionAtDischarge:'', followupPlan:'2 weeks', warnings:'' }],
+  ['discharge.write', 'POST', `/api/patients/${P}/discharge`, { skipReason: 'Smoke test', admissionSummary: 'x', diagnoses: 'Sciatica', procedures:'', medicines:'', treatmentCourse:'', conditionAtDischarge:'', followupPlan:'2 weeks', warnings:'' }],
   ['appointments.write', 'POST', `/api/patients/${P}/appointments`, { appointmentAt: new Date(Date.now() + 5 * 864e5).toISOString(), type: 'FOLLOWUP', confirmClash: true }],
   ['appointments.read', 'GET', '/api/reception/followups'],
   ['billing.read', 'GET', `/api/patients/${P}/billing`],

@@ -17,6 +17,7 @@ import { useToast } from "@/lib/toast";
 import type { CalAppt, CalendarBlock, Patient, PatientSummary, TreatmentRoom } from "@/lib/types";
 import { announcePatientsChanged, useFetch } from "@/lib/use-fetch";
 import { Button, Field, Input, Modal, Pill, Select } from "./ui";
+import { askConfirm } from "./confirm-dialog";
 
 const START_H = 7, END_H = 20;
 // Week and day views: an hour is tall enough that even a 30-minute card shows its time band, name and details
@@ -146,8 +147,10 @@ export async function withClashCheck<T>(send: (confirmClash: boolean) => Promise
   try {
     return await send(false);
   } catch (e) {
-    if (e instanceof ApiError && e.status === 409 && /anyway\?$/.test(e.message) && window.confirm(e.message)) return send(true);
-    if (e instanceof ApiError && e.status === 409 && /anyway\?$/.test(e.message)) return undefined;
+    if (e instanceof ApiError && e.status === 409 && /anyway\?$/.test(e.message)) {
+      const ok = await askConfirm(e.message.replace(/ Book anyway\?$| anyway\?$/, "."), { title: "This time is already booked", confirmLabel: "Book anyway" });
+      return ok ? send(true) : undefined;
+    }
     throw e;
   }
 }

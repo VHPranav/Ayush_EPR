@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { detailRows, sessionTypeLabel } from "@/lib/session-types";
 import { useState, type ReactNode } from "react";
-import { FileText, Flower2, FlaskConical, Leaf, ListChecks, MessageSquareText, NotebookPen, Pencil, PillBottle, Stethoscope, type LucideIcon } from "lucide-react";
+import { ClipboardList, FileText, Flower2, FlaskConical, Leaf, ListChecks, MessageSquareText, NotebookPen, Pencil, PillBottle, Stethoscope, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { AYURVEDA_SECTION, ayurvedaRows, ayurvedaSummaryRows } from "@/lib/ayurveda";
@@ -14,6 +14,7 @@ import { TREATMENT_PLAN_SECTION, planRows, previousPlan } from "@/lib/treatment-
 import { medicineSentence, treatmentSentence } from "@/lib/prescription-text";
 import { usePatientData } from "@/lib/use-patient-data";
 import { INV_STATUS } from "@/lib/investigations";
+import { INTAKE_FIELDS } from "@/lib/intake-form";
 import type { ClinicalRecord, DispensingHistory, Investigation, Prescription, TreatmentSession } from "@/lib/types";
 import { DispensedLine, dispensingGroups } from "@/components/dispensing-history";
 import { PatientJourney } from "@/components/patient-journey";
@@ -22,15 +23,16 @@ import { Card, Empty, PageHead, Pill, RequirePatient } from "@/components/ui";
 export default function RecordPage() {
   return (
     <>
-      <PageHead title="Patient record" subtitle="Everything on one page: the initial exam, then every dated note, assessment, prescription, investigation and therapy session." />
+      <PageHead title="Patient record" subtitle="Everything on one page: the initial exam, then every dated intake form, note, assessment, prescription, investigation and therapy session." />
       <RequirePatient><Record /></RequirePatient>
     </>
   );
 }
 
-type Kind = "note" | "doctor" | "ayurveda" | "plan" | "rx" | "dispensing" | "investigation" | "session";
+type Kind = "intake" | "note" | "doctor" | "ayurveda" | "plan" | "rx" | "dispensing" | "investigation" | "session";
 interface Entry { key: string; at: string; kind: Kind; node: ReactNode }
 const KIND: Record<Kind, { label: string; one: string; icon: LucideIcon; href: string }> = {
+  intake: { label: "Intake forms", one: "Intake form (tablet)", icon: ClipboardList, href: "/documents" },
   note: { label: "Clinical notes", one: "Clinical note", icon: MessageSquareText, href: "/notes" },
   doctor: { label: "Doctor", one: "Doctor's assessment", icon: Stethoscope, href: "/doctor" },
   ayurveda: { label: "Ayurveda", one: "Ayurveda assessment", icon: Flower2, href: "/ayurveda" },
@@ -57,12 +59,13 @@ function Record() {
   const sessions = usePatientData<TreatmentSession[]>("treatment-sessions");
   const investigations = usePatientData<Investigation[]>("investigations");
   const dispensing = usePatientData<DispensingHistory>("dispensing");
-  const [show, setShow] = useState<Set<Kind>>(() => new Set(["note", "doctor", "ayurveda", "plan", "rx", "dispensing", "investigation", "session"]));
+  const [show, setShow] = useState<Set<Kind>>(() => new Set(["intake", "note", "doctor", "ayurveda", "plan", "rx", "dispensing", "investigation", "session"]));
   const [newestFirst, setNewestFirst] = useState(false);
   const records = patient!.clinicalRecords;
   const exam = current(records, "INITIAL_EXAM")[0];
 
   const entries: Entry[] = [
+    ...records.filter(r => r.section === "INTAKE_FORM").map(r => ({ key: r.record_id, at: r.created_at, kind: "intake" as const, node: <IntakeEntry r={r} /> })),
     ...current(records, "NOTE").map(r => ({ key: r.record_id, at: r.created_at, kind: "note" as const, node: <NoteEntry r={r} /> })),
     ...current(records, "INTEGRATED_CLINICAL_ASSESSMENT").map(r => ({ key: r.record_id, at: r.created_at, kind: "doctor" as const, node: <DoctorEntry r={r} /> })),
     ...current(records, AYURVEDA_SECTION).map(r => ({ key: r.record_id, at: r.created_at, kind: "ayurveda" as const, node: <AyurvedaEntry r={r} /> })),
@@ -213,6 +216,21 @@ function PlanEntry({ r, prev }: { r: ClinicalRecord; prev?: ClinicalRecord }) {
   return (
     <EntryCard kind="plan" at={r.created_at} by={r.author_name} tags={r.signed_at ? <Pill>Signed</Pill> : undefined}>
       <Rows rows={planRows(r.payload, prev?.payload)} />
+    </EntryCard>
+  );
+}
+
+/** What the patient wrote on the tablet intake form, every answered question; the signed PDF is in Documents. */
+function IntakeEntry({ r }: { r: ClinicalRecord }) {
+  const a = (r.payload ?? {}) as Record<string, string>;
+  const show = (k: string, v: string) => {
+    const f = INTAKE_FIELDS.find(x => x.key === k)!;
+    return f.kind === "yesno" ? (v === "YES" ? "Yes" : "No") : f.kind === "date" ? fmtDate(v) : v;
+  };
+  const rows: [string, string][] = INTAKE_FIELDS.filter(f => a[f.key] && String(a[f.key]).trim() && f.key !== "name").map(f => [f.en, show(f.key, a[f.key])]);
+  return (
+    <EntryCard kind="intake" at={r.created_at} by={a.source === "patient" ? "Filled in by the patient" : r.author_name} tags={<Pill>Signed PDF in Documents</Pill>}>
+      {rows.length ? <Rows rows={rows} /> : <p className="text-sm text-muted">No answers on this form.</p>}
     </EntryCard>
   );
 }

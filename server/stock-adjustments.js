@@ -97,19 +97,27 @@ export function registerStockAdjustments({ app, pool, auth, audit }) {
 
   // POST /api/prescriptions/:id/review { decision: VALIDATED | QUERIED, note }: the pharmacist's check before dispensing.
   // A query needs a note for the prescriber. Validating again after a query clears it.
+  // Nobody validates their own prescription without saying why (selfReason): the clinic has two staff, so it is allowed
+  // with a reason, which is kept as the review note and in the audit log.
   app.post('/api/prescriptions/:id/review', auth, requirePerm('pharmacy.write'), transactional(pool, async (req, res, c) => {
     const decision = req.body?.decision;
     if (!['VALIDATED', 'QUERIED'].includes(decision)) fail(400, 'Choose validate or query');
     const note = text(req.body?.note, 1000);
     if (decision === 'QUERIED' && !note) fail(400, 'Write what the prescriber needs to check');
     if (!UUID.test(req.params.id)) fail(404, 'Prescription not found');
+    const own = (await c.query('SELECT prescriber_user FROM prescriptions WHERE prescription_id=$1', [req.params.id])).rows[0];
+    if (!own) fail(404, 'Prescription not found');
+    const self = decision === 'VALIDATED' && own.prescriber_user === req.auth.user_id;
+    const selfReason = self ? text(req.body?.selfReason, 500) : null;
+    if (self && (!selfReason || selfReason.length < 5)) fail(409, 'You wrote this prescription. Another person should validate it, or give the reason you are validating it yourself.');
+    const reviewNote = self ? `Validated by the prescriber: ${selfReason}${note ? ` — ${note}` : ''}` : note;
     const { rows } = await c.query(
       `UPDATE prescriptions SET review_status=$1, review_note=$2, reviewed_by=$3, reviewed_at=now()
         WHERE prescription_id=$4 AND status='ISSUED' RETURNING prescription_id, patient_id, prescription_no, review_status, review_note, reviewed_at`,
-      [decision, note, req.auth.user_id, req.params.id]);
+      [decision, reviewNote, req.auth.user_id, req.params.id]);
     if (!rows[0]) fail(409, 'This prescription was already dispensed, cancelled or does not exist');
     await log(req, c, decision === 'VALIDATED' ? 'VALIDATE_PRESCRIPTION' : 'QUERY_PRESCRIPTION', 'prescriptions', rows[0].prescription_id,
-      { patientId: rows[0].patient_id, prescriptionNo: rows[0].prescription_no, ...(note ? { note } : {}) });
+      { patientId: rows[0].patient_id, prescriptionNo: rows[0].prescription_no, ...(note ? { note } : {}), ...(self ? { selfValidated: true, reason: selfReason } : {}) });
     res.json({ ...rows[0], reviewed_by_name: req.auth.display_name ?? null });
   }));
 }

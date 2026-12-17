@@ -255,7 +255,7 @@ export function registerIntake({ app, pool, auth, audit, storageDir, findPossibl
       const set = Object.entries(fill).filter(([k, v]) => v && (!patient[k] || (k === 'dob' && patient.dob_estimated)));
       if (set.length) {
         const clearEstimate = set.some(([k]) => k === 'dob') ? ',dob_estimated=false' : '';
-        patient = (await c.query(`UPDATE patients SET ${set.map(([k], i) => `${k}=${i + 2}`).join(',')}${clearEstimate} WHERE patient_id=$1 RETURNING *`,
+        patient = (await c.query(`UPDATE patients SET ${set.map(([k], i) => `${k}=$${i + 2}`).join(',')}${clearEstimate} WHERE patient_id=$1 RETURNING *`,
           [patient.patient_id, ...set.map(([, v]) => v)])).rows[0];
         await audit(req, 'UPDATE_PATIENT_FROM_INTAKE', 'patients', patient.patient_id, patient.patient_id, { fields: set.map(([k]) => k) });
       }

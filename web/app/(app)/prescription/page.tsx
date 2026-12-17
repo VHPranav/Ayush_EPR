@@ -21,10 +21,12 @@ const BOX = "h-12 text-[15px]";
 
 const FREQ = ["Once daily", "Twice daily", "Thrice daily", "As required"];
 const DURATION = ["1 day", "3 days", "7 days", "14 days", "21 days", "28 days"];
+/** How long a medicine is taken: printed on the prescription and used to suggest the quantity to dispense. */
+const MED_DURATION = ["3 days", "5 days", "7 days", "10 days", "14 days", "21 days", "28 days", "1 month", "2 months", "3 months"];
 const LANGS: [Lang, string][] = [["en", "English"], ["me", "Crnogorski (Montenegrin)"]];
 
 interface TrRow { key: number; treatmentId: string; frequency: string; duration: string }
-interface MedRow { key: number; form: string; name: string; amount: string; unit: string; timing: string; customTiming: string; mix: string; instructions: string }
+interface MedRow { key: number; form: string; name: string; amount: string; unit: string; timing: string; customTiming: string; mix: string; instructions: string; duration: string }
 
 let keySeq = 0;
 
@@ -82,7 +84,7 @@ function Prescription() {
     setTreatments(r => [...r, { key: ++keySeq, treatmentId: master[0].treatment_id, frequency: "", duration: "" }]);
   };
   // Dose and timing start empty on purpose: a prescription must never carry a value the doctor did not pick.
-  const addMedicine = (form = "ELIXIR") => setMedicines(r => [...r, { key: ++keySeq, form, name: "", amount: "", unit: form === "ELIXIR" ? "ml" : form === "POWDER" ? "gr" : form.includes("CAPSULE") ? "capsule" : form === "TABLET" ? "tablet" : form === "OIL" ? "drop" : "ml", timing: "", customTiming: "", mix: "", instructions: "" }]);
+  const addMedicine = (form = "ELIXIR") => setMedicines(r => [...r, { key: ++keySeq, form, name: "", amount: "", unit: form === "ELIXIR" ? "ml" : form === "POWDER" ? "gr" : form.includes("CAPSULE") ? "capsule" : form === "TABLET" ? "tablet" : form === "OIL" ? "drop" : "ml", timing: "", customTiming: "", mix: "", instructions: "", duration: "" }]);
   const patchT = (key: number, p: Partial<TrRow>) => setTreatments(r => r.map(x => (x.key === key ? { ...x, ...p } : x)));
   const patchM = (key: number, p: Partial<MedRow>) => setMedicines(r => r.map(x => (x.key === key ? { ...x, ...p } : x)));
   // Picking a name from the medicine list also takes its formulation when it has only one.
@@ -94,7 +96,7 @@ function Prescription() {
   const toLine = (m: MedRow) => ({
     name: m.name.trim(), form: m.form, dose: doseValue(m.amount, m.unit),
     frequency: m.timing === "CUSTOM" ? m.customTiming.trim() : TIMINGS.find(t => t.key === m.timing)?.text.en ?? "",
-    timing: m.timing, anupana: m.mix.trim(), route: formOf(m.form).oral ? "Oral" : "External", instructions: m.instructions.trim(),
+    timing: m.timing, anupana: m.mix.trim(), route: formOf(m.form).oral ? "Oral" : "External", instructions: m.instructions.trim(), duration: m.duration,
   });
 
   async function save() {
@@ -178,6 +180,9 @@ function Prescription() {
                   <Select aria-label="Unit" className={BOX} value={m.unit} onChange={e => patchM(m.key, { unit: e.target.value })}>{UNITS.map(u => <option key={u.key} value={u.key}>{u.en[1]}</option>)}</Select>
                   <Select aria-label="When" className={BOX} value={m.timing} onChange={e => patchM(m.key, { timing: e.target.value })}>
                     <option value="">When…</option>{TIMINGS.map(t => <option key={t.key} value={t.key}>{t.text.en}</option>)}
+                  </Select>
+                  <Select aria-label="For how long" className={BOX} value={m.duration} onChange={e => patchM(m.key, { duration: e.target.value })}>
+                    <option value="">For how long…</option>{MED_DURATION.map(o => <option key={o}>{o}</option>)}
                   </Select>
                 </div>
                 <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-2">

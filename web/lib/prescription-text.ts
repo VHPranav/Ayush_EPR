@@ -88,6 +88,30 @@ function timingSegs(m: RxMedicine, dose: string, lang: Lang): Seg[] {
   return when ? [when] : [];
 }
 
+const PER_DAY: Record<string, number> = { "4X": 4, "3X": 3, "2X": 2, "1X_AM": 1, NIGHT: 1 };
+/** The amount to hand over for the whole course (dose × times a day × days), or null when it cannot be worked out
+ *  (custom timing, no duration, or a dose that is not a number). A suggestion only: the pharmacist can change it. */
+export function suggestedQuantity(m: RxMedicine): number | null {
+  const perDay = PER_DAY[m.timing ?? ""];
+  const d = /^(\d+) (day|days|month|months)$/.exec((m.duration ?? "").trim());
+  const amount = Number(parseDose(m.dose).amount.replace(",", "."));
+  if (!perDay || !d || !Number.isFinite(amount) || amount <= 0) return null;
+  const days = Number(d[1]) * (d[2].startsWith("month") ? 30 : 1);
+  return Math.round(amount * perDay * days * 100) / 100;
+}
+
+/** "For 14 days." / "Tokom 14 dana." (empty when no duration was chosen). */
+function durationText(d: string | null | undefined, lang: Lang) {
+  const v = (d ?? "").trim();
+  if (!v) return "";
+  if (lang === "en") return `For ${v}.`;
+  const m = /^(\d+) (day|days|month|months)$/.exec(v);
+  if (!m) return `Trajanje: ${v}.`;
+  const n = Number(m[1]);
+  const unit = m[2].startsWith("day") ? (n === 1 ? "dan" : "dana") : (n === 1 ? "mjesec" : n < 5 ? "mjeseca" : "mjeseci");
+  return `Tokom ${n} ${unit}.`;
+}
+
 /** One therapy line as the clinic writes it: heading, plain text and printable segments. */
 export function medicineSentence(m: RxMedicine, lang: Lang): { heading: string; text: string; segs: Seg[] } {
   const f = formOf(m.form);
@@ -107,6 +131,8 @@ export function medicineSentence(m: RxMedicine, lang: Lang): { heading: string; 
       ...(mix ? [lang === "en" ? " and mix with " : " pomiješati sa ", { t: mix, k: "hl" } as Seg] : []),
       ...(when.length ? [", ", ...when] : []), "."];
   }
+  const dur = durationText(m.duration, lang);
+  if (dur) segs.push(" ", dur);
   if (m.instructions?.trim()) segs.push(" ", m.instructions.trim());
   const heading = (mix && f.mixed ? f.mixed : f.label)[lang];
   return { heading, text: segText(segs), segs };

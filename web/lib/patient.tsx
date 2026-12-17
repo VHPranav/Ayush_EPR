@@ -23,6 +23,8 @@ interface PatientState {
   close: () => void;
   closeTab: (id: string) => void;
   markDirty: () => void;
+  /** After a successful save: nothing unsaved is left, so leaving the patient or the page does not warn. */
+  markClean: () => void;
 }
 
 const PatientContext = createContext<PatientState | null>(null);
@@ -65,6 +67,7 @@ export function PatientProvider({ children }: { children: ReactNode }) {
   const requests = useRef(new PatientRequests());
   const dirty = useRef(false);
   const markDirty = useCallback(() => { dirty.current = true; }, []);
+  const markClean = useCallback(() => { dirty.current = false; }, []);
   const allowLeave = useCallback(() => !dirty.current || window.confirm("Leave this patient? Unsaved entries will be discarded. Saved records are kept."), []);
 
   const putTab = useCallback((p: Patient) => {
@@ -168,5 +171,5 @@ export function PatientProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const patient = tabs.find(t => t.patient_id === activeId) ?? null;
-  return <PatientContext.Provider value={{ patient, tabs, switching, open, refresh, close, closeTab, markDirty }}>{children}</PatientContext.Provider>;
+  return <PatientContext.Provider value={{ patient, tabs, switching, open, refresh, close, closeTab, markDirty, markClean }}>{children}</PatientContext.Provider>;
 }

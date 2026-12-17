@@ -4,8 +4,8 @@
 // needs the staff password. When several patients are waiting, the thank-you screen opens the next form in the list
 // without the password; after the last one the tablet locks again.
 // On submit the server stores the answers on the patient record and files the signed PDF under Documents.
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, Lock, Plus, Search, UserPlus, X } from "lucide-react";
 import { api, PATIENT_KEY } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -18,6 +18,8 @@ import { CountryCodeSelect } from "@/components/country-code-select";
 import { SignaturePad, type SignaturePadHandle } from "@/components/signature-pad";
 
 type Stage = "setup" | "form" | "done";
+/** Who may still hold the tablet: leaving the form or the thank-you screen for the EPR needs the staff password. */
+type Unlock = null | "done" | "exit";
 /** One form to fill: an existing patient (with their details filled in) or a new patient. */
 interface Target { slot: number; patientId: string | null; label: string; prefill: IntakeAnswers }
 interface Result { patientId: string; uhid: string; fileName: string; newPatient: boolean }
@@ -36,6 +38,10 @@ function Bi({ t, className = "", mark = false }: { t: readonly [string, string];
 const big = "w-full rounded-2xl border border-line-strong bg-white px-4 py-4 text-lg text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand-ring";
 
 export default function IntakePage() {
+  return <Suspense><Intake /></Suspense>;
+}
+
+function Intake() {
   const { user, ready, can } = useAuth();
   const router = useRouter();
   const [stage, setStage] = useState<Stage>("setup");
@@ -46,9 +52,13 @@ export default function IntakePage() {
   const [answers, setAnswers] = useState<IntakeAnswers>(blankAnswers);
   const [result, setResult] = useState<Result | null>(null);
   const [saved, setSaved] = useState<Result[]>([]);
-  const [unlock, setUnlock] = useState<null | "done">(null);
+  const [unlock, setUnlock] = useState<Unlock>(null);
+  // Opened from a patient's record ("Intake form" button): that patient's form opens straight away, no patient list.
+  const params = useSearchParams();
+  const startFor = params.get("patient");
+  const started = useRef(false);
   const target = stage === "form" ? queue[0] ?? null : null;
-  // Back to the EPR: no password. After a saved form it opens that patient's chart, otherwise the dashboard.
+  // Back to the EPR (after the staff password). After a saved form it opens that patient's chart, otherwise the dashboard.
   const backToEpr = () => {
     if (result) {
       try { sessionStorage.setItem(PATIENT_KEY, result.patientId); } catch {}
@@ -68,6 +78,15 @@ export default function IntakePage() {
   useEffect(() => {
     if (ready && !user) router.replace("/login");
   }, [ready, user, router]);
+
+  useEffect(() => {
+    if (!ready || !user || !startFor || started.current) return;
+    started.current = true;
+    loadTarget(startFor)
+      .then(t => { setQueue([t]); setBatch({ total: 1, done: 0 }); setAnswers({ ...blankAnswers(), ...t.prefill }); setStage("form"); })
+      .catch(() => {});
+    window.history.replaceState(null, "", "/intake");
+  }, [ready, user, startFor]);
 
   // While the tablet is with the patient, the browser Back button stays on this page.
   useEffect(() => {
@@ -116,7 +135,7 @@ export default function IntakePage() {
           position={batch.total > 1 ? [batch.done + 1, batch.total] : null}
           answers={answers}
           setAnswers={setAnswers}
-          onExit={() => router.push("/dashboard")}
+          onExit={() => setUnlock("exit")}
           onDone={r => {
             setResult(r);
             setSaved(s => [...s, r]);
@@ -139,7 +158,7 @@ export default function IntakePage() {
                 {T.nextForm[0]} / {T.nextForm[1]} · {batch.done + 1} {T.of[0]} {batch.total} <ArrowRight />
               </button>
               <div className="mt-10">
-                <Button onClick={backToEpr} className="px-5 py-3"><ArrowLeft size={18} /> Back to the EPR</Button>
+                <Button onClick={() => setUnlock("exit")} className="px-5 py-3"><Lock size={16} /> Back to the EPR</Button>
               </div>
             </>
           ) : (
@@ -154,7 +173,7 @@ export default function IntakePage() {
                 </button>
               )}
               <div className={`${canNewForm ? "mt-10" : "mt-16"} flex flex-wrap items-center justify-center gap-3`}>
-                <Button onClick={backToEpr} className="px-5 py-3"><ArrowLeft size={18} /> Back to the EPR</Button>
+                <Button onClick={() => setUnlock("exit")} className="px-5 py-3"><Lock size={16} /> Back to the EPR</Button>
                 <Button onClick={() => setUnlock("done")} className="px-5 py-3"><Lock size={16} /> {canNewForm ? "Staff: choose a patient" : "Next form"}</Button>
               </div>
             </>
@@ -165,11 +184,15 @@ export default function IntakePage() {
       <StaffUnlock
         open={unlock !== null}
         username={user.username}
-        purpose="Unlock the tablet to fill in a form for the next patient."
+        purpose={unlock === "exit" ? "The tablet may still be with a patient. Enter your password to go back to the EPR." : "Unlock the tablet to fill in a form for the next patient."}
         onClose={() => setUnlock(null)}
         onUnlocked={() => {
+          const was = unlock;
           setUnlock(null);
-          setStage("setup");
+          if (was === "exit") {
+            if (stage === "form" && !result) router.push("/dashboard");
+            else backToEpr();
+          } else setStage("setup");
         }}
       >
         {result && (
@@ -207,6 +230,18 @@ function Shell({ children }: { children: ReactNode }) {
 
 // ── Staff: choose the patient ───────────────────────────────────────────────
 
+/** One existing patient's form, with the details already on their record filled in. */
+async function loadTarget(patientId: string): Promise<Target> {
+  const full = await api<Patient>(`/api/patients/${patientId}`);
+  return { slot: nextSlot++, patientId: full.patient_id, label: `${full.name} · ${full.uhid}`, prefill: {
+    name: full.name ?? "",
+    dob: full.dob_estimated ? "" : full.dob?.slice(0, 10) ?? "",
+    phone: full.phone ?? "",
+    email: full.email ?? "",
+    address: full.address ?? "",
+  } };
+}
+
 function StaffSetup({ canRegister, queue, onAdd, onRemove, onStart, onLeave }: {
   canRegister: boolean;
   queue: Target[];
@@ -224,27 +259,25 @@ function StaffSetup({ canRegister, queue, onAdd, onRemove, onStart, onLeave }: {
   const queued = new Set(queue.map(t => t.patientId).filter(Boolean));
   const newPatient = (startNow: boolean) => onAdd({ slot: nextSlot++, patientId: null, label: "New patient", prefill: {} }, startNow);
 
+  // No patient list until staff search: the tablet must never show a directory of patients.
+  const term = q.trim();
   useEffect(() => {
     let live = true;
+    if (term.length < 2) return () => { live = false; };
     const t = setTimeout(() => {
-      api<PatientSummary[]>("/api/patients?q=" + encodeURIComponent(q))
-        .then(r => { if (live) { setList(r.slice(0, 20)); setError(""); } })
+      api<PatientSummary[]>("/api/patients?q=" + encodeURIComponent(term))
+        .then(r => { if (live) { setList(r.slice(0, 10)); setError(""); } })
         .catch(e => { if (live) setError(errMsg(e)); });
     }, 250);
     return () => { live = false; clearTimeout(t); };
-  }, [q]);
+  }, [term]);
+  const shown = term.length < 2 ? null : list;
 
   async function choose(p: PatientSummary, startNow: boolean) {
     setBusy(p.patient_id);
     try {
-      const full = await api<Patient>(`/api/patients/${p.patient_id}`);
-      onAdd({ slot: nextSlot++, patientId: full.patient_id, label: `${full.name} · ${full.uhid}`, prefill: {
-        name: full.name ?? "",
-        dob: full.dob_estimated ? "" : full.dob?.slice(0, 10) ?? "",
-        phone: full.phone ?? "",
-        email: full.email ?? "",
-        address: full.address ?? "",
-      } }, startNow);
+      onAdd(await loadTarget(p.patient_id), startNow);
+      setQ("");
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -302,18 +335,19 @@ function StaffSetup({ canRegister, queue, onAdd, onRemove, onStart, onLeave }: {
       )}
 
       <section className="rounded-2xl bg-white p-5 shadow-card">
-        <h2 className="m-0 mb-3 text-lg font-semibold">Existing patient</h2>
+        <h2 className="m-0 mb-1 text-lg font-semibold">Existing patient</h2>
+        <p className="m-0 mb-3 text-sm text-muted">Type at least 2 letters of the name, phone or UHID. Faster: open the patient in the EPR and press <b>Intake form</b> there.</p>
         <label className="relative block">
           <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search name, phone or UHID" className={`${big} pl-11`} aria-label="Search patients" />
         </label>
         {error && <p className="mt-3 text-sm text-danger">{error}</p>}
         <div className="mt-3 divide-y divide-line">
-          {list === null ? <p className="py-6 text-center text-sm text-muted">Loading…</p> : list.length ? list.map(p => (
+          {term.length < 2 ? null : shown === null ? <p className="py-6 text-center text-sm text-muted">Searching…</p> : shown.length ? shown.map(p => (
             <div key={p.patient_id} className="flex w-full items-center gap-3 px-2 py-3">
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold text-ink">{p.name}</span>
-                <span className="block text-sm text-muted">{p.uhid} · DOB {fmtDateEU(p.dob)} · {p.phone || "no phone"}</span>
+                <span className="block text-sm text-muted">{p.uhid} · DOB {fmtDateEU(p.dob)} · {p.phone ? `phone …${p.phone.replace(/\D/g, "").slice(-3)}` : "no phone"}</span>
               </span>
               {queued.has(p.patient_id) ? <span className="text-sm font-medium text-muted">In the list</span> : busy === p.patient_id ? <span className="text-sm font-semibold text-brand">Opening…</span> : (
                 <span className="flex shrink-0 gap-2">

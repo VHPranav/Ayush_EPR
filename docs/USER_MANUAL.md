@@ -38,6 +38,9 @@ not see other people's names): the same check runs when the form is saved, and i
 an amber **Possible duplicate** line in the patient header and appears under **Possible duplicate patients** on the
 Dashboard. **Compare and merge** opens Duplicate patients with the two records side by side (the existing record kept);
 **Not a duplicate** removes the warning. A merge also settles it.
+The quickest way for an existing patient: open the patient and press **Intake form** (beside Appointments); the tablet
+opens that patient's form straight away. The tablet never shows a list of patients: to pick an existing patient on the
+intake screen, type at least 2 letters of the name, phone or UHID (phones show only their last 3 digits).
 The **Intake form (tablet)** opens full screen so the patient can fill in their own details and history. When several
 patients arrive together, use **Add to list** for each (new or existing patients), then **Hand over the tablet**: after
 one patient submits, the thank-you screen offers **Next patient's form** without the staff password. After the last form
@@ -87,7 +90,7 @@ note now has a length and a doctor too.
 **Waiting room** (Front desk): today's patients at your location in four columns — Expected, Waiting, In consultation
 and Finished. When a patient arrives press **Check in** (they join the waiting list in arrival order, with the minutes
 they have waited: amber after 20, red after 40). When the doctor is ready, **Call in**; after the visit, **Complete**.
-For a clinician, **Call in** also opens that patient on the Doctor page, so the right record is open. **Complete** shows
+**Check in** more than an hour before the booked time asks first (**Early check-in**). For a clinician, **Call in** also opens that patient: on the **Initial exam** for a *New exam* visit or a patient with no exam yet, otherwise on the Doctor page, so the right record is open. **Complete** shows
 what is still to do before the patient leaves, each with a button to the page where it is done: a prescription waiting
 at the pharmacy (**Open prescription**), no invoice for today or one not paid in full (**Create invoice** / **Take
 payment**), and no next appointment (**Book**).
@@ -95,16 +98,23 @@ payment**), and no next appointment (**Book**).
 Checked in, Exam, Assessment, Prescription, Plan, Sessions (given / booked), Dispensed (prescriptions with medicines),
 Paid (invoices paid / made; only for staff who see billing) and Discharge. Green ✓ is done, amber … is part done, ✗ is
 not yet and – is nothing to do. Each step opens the page where it is done.
+The **Record** page also shows every tablet **intake form** as a dated entry with all the patient's answers (filter
+**Intake forms**); the signed PDF is in Documents.
 **No-show** records a patient who did not come; **Undo** and **Back to waiting** correct a mistake. Red flags show on the
 card. Doctors can filter to **Only my patients**. The list refreshes itself every 20 seconds. **Waiting-room screen**
 opens a full-screen view for a TV in the waiting room: it shows only initials and patient numbers, never full names.
-The Dashboard shows how many are waiting now. The same steps are available from an appointment in the calendar.
+If patients are still Expected more than 2 hours after their time, or In consultation for more than 3 hours, a yellow
+banner offers **Mark N as no-show** or **Complete N** (each asks first). The Dashboard shows how many are waiting now
+and how many were seen today. The same steps are available from an appointment in the calendar.
 
 **Room schedule**: therapy rooms and therapists by day; book and move sessions. Appointments booked in a room show in
 its column in blue ("Appointment · consultation"); click one to open the patient's appointments. The calendar cards, the
 appointment details and the dashboard's upcoming appointments also show the room.
 
-**Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it.
+**Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it. With a patient
+open, Billing shows only that patient: **New invoice** first, then their invoices, deposit and refunds. The list of
+every invoice in the clinic is the left menu's **Billing** (or **All invoices in the clinic** at the bottom of a
+patient's Billing).
 - **Discounts**: a line can have its own discount %. **Discount on the whole invoice** takes a % or an amount (€) off
   the whole invoice; it is shared over the lines in proportion to their amount before PDV, so each line's PDV stays
   right, and the printed invoice shows each line's effective discount. Any discount needs a **Reason** (pick one or type
@@ -289,6 +299,12 @@ reason; **Print** it. Void invoices are left out.
   - *Review points*: plan reviews at the clinic's standard weeks (e.g. 2, 4 and 12 weeks after the start) or a single
     date. Mark them done or missed. Due reviews appear on the Dashboard.
   - The charts show each scale over time.
+- **Discharge**: the form opens filled in from the record (latest diagnosis, and the latest prescription's medicines
+  and treatments), marked as such; check and change them, or **Clear**. Saved summaries list the diagnosis and condition.
+  Above **Sign & Save** a checklist shows what is still open: initial exam, prescription, medicines
+  still at the pharmacy, invoice and payment, each with **Open** to go and do it. With a red item the summary is only
+  signed with a **reason to discharge anyway**, kept in the audit log. When the patient is still checked in or in
+  consultation in the Waiting room, **Also complete today's visit** (ticked) completes the visit when the summary is signed.
 - **Discharge**: discharge summary for the patient and their doctor. **Print / PDF** prints a saved summary on the
   clinic letterhead (choose "Save as PDF" in the print dialog for a file); the print is recorded in the audit log.
   Choose **English** or **Crnogorski** above the saved summaries: headings and patient details print in that language.
@@ -350,7 +366,12 @@ Open the patient → More → **Red flags & privacy**.
 - **Dispensing**: each prescription first needs the pharmacist's review. Tick the checks (patient and allergies, doses,
   interactions, prescription complete) and press **Validate**, or write a note and press **Query prescriber** if
   something must be checked — a queried prescription stays in the list, marked Queried, until it is validated.
+  The list is newest first; type a patient's name, UHID or the prescription number in the search box to find it.
+  **Your own prescription** is marked "You wrote this prescription": another person should validate it. If nobody else
+  can, write the reason; it is saved with the prescription ("Validated by the prescriber: …") and in the audit log.
   Then **Dispense**: pick the batches actually handed over for each prescription line. Stock is deducted at once.
+  When the doctor gave a duration ("For how long", for example 14 days), the quantity for the course is suggested
+  (dose × times a day × days) with the batch that expires first and has enough stock; check and change it if needed.
   A batch whose formulation is written as its name (for example "Herbal powder") matches a prescription line of that
   formulation.
 - **Dispensing history** (patient's Prescription page, under Prescription history): everything the pharmacy handed
@@ -452,8 +473,9 @@ were last changed; **Open** goes to the page where each is changed, **Edit here*
   registered at another location who has never been booked or treated at theirs. **Open** (default): yes, marked in
   the Audit log. **Ask for a reason**: a window asks for the reason (Continuing care, Emergency, Administration or
   Other with details); the record then opens and stays open to that person for 12 hours. **Super Administrator and
-  Medical Director only**: others are refused with a message. Super Administrators and the Medical Director can always
-  open them. Patients from another location show its name in the patient search.
+  Medical Director only**: others are refused with a message. With **Ask for a reason**, Super Administrators and the
+  Medical Director give a reason too; with **Super Administrator and Medical Director only** they open them directly.
+  The Dashboard card **Records from another location · 7 days** counts these openings and links to the Audit log. Patients from another location show its name in the patient search.
 - **Records opened from another location** (Audit log): every entry shows the location the user was working in.
   When someone opens a patient registered at another location who was never booked or treated at their own, the entry
   is marked "Patient at {location}". Tick **Only records opened from another location** to list just those; the CSV

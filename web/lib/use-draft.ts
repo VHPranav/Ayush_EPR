@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { errMsg } from "@/lib/format";
+import { usePatient } from "@/lib/patient";
 
 export type DraftSection = "INTEGRATED_CLINICAL_ASSESSMENT" | "INITIAL_EXAM" | "AYURVEDA_ASSESSMENT" | "TREATMENT_PLAN" | "NOTE";
 export type DraftState =
@@ -108,7 +109,8 @@ export function useDraft<T extends object>({ patientId, section, value, dirty, e
   /** Signing failed: autosave again. */
   const resume = useCallback(() => { stopped.current = false; if (pending.current) void put(pending.current); }, [put]);
   /** After a successful sign. */
-  const signed = useCallback(() => { pending.current = null; lastSaved.current = null; stopped.current = false; setHasDraft(false); setRestoredAt(null); setStatus({ state: "idle" }); }, []);
+  const { markClean } = usePatient();
+  const signed = useCallback(() => { pending.current = null; lastSaved.current = null; stopped.current = false; setHasDraft(false); setRestoredAt(null); setStatus({ state: "idle" }); markClean(); }, [markClean]);
 
   /** Throws away the draft; the caller puts the form back to the signed record. */
   const discard = useCallback(async () => {

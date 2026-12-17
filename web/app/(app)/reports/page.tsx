@@ -212,7 +212,7 @@ function Report({ d, outcomes, outcomesError }: { d: Kpis; outcomes: OutcomeScal
       <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Appointments" value={d.appointments.total} hint={`${d.appointments.attended} attended${d.appointments.attendanceRate === null ? "" : ` (${d.appointments.attendanceRate}%)`} · ${plural(d.appointments.noShow, "no-show")}`} />
         <StatCard label="Therapy sessions done" value={d.sessions.completed} hint={`${plural(d.sessions.patients, "patient")} · ${d.sessions.missed} missed`} />
-        <StatCard label="Received" value={money(d.revenue.received)} hint={`${money(d.revenue.invoiced)} invoiced`} />
+        <StatCard label="Money received (net of refunds)" value={money(d.revenue.received)} hint={`Payments taken in this period, less refunds · ${money(d.revenue.invoiced)} invoiced`} />
         <StatCard label="Outstanding" value={money(d.outstanding.owed)} hint={`${plural(d.outstanding.invoices, "open invoice")}${d.outstanding.overdue ? ` · ${d.outstanding.overdue} overdue` : ""}`} />
       </div>
       <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

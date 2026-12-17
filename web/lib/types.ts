@@ -74,7 +74,7 @@ export interface ClinicalRecord {
   created_at: string;
 }
 
-export interface RxMedicine { row_id?: string; form?: string | null; medicine_name: string; dose: string | null; frequency: string | null; instructions: string | null; route?: string | null; timing?: string | null; anupana?: string | null }
+export interface RxMedicine { row_id?: string; form?: string | null; medicine_name: string; dose: string | null; frequency: string | null; instructions: string | null; route?: string | null; timing?: string | null; anupana?: string | null; duration?: string | null }
 export interface RxTreatment { row_id?: string; treatment_name: string; frequency: string | null; duration: string | null }
 export interface Prescription {
   prescription_id: string;

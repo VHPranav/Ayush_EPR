@@ -35,7 +35,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { href: "/queue", label: "Waiting room", icon: Armchair, perm: "appointments.read" },
       { href: "/appointments", label: "Appointments", icon: CalendarDays, perm: "appointments.read" },
       { href: "/therapy-schedule", label: "Room schedule", icon: DoorOpen, perm: "appointments.read" },
-      { href: "/billing", label: "Billing", icon: Receipt, perm: "billing.read" },
+      { href: "/billing?view=all", label: "Billing", icon: Receipt, perm: "billing.read" },
       { href: "/finance", label: "Finance", icon: Wallet, perm: "billing.read" },
       { href: "/reports", label: "Reports", icon: ChartColumn, perm: "reports.read" },
       { href: "/documents", label: "Documents", icon: FolderOpen, perm: "documents.read" },
@@ -153,7 +153,7 @@ function Sidebar() {
             {!g.section && gi > 0 && <div className="my-2 border-t border-line" />}
             {g.section && <div className={`mx-3 my-2 border-t border-line ${collapsed ? "block" : "block md:hidden"}`} />}
             {g.items.map(n => {
-              const active = pathname === n.href;
+              const active = pathname === n.href.split("?")[0];
               const Icon = n.icon;
               return (
                 <Link

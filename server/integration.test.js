@@ -388,7 +388,16 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal((await call('POST', review, { decision: 'QUERIED' })).status, 400);
       assert.equal((await call('POST', review, { decision: 'QUERIED', note: 'Check the dose' })).status, 200);
       assert.equal((await call('POST', route, { items: [allocation] })).status, 409);
-      assert.equal((await call('POST', review, { decision: 'VALIDATED' })).status, 200);
+      // The prescriber validating their own prescription must say why; the reason is kept on it and in the audit log.
+      assert.equal((await call('POST', review, { decision: 'VALIDATED' })).status, 409);
+      assert.equal((await call('POST', review, { decision: 'VALIDATED', selfReason: 'ok' })).status, 409);
+      const selfOk = await call('POST', review, { decision: 'VALIDATED', selfReason: 'Only doctor on duty today' });
+      assert.equal(selfOk.status, 200);
+      assert.equal(selfOk.body.review_note, 'Validated by the prescriber: Only doctor on duty today');
+      assert.ok((await call('GET', '/api/audit')).body.some(e => e.action === 'VALIDATE_PRESCRIPTION' && e.details?.selfValidated && e.details.reason === 'Only doctor on duty today'));
+      // The dispensing queue is newest first.
+      const queue = (await call('GET', '/api/pharmacy/queue')).body;
+      assert.ok(queue.every((x, i) => !i || queue[i - 1].prescribed_at >= x.prescribed_at));
       for (const [extra, status] of [
         [{ quantity: 0 }, 400], [{ quantity: 11 }, 409], [{ quantity: 'NaN' }, 400], [{ quantity: 0.0001 }, 400],
         [{ stockId: expired.body.stock_id }, 409], [{ stockId: wrong.body.stock_id }, 400],
@@ -417,7 +426,7 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const batch = await call('POST', '/api/pharmacy/stock', { medicineName: 'Label form medicine', form: 'Herbal powder', quantity: 10, unit: 'g', batchNo: 'LBL-1' });
       const other = await call('POST', '/api/pharmacy/stock', { medicineName: 'Label form medicine', form: 'Herbal oil', quantity: 10, batchNo: 'LBL-2' });
       const row = (await pool.query('SELECT row_id FROM prescription_medicines WHERE prescription_id=$1', [p.body.prescription_id])).rows[0].row_id;
-      assert.equal((await call('POST', `/api/prescriptions/${p.body.prescription_id}/review`, { decision: 'VALIDATED' })).status, 200);
+      assert.equal((await call('POST', `/api/prescriptions/${p.body.prescription_id}/review`, { decision: 'VALIDATED', selfReason: 'Test: one user' })).status, 200);
       const route = `/api/prescriptions/${p.body.prescription_id}/dispense`;
       assert.equal((await call('POST', route, { items: [{ prescriptionMedicineId: row, stockId: other.body.stock_id, quantity: 1 }] })).status, 400);
       assert.equal((await call('POST', route, { items: [{ prescriptionMedicineId: row, stockId: batch.body.stock_id, quantity: 3 }] })).status, 200);
@@ -452,7 +461,7 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       async function prepare() {
         const r = await call('POST', `/api/patients/${a}/prescriptions`, { medicines: [{ name: 'Limited medicine', dose: '1 g', frequency: 'Once daily' }] });
         const m = (await pool.query('SELECT row_id FROM prescription_medicines WHERE prescription_id=$1', [r.body.prescription_id])).rows[0].row_id;
-        assert.equal((await call('POST', `/api/prescriptions/${r.body.prescription_id}/review`, { decision: 'VALIDATED' })).status, 200);
+        assert.equal((await call('POST', `/api/prescriptions/${r.body.prescription_id}/review`, { decision: 'VALIDATED', selfReason: 'Test: one user' })).status, 200);
         return { id: r.body.prescription_id, medicineId: m };
       }
       const prescriptions = [await prepare(), await prepare()];
@@ -466,7 +475,7 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const batch = await call('POST', '/api/pharmacy/stock', { medicineName: 'Rollback medicine', quantity: 3 });
       const r = await call('POST', `/api/patients/${a}/prescriptions`, { medicines: [{ name: 'Rollback medicine', dose: '1 g', frequency: 'Once daily' }] });
       const m = (await pool.query('SELECT row_id FROM prescription_medicines WHERE prescription_id=$1', [r.body.prescription_id])).rows[0].row_id;
-      assert.equal((await call('POST', `/api/prescriptions/${r.body.prescription_id}/review`, { decision: 'VALIDATED' })).status, 200);
+      assert.equal((await call('POST', `/api/prescriptions/${r.body.prescription_id}/review`, { decision: 'VALIDATED', selfReason: 'Test: one user' })).status, 200);
       await pool.query(`CREATE FUNCTION reject_test_audit() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN RAISE EXCEPTION 'injected audit failure'; END $$;
         CREATE TRIGGER reject_test_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION reject_test_audit()`);
@@ -640,6 +649,14 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
         const given = (await call('GET', '/api/audit?action=OPEN_OTHER_LOCATION_RECORD')).body.find(e => e.username === 'loc.two');
         assert.equal(given.details.reason, 'Continuing care');
         assert.equal(given.location_name, 'Test Second Site');
+        // A Super Administrator gives a reason as well (the clinic may have only administrators).
+        assert.equal((await as(adminToken, 'POST', '/api/auth/location', { locationId: other })).status, 200);
+        const adminAsked = await as(adminToken, 'GET', `/api/patients/${p}`);
+        assert.equal(adminAsked.status, 403);
+        assert.equal(adminAsked.body.code, 'REASON_REQUIRED');
+        assert.equal((await as(adminToken, 'POST', `/api/cross-location-access/${p}`, { reason: 'Administration' })).status, 201);
+        assert.equal((await as(adminToken, 'GET', `/api/patients/${p}`)).status, 200);
+        assert.equal((await as(adminToken, 'POST', '/api/auth/location', { locationId: main })).status, 200);
         // Only the user who gave the reason is let in.
         const three = await (async () => { await user('loc.three', [main, other]); const tok = await signIn('loc.three'); await as(tok, 'POST', '/api/auth/location', { locationId: other }); return tok; })();
         assert.equal((await as(three, 'GET', `/api/patients/${p}`)).status, 403);
@@ -831,7 +848,7 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       ok(await call('PATCH', `/api/treatment-sessions/${session.id}`, { status: 'COMPLETED', procedureNotes: 'Journey therapy given' }), 200);
       // 6. Pharmacy: validate and dispense.
       const batch = ok(await call('POST', '/api/pharmacy/stock', { medicineName: 'Journey medicine', form: 'POWDER', quantity: 50, unit: 'g', batchNo: 'JRN-1' }));
-      ok(await call('POST', `/api/prescriptions/${rx.prescription_id}/review`, { decision: 'VALIDATED' }), 200);
+      ok(await call('POST', `/api/prescriptions/${rx.prescription_id}/review`, { decision: 'VALIDATED', selfReason: 'Test: one user' }), 200);
       const line = (rxRow.medicines ?? rxRow.prescription_medicines ?? [])[0];
       ok(await call('POST', `/api/prescriptions/${rx.prescription_id}/dispense`, { items: [{ prescriptionMedicineId: line.row_id, stockId: batch.stock_id, quantity: 6 }] }), 200);
       // 7. Billing: invoice and full payment.
@@ -885,6 +902,39 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal(flags.length, 0);
       const log = (await call('GET', '/api/audit')).body.map(e => e.action);
       assert.ok(log.includes('FLAG_POSSIBLE_DUPLICATE') && log.includes('DISMISS_POSSIBLE_DUPLICATE'));
+    });
+    await t.test('discharge with open items needs a reason and can complete the visit', async () => {
+      const p = (await call('POST', '/api/patients', { name: 'Test Discharge Check' })).body.patient_id;
+      const check = (await call('GET', `/api/patients/${p}/discharge-check`)).body;
+      assert.deepEqual(check.open, ['exam', 'prescription', 'invoiced']);
+      assert.equal(check.visit, null);
+      const at = new Date(Date.now() + 3600e3).toISOString();
+      const appt = (await call('POST', `/api/patients/${p}/appointments`, { appointmentAt: at, durationMinutes: 30, type: 'CONSULTATION', confirmClash: true })).body.appointment_id;
+      assert.equal((await call('PUT', `/api/appointments/${appt}`, { status: 'IN_CONSULTATION' })).status, 200);
+      const invoice = (await call('POST', `/api/patients/${p}/billing`, { items: [{ description: 'Consultation', quantity: 1, unitPrice: 50 }] })).body;
+      const again = (await call('GET', `/api/patients/${p}/discharge-check`)).body;
+      assert.deepEqual(again.open, ['exam', 'prescription', 'paid']);
+      assert.equal(again.visit.appointment_id, appt);
+      const refused = await call('POST', `/api/patients/${p}/discharge`, { conditionAtDischarge: 'Improved', completeVisit: true });
+      assert.equal(refused.status, 409);
+      assert.match(refused.body.error, /not paid/);
+      const signed = await call('POST', `/api/patients/${p}/discharge`, { conditionAtDischarge: 'Improved', skipReason: 'Invoice sent to the insurer', completeVisit: true });
+      assert.equal(signed.status, 201, JSON.stringify(signed.body));
+      assert.equal(signed.body.visitCompleted, true);
+      assert.equal((await pool.query('SELECT status FROM appointments WHERE appointment_id=$1', [appt])).rows[0].status, 'COMPLETED');
+      const entry = (await call('GET', '/api/audit')).body.find(e => e.action === 'CREATE_DISCHARGE' && e.details?.skipReason === 'Invoice sent to the insurer');
+      assert.deepEqual(entry.details.openItems, ['exam', 'prescription', 'paid']);
+      assert.ok(invoice.id);
+    });
+    await t.test('an intake form for an existing patient with no date of birth or phone fills them in', async () => {
+      const sig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      const p = (await call('POST', '/api/patients', { name: 'Test Blank Details' })).body;
+      const r = await call('POST', '/api/intake-forms', { patientId: p.patient_id, answers: { name: 'Test Blank Details', dob: '1980-05-04', phone: '+382 67 404 171', email: 'test.blank@example.com' }, signature: sig });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const after = (await call('GET', `/api/patients/${p.patient_id}`)).body;
+      assert.equal(after.dob.slice(0, 10), '1980-05-04');
+      assert.equal(after.phone, '+382 67 404 171');
+      assert.equal(after.email, 'test.blank@example.com');
     });
     await t.test('the backup log drives Last backup and the overdue policy', async () => {
       const before = (await call('GET', '/api/system/health')).body.backups;

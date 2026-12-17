@@ -157,6 +157,9 @@ export default function DashboardPage() {
   const queue = useFetch<WaitingRx[]>(dispenser ? "/api/pharmacy/queue" : null);
   const money = useFetch<{ summary: InvoiceSummary; invoices: InvoiceRow[] }>(showMoney ? "/api/billing/invoices?status=OPEN" : null);
   const audit = useFetch<AuditEntry[]>(showAudit ? "/api/audit" : null);
+  // Records of patients from another location opened in the last 7 days (an alert for the administrator).
+  const weekAgo = now === null ? null : new Date(now - 7 * 864e5).toISOString().slice(0, 10);
+  const crossOpens = useFetch<AuditEntry[]>(showAudit && weekAgo ? `/api/audit?otherLocation=1&from=${weekAgo}` : null);
   const reviews = useFetch<DueReview[]>(showAppts && can("clinical.read") ? "/api/reviews/due?days=14" : null);
   // Administrators see when the last backup was written (same check as System health).
   const health = useFetch<{ checkedAt: string; backups: { latest: string | null; maxAgeHours?: number; source?: string } | null }>(admin ? "/api/system/health" : null);
@@ -219,7 +222,7 @@ export default function DashboardPage() {
     const g = waiting.groups;
     cards.push(
       <StatCard key="a" label="Waiting now" value={num(waiting, g.waiting.length)}
-        hint={waiting.data ? <Link href="/queue" className="font-semibold text-brand hover:underline">{g.total} today · {g.consulting.length} with doctor · {g.expected.length} expected</Link> : null} />,
+        hint={waiting.data ? <Link href="/queue" className="font-semibold text-brand hover:underline">{g.total} today · {g.done.filter(a => a.status === "COMPLETED").length} seen · {g.consulting.length} with doctor · {g.expected.length} expected</Link> : null} />,
     );
   }
   if (showMoney) {
@@ -244,6 +247,11 @@ export default function DashboardPage() {
     );
   }
   if (showAudit) {
+    if (crossOpens.data?.length) {
+      const people = new Set(crossOpens.data.map(e => `${e.username}|${e.patient_uhid}`)).size;
+      cards.push(<StatCard key="xl" label="Records from another location · 7 days" value={people}
+        hint={<Link href="/audit" className="font-semibold text-brand hover:underline">See who opened what in the Audit log</Link>} />);
+    }
     cards.push(<StatCard key="ev" label="Audit events · last 24h" value={num({ loading: audit.loading || now === null, error: audit.error }, recentAudit.length)} />);
     cards.push(
       <StatCard key="fl" label="Failed logins · last 24h" value={num({ loading: audit.loading || now === null, error: audit.error }, failedLogins)}
@@ -741,7 +749,7 @@ export default function DashboardPage() {
       )}
 
       {showMoney && (
-        <Card title="Open invoices" aside={<Link href="/billing" className="text-sm font-semibold text-brand hover:underline">View all</Link>}>
+        <Card title="Open invoices" aside={<Link href="/billing?view=all" className="text-sm font-semibold text-brand hover:underline">View all</Link>}>
           {daily.data && (() => {
             const t = daily.data.totals;
             const methods = (Object.keys(PAY_METHOD) as PayMethod[]).filter(m => t.byMethod[m].payments || t.byMethod[m].refunds)

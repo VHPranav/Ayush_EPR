@@ -424,8 +424,9 @@ app.put('/api/settings/patient-number', auth, requirePerm('users.manage'), trans
 
 // Records of patients from another location. Patient records are shared, but the clinic chooses (Locations page) whether
 // staff may open the record of a patient registered at another location who was never booked or treated at theirs:
-//   OPEN: yes (default; the Audit log marks it), REASON: after giving a reason (it stays open to them for 12 hours),
-//   RESTRICTED: only Super Administrators and the Medical Director. Guards every /api/patients/:id/... route.
+//   OPEN: yes (default; the Audit log marks it), REASON: after giving a reason (it stays open to them for 12 hours;
+//   Super Administrators too, as a clinic may have only administrators), RESTRICTED: only Super Administrators and the
+//   Medical Director. Guards every /api/patients/:id/... route.
 const CROSS_LOCATION_POLICIES = ['OPEN', 'REASON', 'RESTRICTED'];
 const CROSS_LOCATION_REASONS = ['Continuing care', 'Emergency', 'Administration', 'Other'];
 const CROSS_LOCATION_HOURS = 12;
@@ -463,7 +464,9 @@ app.use(async (req, res, next) => {
     // Sign-in check first; when it answers (401) itself, the request ends here.
     await new Promise((resolve, reject) => { res.once('finish', resolve); auth(req, res, e => (e ? reject(e) : resolve())).catch(reject); });
     if (res.headersSent || !req.auth) return;
-    if (!req.auth.location_id || req.auth.roles.some(r => ALWAYS_CROSS_LOCATION.includes(r))) return next();
+    if (!req.auth.location_id) return next();
+    const privileged = req.auth.roles.some(r => ALWAYS_CROSS_LOCATION.includes(r));
+    if (privileged && policy === 'RESTRICTED') return next();
     const patientId = await resolvePatient(pool, idOrUhid);
     if (!patientId) return next(); // not a patient (e.g. /api/patients/export) or not found: the route answers
     const info = await patientLocationInfo(pool, patientId, req.auth.location_id);
@@ -776,15 +779,15 @@ app.delete('/api/pharmacy/stock/:id', auth, requirePerm('pharmacy.write'), trans
   res.json({ ok: true });
 }));
 
-// Prescriptions waiting to be dispensed, oldest first, with each patient's active allergies for the safety check.
+// Prescriptions waiting to be dispensed, newest first, with each patient's active allergies for the safety check.
 app.get('/api/pharmacy/queue', auth, requirePerm('pharmacy.write'), async (_req, res) => {
   const rx = await pool.query(
     `SELECT r.prescription_id, r.prescription_no, r.prescribed_at, r.notes, p.patient_id, p.name, p.uhid,
             r.review_status, r.review_note, r.reviewed_at, (SELECT display_name FROM users WHERE user_id=r.reviewed_by) AS reviewed_by_name,
-            (SELECT display_name FROM users WHERE user_id=r.prescriber_user) AS prescriber_name,
+            r.prescriber_user, (SELECT display_name FROM users WHERE user_id=r.prescriber_user) AS prescriber_name,
             COALESCE((SELECT json_agg(a.allergen) FROM allergies a WHERE a.patient_id=p.patient_id AND COALESCE(a.status,'ACTIVE')='ACTIVE'), '[]'::json) AS allergies
      FROM prescriptions r JOIN patients p ON p.patient_id=r.patient_id
-     WHERE r.status='ISSUED' ORDER BY r.prescribed_at ASC LIMIT 100`);
+     WHERE r.status='ISSUED' ORDER BY r.prescribed_at DESC LIMIT 100`);
   if (!rx.rows.length) return res.json([]);
   const ids = rx.rows.map(r => r.prescription_id);
   const meds = await pool.query('SELECT * FROM prescription_medicines WHERE prescription_id = ANY($1) ORDER BY sort_order', [ids]);
@@ -1728,15 +1731,58 @@ app.get('/api/patients/:id/discharge', auth, requirePerm('clinical.read'), async
   res.json(rows);
 });
 
+// What is still open before a patient is discharged: exam, prescription, medicines handed over, invoice and payment,
+// and the visit still open in the waiting room (checked in or in consultation), which signing can complete.
+async function dischargeCheck(db, patientId) {
+  const { rows: [r] } = await db.query(
+    `SELECT EXISTS (SELECT 1 FROM clinical_records WHERE patient_id=$1 AND section='INITIAL_EXAM') AS exam,
+            EXISTS (SELECT 1 FROM prescriptions WHERE patient_id=$1 AND status<>'CANCELLED') AS prescription,
+            (SELECT count(*)::int FROM prescriptions p WHERE p.patient_id=$1 AND p.status='ISSUED'
+               AND EXISTS (SELECT 1 FROM prescription_medicines m WHERE m.prescription_id=p.prescription_id)) AS waiting,
+            EXISTS (SELECT 1 FROM billing_accounts WHERE patient_id=$1 AND status<>'VOID') AS invoiced,
+            (SELECT count(*)::int FROM billing_accounts WHERE patient_id=$1 AND status='OPEN') AS unpaid`, [patientId]);
+  const visit = (await db.query(
+    `SELECT appointment_id, appointment_at, status FROM appointments WHERE patient_id=$1 AND status IN ('CHECKED_IN','IN_CONSULTATION')
+      ORDER BY appointment_at DESC LIMIT 1`, [patientId])).rows[0] ?? null;
+  const items = [
+    { key: 'exam', label: 'Initial exam', done: r.exam, detail: r.exam ? 'Recorded' : 'No initial exam' },
+    { key: 'prescription', label: 'Prescription', done: r.prescription, detail: r.prescription ? 'Written' : 'No prescription' },
+    { key: 'dispensed', label: 'Medicines handed over', done: r.waiting === 0, detail: r.waiting ? `${r.waiting} prescription${r.waiting === 1 ? '' : 's'} still at the pharmacy` : 'Nothing waiting at the pharmacy' },
+    { key: 'invoiced', label: 'Invoice', done: r.invoiced, detail: r.invoiced ? 'Invoiced' : 'No invoice' },
+    { key: 'paid', label: 'Paid', done: r.unpaid === 0, detail: r.unpaid ? `${r.unpaid} invoice${r.unpaid === 1 ? '' : 's'} not paid` : 'Nothing owed' },
+  ];
+  return { items, open: items.filter(i => !i.done).map(i => i.key), visit };
+}
+
+app.get('/api/patients/:id/discharge-check', auth, requirePerm('discharge.write'), async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Patient not found' });
+  res.json(await dischargeCheck(pool, req.params.id));
+});
+
+// Signing with something still open (see dischargeCheck) needs skipReason, kept in the audit log. completeVisit: true
+// also completes the visit still open in the waiting room.
 app.post('/api/patients/:id/discharge', auth, requirePerm('discharge.write'), patientLinks(pool, 'encounterId'), transactional(pool, async (req, res, c) => {
   const b = req.body || {};
+  const check = await dischargeCheck(c, req.params.id);
+  const skipReason = typeof b.skipReason === 'string' ? b.skipReason.trim().slice(0, 500) : '';
+  if (check.open.length && skipReason.length < 5) {
+    return res.status(409).json({ error: `Not done yet: ${check.items.filter(i => !i.done).map(i => i.detail.toLowerCase()).join(', ')}. Give the reason to discharge anyway.`, check });
+  }
   b.encounterId = await visitForWrite(c, req.params.id, b.encounterId);
   const r = await c.query(
     `INSERT INTO discharge_summaries(patient_id,encounter_id,author_id,authored_by,admission_summary,diagnoses,procedures_data,medicines,treatment_course,condition_at_discharge,followup_plan,warnings,signed_at) VALUES($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10,$11,now()) RETURNING *`,
     [req.params.id, b.encounterId || null, req.auth.user_id, b.admissionSummary || null, J(b.diagnoses ?? []), J(b.procedures ?? []), J(b.medicines ?? []), b.treatmentCourse || null, b.conditionAtDischarge || null, b.followupPlan || null, b.warnings || null]
   );
-  await audit(req, 'CREATE_DISCHARGE', 'discharge_summaries', r.rows[0].discharge_id, req.params.id);
-  res.status(201).json(r.rows[0]);
+  await audit(req, 'CREATE_DISCHARGE', 'discharge_summaries', r.rows[0].discharge_id, req.params.id,
+    check.open.length ? { openItems: check.open, skipReason } : {});
+  let visitCompleted = false;
+  if (b.completeVisit === true && check.visit) {
+    await c.query("SELECT set_config('ayush.user_id', $1, true), set_config('ayush.change_reason', 'Discharged', true)", [req.auth.user_id]);
+    await c.query("UPDATE appointments SET status='COMPLETED' WHERE appointment_id=$1", [check.visit.appointment_id]);
+    await audit(req, 'UPDATE_APPOINTMENT', 'appointments', check.visit.appointment_id, req.params.id, { status: 'COMPLETED', reason: 'Discharged' });
+    visitCompleted = true;
+  }
+  res.status(201).json({ ...r.rows[0], visitCompleted });
 }));
 
 // Price list for the invoice pick-lists: treatments (consultations included) at their fixed rate, and medicines at their

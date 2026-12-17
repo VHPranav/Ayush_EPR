@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
 import { errMsg, fmtDateTime } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
@@ -7,12 +8,13 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { useRouter } from "next/navigation";
 import type { RxMedicine, StockItem } from "@/lib/types";
+import { suggestedQuantity } from "@/lib/prescription-text";
 import { Button, Card, Empty, Field, Input, PageHead, Pill, Select } from "@/components/ui";
 
 interface QueueItem {
   prescription_id: string; prescription_no: string; prescribed_at: string; notes: string | null;
   patient_id: string; name: string; uhid: string; allergies: string[]; medicines: RxMedicine[];
-  prescriber_name: string | null;
+  prescriber_user: string | null; prescriber_name: string | null;
   /** The pharmacist's review: VALIDATED may be dispensed; QUERIED waits for the prescriber. */
   review_status: "VALIDATED" | "QUERIED" | null; review_note: string | null; reviewed_at: string | null; reviewed_by_name: string | null;
 }
@@ -36,7 +38,10 @@ export default function DispensingPage() {
   const toast = useToast();
   const router = useRouter();
   const { open } = usePatient();
-  const { data: queue, error, reload } = useFetch<QueueItem[]>("/api/pharmacy/queue");
+  const { data: all, error, reload } = useFetch<QueueItem[]>("/api/pharmacy/queue");
+  const [q, setQ] = useState("");
+  const term = q.trim().toLowerCase();
+  const queue = all && (term ? all.filter(x => [x.name, x.uhid, x.prescription_no].some(v => v?.toLowerCase().includes(term))) : all);
   const { data: stock, reload: reloadStock } = useFetch<StockItem[]>("/api/pharmacy/stock");
 
   async function view(q: QueueItem) {
@@ -50,9 +55,16 @@ export default function DispensingPage() {
 
   return (
     <>
-      <PageHead title="Dispensing" subtitle="Prescriptions waiting to be dispensed, oldest first. Review and validate each prescription, select the batches and quantities handed over, then confirm dispensing." />
+      <PageHead title="Dispensing" subtitle="Prescriptions waiting to be dispensed, newest first. Review and validate each prescription, select the batches and quantities handed over, then confirm dispensing." />
+      {all && all.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Find a patient, UHID or prescription no." aria-label="Find a prescription"
+            className="w-full max-w-[360px] rounded-xl border border-line-strong bg-white px-3.5 py-2 text-sm placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand-ring" />
+          <span className="text-sm text-muted">{term ? `${queue?.length ?? 0} of ${all.length}` : `${all.length} waiting`}</span>
+        </div>
+      )}
       {error ? <Card><Empty>Could not load: {error}</Empty></Card> : queue === null ? <Card><Empty>Loading…</Empty></Card> : !queue.length ? (
-        <Card><Empty>Nothing waiting. New prescriptions from doctors appear here.</Empty></Card>
+        <Card><Empty>{term ? "No waiting prescription matches." : "Nothing waiting. New prescriptions from doctors appear here."}</Empty></Card>
       ) : queue.map(q => (
         <Card key={q.prescription_id}>
           <div className="flex flex-wrap items-center gap-2">
@@ -100,17 +112,22 @@ export default function DispensingPage() {
 /** The pharmacist's check before dispensing: confirm each point and validate, or query the prescriber with a note. */
 function ReviewForm({ prescription, onDone, onOpen }: { prescription: QueueItem; onDone: () => void; onOpen: () => void }) {
   const toast = useToast();
+  const { user } = useAuth();
   const [ticked, setTicked] = useState<boolean[]>(() => CHECKS.map(() => false));
   const [note, setNote] = useState("");
+  // The person who wrote the prescription should not check it; with two staff they may, but only with a reason.
+  const own = !!user && prescription.prescriber_user === user.id;
+  const [selfReason, setSelfReason] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function decide(decision: "VALIDATED" | "QUERIED") {
     if (busy) return;
     if (decision === "VALIDATED" && ticked.some(x => !x)) return toast("Confirm every check before validating");
     if (decision === "QUERIED" && !note.trim()) return toast("Write what the prescriber needs to check");
+    if (decision === "VALIDATED" && own && selfReason.trim().length < 5) return toast("You wrote this prescription: give the reason you are validating it yourself");
     setBusy(true);
     try {
-      await api(`/api/prescriptions/${prescription.prescription_id}/review`, { body: { decision, note } });
+      await api(`/api/prescriptions/${prescription.prescription_id}/review`, { body: { decision, note, ...(own && decision === "VALIDATED" ? { selfReason } : {}) } });
       toast(decision === "VALIDATED" ? `${prescription.prescription_no} validated; ready to dispense` : `${prescription.prescription_no} queried with the prescriber`);
       onDone();
     } catch (e) {
@@ -124,6 +141,13 @@ function ReviewForm({ prescription, onDone, onOpen }: { prescription: QueueItem;
       {prescription.review_status === "QUERIED" && (
         <div role="note" className="mt-2 rounded-xl bg-warn-soft px-3.5 py-2.5 text-sm text-ink-2">
           <b>Queried</b> by {prescription.reviewed_by_name ?? "—"} · {fmtDateTime(prescription.reviewed_at)}: {prescription.review_note}
+        </div>
+      )}
+      {own && (
+        <div role="note" className="mt-2 rounded-xl border border-warn bg-warn-soft px-3.5 py-2.5 text-sm text-ink-2">
+          <b>You wrote this prescription.</b> Another person should check and validate it. If nobody else can, give the reason;
+          it is kept with the prescription and in the audit log.
+          <Input className="mt-2" disabled={busy} value={selfReason} maxLength={500} onChange={e => setSelfReason(e.target.value)} placeholder="e.g. Only doctor on duty today" aria-label="Reason for validating your own prescription" />
         </div>
       )}
       <ul className="m-0 mt-3 list-none space-y-2 p-0">
@@ -154,10 +178,21 @@ function DispenseForm({ prescription, stock, onDone }: { prescription: QueueItem
   const toast = useToast();
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [rows, setRows] = useState<Allocation[]>(() => prescription.medicines.map((m, key) => ({ key, medicineId: m.row_id!, stockId: "", quantity: "" })));
   const normalize = (value: string | null | undefined) => (value ?? "").trim().toLowerCase();
   // The prescription stores the formulation key (POWDER), stock may hold its label (Herbal powder): same formulation.
   const formKey = (value: string | null | undefined) => normalize(value).replace(/^herbal\s+/, "").replace(/s$/, "").replace(/[\s-]+/g, "_");
+  const batchesFor = (m: RxMedicine) => (stock ?? [])
+    .filter(s => !s.expired && Number(s.quantity) > 0 && normalize(s.medicine_name) === normalize(m.medicine_name) && (!m.form || formKey(s.form) === formKey(m.form)))
+    .sort((a, b) => (a.expiry_date ?? "9999").localeCompare(b.expiry_date ?? "9999"));
+  // Suggested: the quantity for the whole course (dose × times a day × days) from the batch that expires first and has
+  // enough, else the one that expires first. The pharmacist checks and can change both.
+  const suggest = (m: RxMedicine, key: number): Allocation => {
+    const qty = suggestedQuantity(m);
+    const batches = batchesFor(m);
+    const batch = (qty ? batches.find(s => Number(s.quantity) >= qty) : null) ?? batches[0];
+    return { key, medicineId: m.row_id!, stockId: batch?.stock_id ?? "", quantity: qty ? String(qty) : "" };
+  };
+  const [rows, setRows] = useState<Allocation[]>(() => prescription.medicines.map((m, key) => suggest(m, key)));
   const patch = (key: number, values: Partial<Allocation>) => setRows(all => all.map(r => r.key === key ? { ...r, ...values } : r));
 
   async function save() {
@@ -179,15 +214,18 @@ function DispenseForm({ prescription, stock, onDone }: { prescription: QueueItem
     } finally { setBusy(false); }
   }
 
-  if (!expanded) return <Button variant="primary" onClick={() => setExpanded(true)}>Dispense</Button>;
+  // Suggestions are worked out when the form opens, so the stock list has loaded by then.
+  if (!expanded) return <Button variant="primary" onClick={() => { setRows(prescription.medicines.map((m, key) => suggest(m, key))); setExpanded(true); }}>Dispense</Button>;
   return (
     <div className="w-full rounded-xl border border-line bg-subtle p-4">
       {prescription.medicines.map(m => {
-        const batches = (stock ?? []).filter(s => !s.expired && Number(s.quantity) > 0 && normalize(s.medicine_name) === normalize(m.medicine_name) && (!m.form || formKey(s.form) === formKey(m.form)));
+        const batches = batchesFor(m);
+        const qty = suggestedQuantity(m);
         const allocations = rows.filter(r => r.medicineId === m.row_id);
         return (
           <div key={m.row_id} className="mb-4">
             <b className="text-sm">{m.medicine_name}</b>
+            {qty !== null && <span className="ml-2 text-sm text-muted">Suggested for the course: {qty} ({[m.dose, m.frequency, m.duration && `for ${m.duration}`].filter(Boolean).join(", ")})</span>}
             {allocations.map(r => (
               <div key={r.key} className="grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_140px_auto]">
                 <Field label="Stock batch">

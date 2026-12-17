@@ -14,6 +14,7 @@ import { useToast } from "@/lib/toast";
 import type { InvoiceRow, Patient, Prescription, QueueEntry } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 import { Avatar, Button, Card, Empty, Modal, PageHead, Pill, Select, StatCard, Table, Td } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const titleCase = (v: string) => v.charAt(0).toUpperCase() + v.slice(1).toLowerCase();
 type Lane = "expected" | "waiting" | "consulting";
@@ -89,6 +90,20 @@ export default function QueuePage() {
   const keep = (a: QueueEntry) => !doctor || a.provider_user === doctor;
   const lanes = { expected: groups.expected.filter(keep), waiting: groups.waiting.filter(keep), consulting: groups.consulting.filter(keep) };
   const done = groups.done.filter(keep);
+  // Entries nobody closed: booked over 2 hours ago and never arrived, or with the doctor for over 3 hours.
+  const STALE_LATE = 120, STALE_CONSULT = 180;
+  const staleLate = now === null ? [] : lanes.expected.filter(a => (minutesSince(a.appointment_at, now) ?? 0) > STALE_LATE);
+  const staleConsult = now === null ? [] : lanes.consulting.filter(a => (minutesSince(a.consultation_started_at ?? a.appointment_at, now) ?? 0) > STALE_CONSULT);
+  async function closeStale(list: QueueEntry[], status: "NO_SHOW" | "COMPLETED") {
+    const what = status === "NO_SHOW" ? "as not attended (no-show)" : "as completed";
+    if (!(await askConfirm(`Record ${list.length} visit${list.length === 1 ? "" : "s"} ${what}?\n\n${list.map(a => a.name).join("\n")}`, { title: "Close old entries", confirmLabel: "Record" }))) return;
+    let ok = 0;
+    for (const a of list) {
+      try { await api(`/api/appointments/${a.appointment_id}`, { method: "PUT", body: { status, changeReason: "Closed from the waiting room (old entry)" } }); ok++; } catch (e) { toast(errMsg(e)); }
+    }
+    toast(`${ok} visit${ok === 1 ? "" : "s"} recorded ${what}`);
+    reload();
+  }
 
   async function setStatus(a: QueueEntry, status: string, message: string) {
     setBusy(a.appointment_id);
@@ -105,10 +120,27 @@ export default function QueuePage() {
     }
   }
 
-  /** Calls the patient in; a clinician goes straight to their Doctor page, so the right patient is open. */
+  /** Checks the patient in; more than an hour before the booked time asks first (perhaps the wrong patient or day). */
+  async function checkIn(a: QueueEntry) {
+    const early = new Date(a.appointment_at).getTime() - (now ?? new Date(a.appointment_at).getTime());
+    if (early > 60 * 60_000) {
+      const at = new Date(a.appointment_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+      const ok = await askConfirm(`${a.name} is booked for ${at}, ${Math.round(early / 60_000)} minutes from now. Check in now?`, { title: "Early check-in", confirmLabel: "Check in" });
+      if (!ok) return;
+    }
+    await setStatus(a, "CHECKED_IN", `${a.name} checked in`);
+  }
+
+  /** Calls the patient in; a clinician goes straight to the patient's page, so the right patient is open: the Initial
+   *  exam for a NEW EXAM visit (or any patient with no initial exam yet), otherwise the Doctor page. */
   async function callIn(a: QueueEntry) {
     if (!(await setStatus(a, "IN_CONSULTATION", `${a.name} called in`))) return;
-    if (can("clinical.write")) await openPatient(a.patient_id, "/doctor");
+    if (!can("clinical.write")) return;
+    try {
+      const p = await open(a.patient_id);
+      const noExam = !p.clinicalRecords?.some(r => r.section === "INITIAL_EXAM");
+      router.push((a.type ?? "").toUpperCase() === "NEW EXAM" || noExam ? "/exam" : "/doctor");
+    } catch (e) { toast(errMsg(e)); }
   }
 
   async function complete(a: QueueEntry) {
@@ -123,7 +155,7 @@ export default function QueuePage() {
     if (!canWrite) return null;
     const off = busy === a.appointment_id;
     if (lane === "expected") return <>
-      <Button variant="primary" disabled={off} onClick={() => setStatus(a, "CHECKED_IN", `${a.name} checked in`)}>Check in</Button>
+      <Button variant="primary" disabled={off} onClick={() => checkIn(a)}>Check in</Button>
       <Button disabled={off} onClick={() => window.confirm(`Record ${a.name} as not attended?`) && setStatus(a, "NO_SHOW", "Recorded as no-show")}>No-show</Button>
     </>;
     if (lane === "waiting") return <>
@@ -202,6 +234,17 @@ export default function QueuePage() {
           hint={done.some(a => a.status === "NO_SHOW") ? <span>{done.filter(a => a.status === "NO_SHOW").length} no-show</span> : null} />
       </div>
 
+      {canWrite && (staleLate.length > 0 || staleConsult.length > 0) && (
+        <div role="note" className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-warn bg-warn-soft px-4 py-3 text-sm text-ink-2">
+          <span className="min-w-0 flex-1">
+            <b>Old entries still open:</b>{" "}
+            {[staleLate.length && `${staleLate.length} booked over 2 hours ago and not checked in`, staleConsult.length && `${staleConsult.length} with the doctor for over 3 hours`].filter(Boolean).join(" · ")}.
+            Close them so the counts are right.
+          </span>
+          {staleLate.length > 0 && <Button onClick={() => closeStale(staleLate, "NO_SHOW")}>Mark {staleLate.length} as no-show</Button>}
+          {staleConsult.length > 0 && <Button onClick={() => closeStale(staleConsult, "COMPLETED")}>Complete {staleConsult.length}</Button>}
+        </div>
+      )}
       {error && !data ? <Card><Empty>Could not load the queue: {error}</Empty></Card> : (
         <div className="mb-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
           {lane("expected", "Expected", "Nobody else is expected today.")}

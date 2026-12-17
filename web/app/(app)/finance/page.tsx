@@ -75,7 +75,7 @@ function Daily() {
     <>
       <RefundRequests hideWhenEmpty />
       <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <StatCard label="Received" value={t ? money(t.payments) : "…"} hint={data ? [plural(data.receipts.filter(r => r.kind === "PAYMENT" && r.method !== "DEPOSIT").length, "payment"), t?.deposits?.received ? `incl. ${money(t.deposits.received)} deposits` : ""].filter(Boolean).join(" · ") : ""} />
+        <StatCard label="Received on this day" value={t ? money(t.payments) : "…"} hint={data ? ["Payments taken on the chosen day", plural(data.receipts.filter(r => r.kind === "PAYMENT" && r.method !== "DEPOSIT").length, "payment"), t?.deposits?.received ? `incl. ${money(t.deposits.received)} deposits` : ""].filter(Boolean).join(" · ") : ""} />
         <StatCard label="Paid back" value={t ? money(t.refunds) : "…"} hint={data ? [plural(data.receipts.filter(r => isOut(r.kind)).length, "refund"), t?.deposits?.applied ? `${money(t.deposits.applied)} paid from deposits` : ""].filter(Boolean).join(" · ") : ""} />
         <StatCard label="Net for the day" value={t ? money(t.net) : "…"} hint={t ? `Cash in hand ${money(t.byMethod.CASH.payments - t.byMethod.CASH.refunds)}` : ""} />
       </div>

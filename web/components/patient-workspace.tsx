@@ -7,7 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpenText, CalendarDays, ChevronDown, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
-  NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, TrendingUp, ShieldAlert, HeartPulse, Flower2, ListChecks, type LucideIcon,
+  NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, TrendingUp, ShieldAlert, HeartPulse, Flower2, ListChecks, Tablet, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDateEU } from "@/lib/format";
@@ -149,6 +149,17 @@ function AllergyAlert({ allergies, className = "" }: { allergies: NonNullable<Pa
   );
 }
 
+/** Opens the tablet intake form for the open patient only: no patient list is shown on the tablet. */
+function IntakeButton({ className, wide }: { className: string; wide?: boolean }) {
+  const { patient } = usePatient();
+  if (!patient) return null;
+  return (
+    <Link href={`/intake?patient=${patient.patient_id}`} className={wide ? "block" : ""}>
+      <Button className={className}><Tablet size={15} /> Intake form</Button>
+    </Link>
+  );
+}
+
 function QuickActions({ wide }: { wide?: boolean }) {
   const { can } = useAuth();
   const pathname = usePathname();
@@ -165,6 +176,7 @@ function QuickActions({ wide }: { wide?: boolean }) {
           <Button variant={pathname === "/appointments" ? "primary" : "default"} className={w}><CalendarDays size={15} /> Appointments</Button>
         </Link>
       )}
+      {can("intake.write") && <IntakeButton className={w} wide={wide} />}
     </>
   );
 }

@@ -2,7 +2,9 @@
 // Billing in the clinic's Montenegrin invoice layout. The EPR issues a numbered pre-invoice ("Predračun", PR n/year):
 // it is not registered for fiscalization, so the fiscal invoice is made in the clinic's fiscal software and its
 // number and IKOF / JIKR codes are recorded back on the EPR invoice ("Fiscal codes").
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDate, fmtDateTime, money } from "@/lib/format";
@@ -58,21 +60,34 @@ function pricedAll(rs: Row[], whole: { type: "PCT" | "AMOUNT"; value: number }) 
 }
 const DISCOUNT_REASONS = ["Programme package", "Returning patient", "Staff / family", "Goodwill", "Price match", "Charity / hardship"];
 
+/** Link to every invoice in the clinic (the left menu's Billing); inside a patient the page shows only that patient. */
+const ALL_INVOICES = "/billing?view=all";
+
 export default function BillingPage() {
+  return <Suspense><BillingView /></Suspense>;
+}
+
+// With a patient open, Billing is that patient's billing only: New invoice first, then their invoices. Other patients'
+// invoices never show there; the clinic-wide list is the left menu's Billing (?view=all), or Billing with no patient open.
+function BillingView() {
+  const { patient } = usePatient();
+  const all = useSearchParams().get("view") === "all";
+  if (patient && !all) {
+    return (
+      <>
+        <PageHead title="Billing" subtitle={`Invoices, payments and deposits for ${patient.name}.`} />
+        <Billing />
+        <p className="m-0 mt-2 text-sm text-muted">Looking for another patient&apos;s invoice? <Link href={ALL_INVOICES} className="font-semibold text-brand hover:underline">All invoices in the clinic</Link></p>
+      </>
+    );
+  }
   return (
     <>
-      <PageHead title="Billing" subtitle="Every invoice at a glance. To create an invoice, open a patient first." />
+      <PageHead title="Billing" subtitle="Every invoice in the clinic. To create an invoice, open the patient and go to their Billing tab." />
       <Overview />
-      <PatientSection />
       <InvoiceSettingsCard />
     </>
   );
-}
-
-function PatientSection() {
-  const { patient } = usePatient();
-  if (!patient) return <p className="m-0 mb-3 text-sm text-muted">To create or review one patient&apos;s invoices, find them with the search bar above.</p>;
-  return <Billing />;
 }
 
 /** Invoices across all patients with the headline totals, filterable by status and searchable. */
@@ -102,7 +117,7 @@ function Overview() {
   return (
     <>
       <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {[["Outstanding", sum ? money(sum.open_owed ?? sum.open_total) : "…", sum ? `${sum.open_count} open invoice${sum.open_count === 1 ? "" : "s"}` : ""], ["Invoiced this month", sum ? money(sum.invoiced_month) : "…", "excluding voided"], ["Paid this month", sum ? money(sum.paid_month) : "…", "invoices dated this month"]].map(([label, value, hint]) => (
+        {[["Outstanding", sum ? money(sum.open_owed ?? sum.open_total) : "…", sum ? `${sum.open_count} open invoice${sum.open_count === 1 ? "" : "s"}` : ""], ["Invoiced this month", sum ? money(sum.invoiced_month) : "…", "Invoices dated this month, excluding voided"], ["Invoices paid (dated this month)", sum ? money(sum.paid_month) : "…", "Totals of this month's invoices now fully paid. Money taken: Finance"]].map(([label, value, hint]) => (
           <section key={label} className="rounded-2xl bg-white p-5 shadow-card">
             <div className="text-sm font-medium text-muted">{label}</div>
             <div className="mt-2 text-[28px] font-semibold leading-8 text-ink">{value}</div>
