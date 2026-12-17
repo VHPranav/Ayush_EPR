@@ -37,7 +37,9 @@ interface OutcomeScale extends OutcomeGroup {
   patientList: { patient_id: string; uhid: string; name?: string; baseline: number; latest: number; change: number; baseline_date: string; latest_date: string }[];
 }
 /** A KPI switched on under KPI targets, with its value for the period (null: no data). */
-interface KpiResult { id: string; label: string; unit: string; better: "higher" | "lower"; target: number; actual: number | null; met: boolean | null }
+interface KpiResult { id: string; label: string; unit: string; better: "higher" | "lower"; target: number; actual: number | null; met: boolean | null;
+  /** What the figure was worked out from (e.g. "18 of 22 appointments due"); a small sample is under 5 cases. */
+  basis?: string; sample?: number | null; smallSample?: boolean }
 interface Kpis {
   from: string; to: string; workingDays: number; hoursPerDay: number;
   appointments: { total: number; attended: number; noShow: number; cancelled: number; scheduled: number; attendanceRate: number | null };
@@ -112,8 +114,9 @@ export default function ReportsPage() {
     const ok = printReport(`Reports · ${fmtDate(from)} – ${fmtDate(to)}`, user?.location?.name ?? "", [
       ...(byLocation.data?.locations.length ? [{ heading: "All locations", head: ["Location", ...LOCATION_ROWS.map(r => r.label)],
         rows: byLocation.data.locations.map(l => [l.name, ...LOCATION_ROWS.map(r => r.text(l))]) }] : []),
-      ...(d.kpis?.length ? [{ heading: "KPI targets", head: ["Key figure", "Actual", "Target", "Status"],
-        rows: d.kpis.map(k => [k.label, kpiValue(k, k.actual), `${k.better === "higher" ? "≥" : "≤"} ${kpiValue(k, k.target)}`, k.met === null ? "No data" : k.met ? "Met" : "Not met"]) }] : []),
+      ...(d.kpis?.length ? [{ heading: "KPI targets", head: ["Key figure", "Actual", "Target", "Status", "Based on"],
+        rows: d.kpis.map(k => [k.label, kpiValue(k, k.actual), `${k.better === "higher" ? "≥" : "≤"} ${kpiValue(k, k.target)}`, k.met === null ? "No data" : k.met ? "Met" : "Not met",
+          `${k.basis ?? ""}${k.smallSample ? " (small sample)" : ""}`]) }] : []),
       { heading: "Key figures", head: ["", "Value"], rows: [
         ["Appointments (attended / no-show)", `${d.appointments.total} (${d.appointments.attended} / ${d.appointments.noShow})`],
         ["Appointment attendance", pct(d.appointments.attendanceRate)],
@@ -391,7 +394,10 @@ function KpiTiles({ kpis }: { kpis: KpiResult[] }) {
                 <span className="text-2xl font-semibold text-ink">{kpiValue(k, k.actual)}</span>
                 <span className="text-xs text-muted">target {k.better === "higher" ? "≥" : "≤"} {kpiValue(k, k.target)}</span>
               </div>
-              <div className={`mt-1 flex items-center gap-1.5 text-sm font-semibold ${tone}`}><Icon size={16} aria-hidden /> {label}</div>
+              <div className={`mt-1 flex items-center gap-1.5 text-sm font-semibold ${tone}`}><Icon size={16} aria-hidden /> {label}
+                {k.smallSample && <span title="Fewer than 5 cases: the percentage can change a lot with one more case"><Pill tone="amber">Small sample</Pill></span>}
+              </div>
+              {k.basis && <div className="mt-1 text-xs text-muted">Based on {k.basis}</div>}
             </li>
           );
         })}

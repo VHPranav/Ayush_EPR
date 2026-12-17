@@ -13,6 +13,7 @@ import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { requirePerm } from './permissions.js';
 import { phoneError } from './phone.js';
+import { dobError } from './validation.js';
 import { transactional } from './transaction.js';
 import { visitForWrite } from './chart-safety.js';
 
@@ -70,7 +71,6 @@ const AMOUNT_OF = { smokingAmount: 'smoking', alcoholAmount: 'alcohol', drugsAmo
 
 const MAX_TEXT = 4000;
 const MAX_SIGNATURE_BYTES = 600 * 1024;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
 /** Validates and normalises the submitted answers: trimmed strings, known keys only. */
@@ -84,10 +84,8 @@ export function cleanAnswers(raw) {
     const s = v.trim();
     if (s.length > MAX_TEXT) fail(400, `${en} is too long`);
     if (kind === 'yesno' && s && !YES_NO.includes(s)) fail(400, `${en}: answer Yes or No`);
-    if (kind === 'date' && s) {
-      const d = new Date(s + 'T00:00:00Z');
-      if (!DATE_RE.test(s) || Number.isNaN(d.getTime()) || d > new Date() || d.getUTCFullYear() < 1900) fail(400, `${en}: choose a valid date`);
-    }
+    // A real day (no 31 February), from 1900, not in the future (shared with registration, T-10).
+    if (kind === 'date' && s && dobError(s, en)) fail(400, `${en}: choose a valid date`);
     out[key] = s;
   }
   for (const [amount, toggle] of Object.entries(AMOUNT_OF)) if (out[toggle] !== 'YES') out[amount] = '';

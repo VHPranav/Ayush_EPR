@@ -1,7 +1,7 @@
 import { requirePerm } from './permissions.js';
 import { transactional } from './transaction.js';
 import { phoneError } from './phone.js';
-import { hasText } from './validation.js';
+import { dobError, hasText } from './validation.js';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
@@ -46,7 +46,7 @@ export function registerChartSafety({ app, pool, auth, audit }) {
       return res.status(409).json({ error: 'Patient details changed. Reload and review before correcting.' });
     const b = req.body;
     if (!hasText(b.name)) return res.status(400).json({ error: 'Name is required' });
-    if (b.dob && (!/^\d{4}-\d{2}-\d{2}$/.test(b.dob) || b.dob > new Date().toISOString().slice(0,10))) return res.status(400).json({ error: 'Date of birth must be a valid date in the past or today' });
+    if (b.dob && dobError(b.dob)) return res.status(400).json({ error: dobError(b.dob) });
     for (const key of ['name','dob','sex','phone','email','address']) if (b[key] !== null && typeof b[key] !== 'string') return res.status(400).json({ error: `Invalid ${key}` });
     const phoneProblem = phoneError(b.phone);
     if (phoneProblem) return res.status(400).json({ error: phoneProblem });

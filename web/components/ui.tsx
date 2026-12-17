@@ -1,12 +1,18 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { X } from "lucide-react";
 import { usePatient } from "@/lib/patient";
 
-const control =
-  "w-full rounded-xl border border-line-strong bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted " +
-  "focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand-ring disabled:cursor-not-allowed disabled:bg-subtle disabled:text-muted";
+const controlBase =
+  "w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted " +
+  "focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:bg-subtle disabled:text-muted";
+const control = (invalid?: boolean) =>
+  `${controlBase} ${invalid ? "border-danger focus:border-danger focus:ring-danger-soft" : "border-line-strong focus:border-brand focus:ring-brand-ring"}`;
+/** A field's own error, under it (red). Stays until the field is fixed. */
+export function FieldError({ id, children }: { id?: string; children: ReactNode }) {
+  return <span id={id} className="mt-1 block text-sm text-danger">{children}</span>;
+}
 
 export function PageHead({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
@@ -59,22 +65,31 @@ export function Grid({ cols, children }: { cols: 2 | 3 | 4; children: ReactNode 
   return <div className={`grid grid-cols-1 gap-3 ${c}`}>{children}</div>;
 }
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children, error, errorId }: { label: string; children: ReactNode; error?: string | null; errorId?: string }) {
   return (
     <label className="my-1.5 block">
       <span className="mb-1 block text-sm font-medium text-ink-2">{label}</span>
       {children}
+      {error && <FieldError id={errorId}>{error}</FieldError>}
     </label>
   );
 }
 
-export const Input = ({ className = "", ...p }: InputHTMLAttributes<HTMLInputElement>) => <input className={`${control} ${className}`} {...p} />;
-export const Select = ({ className = "", ...p }: SelectHTMLAttributes<HTMLSelectElement>) => <select className={`${control} ${className}`} {...p} />;
-export const Textarea = ({ className = "", ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea className={`${control} min-h-[88px] ${className}`} {...p} />;
+type Invalid = { invalid?: boolean };
+
+export const Input = ({ className = "", invalid, ...p }: InputHTMLAttributes<HTMLInputElement> & Invalid) => <input className={`${control(invalid)} ${className}`} aria-invalid={invalid || undefined} {...p} />;
+export const Select = ({ className = "", invalid, ...p }: SelectHTMLAttributes<HTMLSelectElement> & Invalid) => <select className={`${control(invalid)} ${className}`} aria-invalid={invalid || undefined} {...p} />;
+export const Textarea = ({ className = "", invalid, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement> & Invalid) => <textarea className={`${control(invalid)} min-h-[88px] ${className}`} aria-invalid={invalid || undefined} {...p} />;
 
 /** Input / Select / Textarea wrapped with a label, bound to a string. */
-export function TextField({ label, value, onChange, ...p }: { label: string; value: string; onChange: (v: string) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value">) {
-  return <Field label={label}><Input value={value} onChange={e => onChange(e.target.value)} {...p} /></Field>;
+/** With `error`, the message shows under the field, which is outlined red and marked invalid for screen readers. */
+export function TextField({ label, value, onChange, error, ...p }: { label: string; value: string; onChange: (v: string) => void; error?: string | null } & Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value">) {
+  const errorId = useId();
+  return (
+    <Field label={label} error={error} errorId={errorId}>
+      <Input value={value} onChange={e => onChange(e.target.value)} invalid={!!error} aria-describedby={error ? errorId : undefined} {...p} />
+    </Field>
+  );
 }
 export function AreaField({ label, value, onChange, ...p }: { label: string; value: string; onChange: (v: string) => void } & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "value">) {
   return <Field label={label}><Textarea value={value} onChange={e => onChange(e.target.value)} {...p} /></Field>;

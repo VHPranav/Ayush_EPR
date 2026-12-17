@@ -3,7 +3,7 @@
 import { PERMISSIONS, requirePerm } from './permissions.js';
 import { transactional } from './transaction.js';
 import { departmentFrom } from './departments.js';
-import { sessionDetails } from './validation.js';
+import { futureSessionError, sessionDetails } from './validation.js';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -288,6 +288,8 @@ export function registerTherapyRooms({ app, pool, auth, audit }) {
     };
     if (!STATUSES.includes(next.status)) return res.status(400).json({ error: 'Invalid session status' });
     if (!DATE.test(next.sessionDate || '')) return res.status(400).json({ error: 'Date is not valid' });
+    const future = futureSessionError(next.sessionDate, next.status);
+    if (future) return res.status(400).json({ error: future });
     const notes = ['preAssessment', 'procedureNotes', 'materials', 'tolerance', 'adverseEvent', 'postAssessment', 'response'];
     const cols = { preAssessment: 'pre_assessment', procedureNotes: 'procedure_notes', materials: 'materials', tolerance: 'tolerance', adverseEvent: 'adverse_event', postAssessment: 'post_assessment', response: 'response' };
     const value = k => (has(k) ? text(b[k]) : cur[cols[k]]);

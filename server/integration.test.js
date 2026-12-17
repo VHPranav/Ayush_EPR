@@ -65,6 +65,27 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
     const a = (await call('POST', '/api/patients', { name: 'Patient A' })).body.patient_id;
     const b = (await call('POST', '/api/patients', { name: 'Patient B' })).body.patient_id;
     assert.ok(a && b);
+    await t.test('registration refuses a date of birth that is not a real past day, and a malformed email (T-10)', async () => {
+      for (const [dob, message] of [['2026-02-31', /does not exist/], ['1899-12-31', /1900 or later/], ['2999-01-01', /future/], ['12.03.1985', /like 1985-03-12/]]) {
+        const r = await call('POST', '/api/patients', { name: 'Test Dob Check', dob });
+        assert.equal(r.status, 400, dob);
+        assert.match(r.body.error, message);
+      }
+      const badEmail = await call('POST', '/api/patients', { name: 'Test Dob Check', email: 'bad@' });
+      assert.equal(badEmail.status, 400);
+      assert.match(badEmail.body.error, /Email/);
+      const ok = await call('POST', '/api/patients', { name: 'Test Dob Check', dob: '1985-03-12', email: 'test@example.com' });
+      assert.equal(ok.status, 201, JSON.stringify(ok.body));
+      // Older records (from before the checks, or imported) are listed for System health, unchanged.
+      const old = (await pool.query(`INSERT INTO patients(name, phone) VALUES('TestOneWord', '+382 123480y29') RETURNING patient_id`)).rows[0].patient_id;
+      const quality = await call('GET', '/api/patients/data-quality');
+      assert.equal(quality.status, 200);
+      const row = quality.body.patients.find(p => p.patient_id === old);
+      assert.ok(row, 'listed');
+      assert.ok(row.problems.some(x => /^Phone/.test(x)) && row.problems.includes('No surname (one-word name)'), JSON.stringify(row));
+      assert.ok(!quality.body.patients.some(p => p.patient_id === ok.body.patient_id), 'a complete record is not listed');
+      assert.equal((await pool.query('SELECT phone FROM patients WHERE patient_id=$1', [old])).rows[0].phone, '+382 123480y29');
+    });
     await t.test("Waflo events and billing",()=>verifyWaflo({pool,base,call,patient:b}));
     await t.test('Waflo webhook settings accept an existing secret and keep it private', async () => {
       const settings = '/api/settings/integration';
@@ -398,6 +419,16 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       // The dispensing queue is newest first.
       const queue = (await call('GET', '/api/pharmacy/queue')).body;
       assert.ok(queue.every((x, i) => !i || queue[i - 1].prescribed_at >= x.prescribed_at));
+      // T-12: a prescription with treatments only has nothing to dispense, so it waits neither at the pharmacy nor on
+      // the prescriber's list; one with a medicine does.
+      const treatOnly = await call('POST', `/api/patients/${rx.body.patient_id}/prescriptions`, { treatments: [{ name: 'Test therapy', frequency: 'Once daily', duration: '3 days' }] });
+      assert.equal(treatOnly.status, 201, JSON.stringify(treatOnly.body));
+      const queueNow = (await call('GET', '/api/pharmacy/queue')).body;
+      assert.ok(!queueNow.some(x => x.prescription_id === treatOnly.body.prescription_id));
+      assert.ok(queueNow.some(x => x.prescription_id === rx.body.prescription_id));
+      const mineNow = (await call('GET', '/api/prescriptions/mine/waiting')).body;
+      assert.ok(!mineNow.some(x => x.prescription_id === treatOnly.body.prescription_id));
+      assert.ok(mineNow.every(x => x.medicines > 0));
       for (const [extra, status] of [
         [{ quantity: 0 }, 400], [{ quantity: 11 }, 409], [{ quantity: 'NaN' }, 400], [{ quantity: 0.0001 }, 400],
         [{ stockId: expired.body.stock_id }, 409], [{ stockId: wrong.body.stock_id }, 400],
@@ -690,7 +721,16 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const session = await call('POST', `/api/patients/${a}/treatment-sessions`, { sessionDate: '2031-03-04', startTime: '10:20', endTime: '10:40', roomId: room, status: 'PLANNED' });
       assert.equal(session.status, 409);
       assert.match(session.body.error, /\(appointment\)/);
-      assert.equal((await call('POST', `/api/patients/${a}/treatment-sessions`, { sessionDate: '2031-03-04', startTime: '12:00', endTime: '13:00', roomId: room, status: 'PLANNED' })).status, 201);
+      const planned = await call('POST', `/api/patients/${a}/treatment-sessions`, { sessionDate: '2031-03-04', startTime: '12:00', endTime: '13:00', roomId: room, status: 'PLANNED' });
+      assert.equal(planned.status, 201);
+      // T-08: a future session can be planned or cancelled, never done or missed ahead of its day.
+      for (const status of ['COMPLETED', 'MISSED']) {
+        const early = await call('PATCH', `/api/treatment-sessions/${planned.body.id}`, { status, procedureNotes: 'Test early' });
+        assert.equal(early.status, 400);
+        assert.match(early.body.error, /future cannot be marked done or missed/);
+      }
+      const doneAhead = await call('POST', `/api/patients/${a}/treatment-sessions`, { sessionDate: '2031-03-05', procedureNotes: 'Test early' });
+      assert.equal(doneAhead.status, 400, 'a session without a status is recorded as done, so not on a future date');
       const during = await book(b, '2031-03-04 12:30', room);
       assert.equal(during.status, 409);
       assert.match(during.body.error, /already booked 12:00–13:00 \(therapy session\)/);
@@ -1008,6 +1048,22 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal(mine.neuro, 2);
       assert.equal(mine.speech, 1);
       assert.deepEqual(rep.neuroRehab, { patients: 1, improved: 1, same: 0, worse: 0 });
+      // T-14: each KPI says what it was worked out from; an administrator (no clinical role) who writes a prescription
+      // is not counted as a clinician.
+      assert.ok(rep.kpis.length && rep.kpis.every(k => typeof k.basis === 'string' && k.basis && 'smallSample' in k), JSON.stringify(rep.kpis));
+      const adminOnly = await call('POST', '/api/users', { username: 'kpi.admin', displayName: 'Test KPI Admin', password: 'Kpi-Admin-Password-1!', roles: ['SUPER_ADMIN'] });
+      assert.equal(adminOnly.status, 201, JSON.stringify(adminOnly.body));
+      const adminId = adminOnly.body.user_id ?? (await call('GET', '/api/users')).body.find(u => u.username === 'kpi.admin').user_id;
+      assert.equal((await call('PUT', `/api/users/${adminId}/locations`, { locationIds: [here] })).status, 200);
+      const adminTok = (await call('POST', '/api/auth/login', { username: 'kpi.admin', password: 'Kpi-Admin-Password-1!' })).body.token;
+      const wrote = await fetch(base + `/api/patients/${a}/prescriptions`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTok}` },
+        body: JSON.stringify({ medicines: [{ name: 'Test KPI tablet', dose: '1 tablet', frequency: 'Once daily' }] }) });
+      assert.equal(wrote.status, 201, await wrote.text());
+      const after = (await call('GET', `/api/reports/kpis?from=${day(7)}&to=${day(0)}`)).body;
+      assert.ok(!after.clinicians.some(c => c.user_id === adminId), 'an administrator is not a clinician');
+      // Leave a single Super Administrator again: the permission smoke suite checks the last one cannot be demoted.
+      await pool.query('DELETE FROM user_roles WHERE user_id=$1', [adminId]);
+      await pool.query('UPDATE users SET active=false WHERE user_id=$1', [adminId]).catch(() => {});
     });
     await t.test('prescribed treatments: sessions counted from frequency and days, booked from the prescription', async () => {
       const rx = await call('POST', `/api/patients/${a}/prescriptions`, { treatments: [

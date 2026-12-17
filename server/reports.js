@@ -95,13 +95,47 @@ function kpiActuals(d, workingDayCount) {
   };
 }
 
+/**
+ * What each KPI was worked out from (T-14), so a figure from very little data can be told apart:
+ * { text: "18 of 22 appointments", n: the count it rests on }.
+ */
+function kpiBasis(d, workingDayCount) {
+  const sum = (rows, k) => rows.reduce((n, r) => n + (Number(r[k]) || 0), 0);
+  const h = v => `${round(v, 1)} h`;
+  const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+  const staffAvailable = rows => rows.reduce((n, r) => n + Math.max(0, workingDayCount - (r.leave_days ?? r.closed_days ?? 0)) * HOURS_PER_DAY, 0);
+  const booked = d.clinicians.filter(c => c.total > 0);
+  const directional = d.outcomes.filter(o => o.higher_is_better !== null);
+  const seen = d.appointments.attended + d.appointments.noShow;
+  const ended = d.programmes.completed + (d.programmes.stopped ?? 0);
+  const given = d.programmes.sessionsDone + d.programmes.sessionsMissed;
+  const onScales = sum(directional, 'patients');
+  return {
+    appointmentAttendance: { text: `${d.appointments.attended} of ${plural(seen, 'appointment')} due`, n: seen },
+    noShowRate: { text: `${d.appointments.noShow} of ${plural(seen, 'appointment')} due`, n: seen },
+    clinicianUtilisation: { text: `${plural(booked.length, 'clinician')} · ${h(sum(booked, 'hours'))} of ${h(sum(booked, 'available'))}`, n: booked.length },
+    therapistUtilisation: { text: `${plural(d.therapists.length, 'therapist')} · ${h(sum(d.therapists, 'hours'))} of ${h(staffAvailable(d.therapists))}`, n: d.therapists.length },
+    roomUtilisation: { text: `${plural(d.rooms.length, 'room')} · ${h(sum(d.rooms, 'hours'))} of ${h(staffAvailable(d.rooms))}`, n: d.rooms.length },
+    programmeCompletion: { text: `${d.programmes.completed} of ${plural(ended, 'ended programme')}`, n: ended },
+    programmeAttendance: { text: `${d.programmes.sessionsDone} of ${plural(given, 'session')} due`, n: given },
+    patientsImproved: { text: `${sum(directional, 'improved')} of ${plural(onScales, 'patient')} with a before and after score`, n: onScales },
+    newPatients: { text: 'patients registered in the period', n: null },
+    revenueReceived: { text: 'payments less refunds', n: null },
+  };
+}
+/** Below this many cases a percentage is marked as a small sample. */
+export const SMALL_SAMPLE = 5;
+
 /** The switched-on KPIs for a report: actual value, target and whether it is met (null when there is no data). */
 function kpiResults(d, settings, workingDayCount) {
   const actual = kpiActuals(d, workingDayCount);
+  const basis = kpiBasis(d, workingDayCount);
   return KPI_CATALOGUE.filter(k => settings.kpis[k.id]?.enabled && settings.kpis[k.id].target !== null).map(k => {
     const target = settings.kpis[k.id].target, value = actual[k.id] ?? null;
+    const b = basis[k.id];
     return { id: k.id, label: k.label, unit: k.unit, better: k.better, target, actual: value,
-      met: value === null ? null : k.better === 'higher' ? value >= target : value <= target };
+      met: value === null ? null : k.better === 'higher' ? value >= target : value <= target,
+      basis: b.text, sample: b.n, smallSample: value !== null && b.n !== null && b.n < SMALL_SAMPLE };
   });
 }
 
@@ -193,7 +227,9 @@ async function buildReport(pool, loc, from, to, settings) {
                 AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.role_id=ur.role_id WHERE ur.user_id=cr.authored_by AND r.name = ANY($4))
              UNION
              SELECT rx.prescriber_user FROM prescriptions rx JOIN patients pt ON pt.patient_id=rx.patient_id
-              WHERE pt.location_id=$1 AND rx.prescriber_user IS NOT NULL AND rx.prescribed_at >= $2::date AND rx.prescribed_at < $3::date + 1)
+              WHERE pt.location_id=$1 AND rx.prescriber_user IS NOT NULL AND rx.prescribed_at >= $2::date AND rx.prescribed_at < $3::date + 1
+                -- T-14: a prescription alone counts only for clinical roles (an administrator who wrote one is not a clinician).
+                AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.role_id=ur.role_id WHERE ur.user_id=rx.prescriber_user AND r.name = ANY($4)))
          SELECT u.user_id, u.display_name AS name,
                 a.total, a.attended, a.no_show, a.cancelled, a.scheduled, a.hours,
                 c.assessments, c.exams, c.ayurveda, c.plans, rx.prescriptions,

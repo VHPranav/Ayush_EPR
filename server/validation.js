@@ -31,6 +31,35 @@ export const requiredText = (...fields) => (req, res, next) => {
 };
 
 // Treatment session kinds and the fields each kind records in treatment_sessions.details.
+// Today's date at the clinic (YYYY-MM-DD). The server runs in UTC; the clinic is in Montenegro.
+export const clinicToday = (now = new Date()) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: process.env.CLINIC_TZ || 'Europe/Podgorica', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+
+// Date of birth (T-10): YYYY-MM-DD, a real calendar day (no 31 February), from 1900, not after today at the clinic.
+// Returns an error message, or null when empty or valid.
+export function dobError(value, label = 'Date of birth') {
+  if (value === undefined || value === null || value === '') return null;
+  const s = String(value);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return `${label}: use a date like 1985-03-12`;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  if (d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return `${label}: this date does not exist`;
+  if (+m[1] < 1900) return `${label}: the year must be 1900 or later`;
+  if (s > clinicToday()) return `${label}: cannot be in the future`;
+  return null;
+}
+
+export const emailError = value =>
+  value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value).trim()) ? 'Email: enter an address like name@example.com' : null;
+
+// A session dated after today cannot be done or missed yet (T-08): it can only be planned or cancelled.
+export function futureSessionError(sessionDate, status) {
+  if (!['COMPLETED', 'MISSED'].includes(status) || !sessionDate) return null;
+  return String(sessionDate).slice(0, 10) > clinicToday()
+    ? 'A session dated in the future cannot be marked done or missed. Record it on the day.'
+    : null;
+}
+
 export const SESSION_TYPES = ['PANCHAKARMA', 'YOGA', 'PHYSIOTHERAPY', 'SPEECH_THERAPY', 'NEURO_REHAB', 'OTHER'];
 export const SESSION_DETAIL_FIELDS = {
   YOGA: ['asanas', 'pranayama', 'meditation', 'modifications', 'homePractice'],

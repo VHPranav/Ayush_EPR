@@ -9,6 +9,8 @@ import { useFetch } from "@/lib/use-fetch";
 import { useRouter } from "next/navigation";
 import type { RxMedicine, StockItem } from "@/lib/types";
 import { suggestedQuantity } from "@/lib/prescription-text";
+import { useNow } from "@/lib/queue";
+import { RxAgePill } from "@/components/rx-age";
 import { Button, Card, Empty, Field, Input, PageHead, Pill, Select } from "@/components/ui";
 
 interface QueueItem {
@@ -43,6 +45,10 @@ export default function DispensingPage() {
   const term = q.trim().toLowerCase();
   const queue = all && (term ? all.filter(x => [x.name, x.uhid, x.prescription_no].some(v => v?.toLowerCase().includes(term))) : all);
   const { data: stock, reload: reloadStock } = useFetch<StockItem[]>("/api/pharmacy/stock");
+  const now = useNow(60_000);
+  // T-12: another waiting prescription for the same patient written within 2 hours may be a duplicate.
+  const nearby = (x: QueueItem) => (all ?? []).filter(o => o.prescription_id !== x.prescription_id && o.patient_id === x.patient_id
+    && Math.abs(new Date(o.prescribed_at).getTime() - new Date(x.prescribed_at).getTime()) <= 2 * 3_600_000);
 
   async function view(q: QueueItem) {
     try {
@@ -70,8 +76,22 @@ export default function DispensingPage() {
           <div className="flex flex-wrap items-center gap-2">
             <b className="text-base">{q.name}</b><Pill>{q.uhid}</Pill>
             <span className="text-sm text-muted">{q.prescription_no} · {fmtDateTime(q.prescribed_at)}{q.prescriber_name ? ` · ${q.prescriber_name}` : ""}</span>
-            <span className="ml-auto">{q.review_status === "VALIDATED" ? <Pill tone="green">Validated</Pill> : q.review_status === "QUERIED" ? <Pill tone="amber">Queried</Pill> : <Pill tone="gray">Awaiting review</Pill>}</span>
+            <span className="ml-auto flex gap-1.5"><RxAgePill prescribedAt={q.prescribed_at} now={now} />{q.review_status === "VALIDATED" ? <Pill tone="green">Validated</Pill> : q.review_status === "QUERIED" ? <Pill tone="amber">Queried</Pill> : <Pill tone="gray">Awaiting review</Pill>}</span>
           </div>
+          {(() => {
+            const near = nearby(q);
+            if (!near.length) return null;
+            const when = (o: QueueItem) => {
+              const mins = Math.round(Math.abs(new Date(o.prescribed_at).getTime() - new Date(q.prescribed_at).getTime()) / 60_000);
+              return mins < 1 ? "same time" : `${mins} min ${new Date(o.prescribed_at) < new Date(q.prescribed_at) ? "earlier" : "later"}`;
+            };
+            return (
+              <div className="mt-3 rounded-xl border border-warn bg-warn-soft px-3.5 py-2.5 text-sm text-ink">
+                <b>Possible duplicate:</b> {near.length === 1 ? "another prescription" : `${near.length} other prescriptions`} for this patient written within 2 hours:{" "}
+                {near.map(o => `${o.prescription_no} (${when(o)}${o.prescriber_name ? `, ${o.prescriber_name}` : ""})`).join("; ")}. Check with the prescriber before dispensing more than one.
+              </div>
+            );
+          })()}
           {q.allergies.length > 0 && (
             <div role="alert" className="mt-3 rounded-xl bg-danger-soft px-3.5 py-2.5 text-sm text-danger"><b>Allergies:</b> {[...new Set(q.allergies)].join(", ")}</div>
           )}

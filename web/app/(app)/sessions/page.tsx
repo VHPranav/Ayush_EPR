@@ -44,9 +44,19 @@ function Sessions() {
   const [programmesNonce, setProgrammesNonce] = useState(0);
   const formRef = useRef<HTMLDivElement | null>(null);
   const set = (k: keyof typeof blank) => (v: string) => setF(s => ({ ...s, [k]: v }));
+  // Today (local date), read once mounted. A session after today can only be planned or cancelled, not done or missed.
+  const [today, setToday] = useState("");
+  const isFuture = (day: string) => !!today && !!day && day.slice(0, 10) > today;
+  const futureForm = isFuture(f.sessionDate);
+  // Moving the date into the future turns "Completed" into "Planned".
+  const setDate = (v: string) => setF(s => ({ ...s, sessionDate: v, status: isFuture(v) && s.status === "COMPLETED" ? "PLANNED" : s.status }));
   // Today's date is filled in once mounted (wall-clock time can't be read during prerender); it can still be changed.
   useEffect(() => {
-    const t = setTimeout(() => setF(s => s.sessionDate ? s : { ...s, sessionDate: new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10) }), 0);
+    const t = setTimeout(() => {
+      const day = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+      setToday(day);
+      setF(s => s.sessionDate ? s : { ...s, sessionDate: day });
+    }, 0);
     return () => clearTimeout(t);
   }, []);
   const prescribed = (patient!.prescriptions ?? []).filter(rx => rx.status !== "CANCELLED").flatMap(rx => (rx.treatments ?? []).map(t => ({ ...t, rx: rx.prescription_no })));
@@ -66,7 +76,7 @@ function Sessions() {
     setEditing(x);
     setF({
       ...blank, prescriptionTreatmentId: x.prescription_treatment_id ?? "", sessionDate: x.session_date.slice(0, 10), startTime: x.start_time?.slice(0, 5) ?? "", endTime: x.end_time?.slice(0, 5) ?? "",
-      status: "COMPLETED", roomId: x.room_id ?? "", therapistId: x.therapist_id ?? "", preAssessment: x.pre_assessment ?? "", procedureNotes: x.procedure_notes ?? "",
+      status: isFuture(x.session_date) ? "PLANNED" : "COMPLETED", roomId: x.room_id ?? "", therapistId: x.therapist_id ?? "", preAssessment: x.pre_assessment ?? "", procedureNotes: x.procedure_notes ?? "",
       materials: x.materials ?? "", tolerance: x.tolerance ?? "", adverseEvent: x.adverse_event ?? "", response: x.response ?? "", postAssessment: x.post_assessment ?? "",
       sessionType: x.session_type ?? guessSessionType(categoryOf(x.treatment_name), roles),
     });
@@ -109,6 +119,7 @@ function Sessions() {
   }
 
   async function save() {
+    if (futureForm && f.status === "COMPLETED") return toast("A session dated in the future cannot be recorded as done. Book it as planned.");
     if (f.status === "COMPLETED" && !f.procedureNotes.trim()) return toast("Describe the procedure that was done");
     if (f.startTime && f.endTime && f.endTime <= f.startTime) return toast("The end time must be after the start time");
     if ((f.roomId || f.therapistId) && f.status !== "CANCELLED" && (!f.startTime || !f.endTime)) return toast("Give a start and end time to book a room or therapist");
@@ -168,8 +179,13 @@ function Sessions() {
               {x.practitioner_name && x.status !== "PLANNED" && <span className="text-sm text-muted">· Recorded by {x.practitioner_name}</span>}
               {canWrite && x.status === "PLANNED" && (
                 <span className="ml-auto flex gap-1.5">
-                  <Button onClick={() => startRecording(x)}>Record as done</Button>
-                  <Button onClick={() => markMissed(x)}>Missed</Button>
+                  {isFuture(x.session_date) ? <>
+                    <span className="self-center text-sm text-muted">Upcoming</span>
+                    <Button onClick={() => startRecording(x)}>Change</Button>
+                  </> : <>
+                    <Button onClick={() => startRecording(x)}>Record as done</Button>
+                    <Button onClick={() => markMissed(x)}>Missed</Button>
+                  </>}
                   <Button variant="danger" onClick={() => cancelPlanned(x)}>Cancel</Button>
                 </span>
               )}
@@ -185,7 +201,7 @@ function Sessions() {
 
       {canWrite && (
         <div ref={formRef} className="scroll-mt-4">
-        <Card title={editing ? `Record the planned session of ${fmtDate(editing.session_date)}` : "Record or book a session"} aside={editing ? <Button onClick={stopEditing}>Back to a new session</Button> : undefined}>
+        <Card title={editing ? `${isFuture(editing.session_date) ? "Change" : "Record"} the planned session of ${fmtDate(editing.session_date)}` : "Record or book a session"} aside={editing ? <Button onClick={stopEditing}>Back to a new session</Button> : undefined}>
           {prescribed.length > 0 && !editing && (
             <Field label="Prescribed treatment (optional)">
               <Select aria-label="Prescribed treatment" value={f.prescriptionTreatmentId} onChange={e => set("prescriptionTreatmentId")(e.target.value)}>
@@ -195,11 +211,12 @@ function Sessions() {
             </Field>
           )}
           <Grid cols={4}>
-            <TextField label="Date" type="date" value={f.sessionDate} onChange={set("sessionDate")} />
+            <TextField label="Date" type="date" value={f.sessionDate} onChange={setDate} />
             <TextField label="Start time" type="time" value={f.startTime} onChange={set("startTime")} />
             <TextField label="End time" type="time" value={f.endTime} onChange={set("endTime")} />
-            <SelectField label="Status" value={f.status} onChange={set("status")} options={editing ? ["COMPLETED", "PLANNED"] : ["COMPLETED", "PLANNED", "CANCELLED"]} />
+            <SelectField label="Status" value={f.status} onChange={set("status")} options={futureForm ? (editing ? ["PLANNED"] : ["PLANNED", "CANCELLED"]) : editing ? ["COMPLETED", "PLANNED"] : ["COMPLETED", "PLANNED", "CANCELLED"]} />
           </Grid>
+          {futureForm && <p className="m-0 mb-2 text-sm text-muted">This date is in the future: the session can only be booked. Record it as done on the day.</p>}
           <Grid cols={3}>
             <Field label="Session type">
               <Select aria-label="Session type" value={sessionType} onChange={e => { setTypeTouched(true); set("sessionType")(e.target.value); }}>
@@ -309,7 +326,7 @@ function PrescribedCard({ patientId, canWrite, therapists, rooms, typeFor, nonce
 
   const toSchedule = (lines ?? []).filter(l => l.remaining === null || l.remaining > 0).length;
   return (
-    <Card title="Prescribed treatments" aside={lines ? <Pill tone={toSchedule ? "amber" : "gray"}>{toSchedule ? `${toSchedule} to schedule` : "All booked"}</Pill> : undefined}>
+    <Card title="Prescribed treatments" aside={lines ? <Pill tone={toSchedule ? "amber" : "gray"}>{toSchedule ? `${toSchedule} to schedule` : "Nothing left to schedule"}</Pill> : undefined}>
       {!lines ? <p className="m-0 text-sm text-muted">Loading…</p> : (
         <ul className="m-0 list-none divide-y divide-line p-0 text-sm">
           {lines.map(l => (
@@ -320,11 +337,11 @@ function PrescribedCard({ patientId, canWrite, therapists, rooms, typeFor, nonce
                 <span className="text-xs text-muted">{l.prescription_no}{l.prescriber_name ? ` · ${l.prescriber_name}` : ""} · {fmtDate(l.prescribed_at)}</span>
                 <span className="ml-auto flex items-center gap-2">
                   <span className="text-xs text-muted">
-                    {l.prescribed !== null ? `${l.prescribed} prescribed · ` : ""}{l.planned} booked · {l.done} done{l.missed ? ` · ${l.missed} missed` : ""}
+                    {l.prescribed !== null ? `${l.prescribed} prescribed · ` : ""}{l.planned} upcoming · {l.done} done{l.missed ? ` · ${l.missed} missed` : ""}
                   </span>
                   {l.remaining === null
                     ? <Pill tone="gray">As required</Pill>
-                    : l.remaining > 0 ? <Pill tone="amber">{l.remaining} to schedule</Pill> : <Pill>All booked</Pill>}
+                    : l.remaining > 0 ? <Pill tone="amber">{l.remaining} to schedule</Pill> : <Pill>Nothing left to schedule</Pill>}
                   {canWrite && (l.remaining === null || l.remaining > 0) && open !== l.row_id && <Button onClick={() => start(l)}>Book sessions</Button>}
                 </span>
               </div>

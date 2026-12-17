@@ -1,6 +1,6 @@
 /** Plain-language names for audit action codes (the code itself is kept in the CSV export). */
 export const AUDIT_ACTIONS: Record<string, string> = {
-  VIEW_PATIENT: "Opened patient chart", VIEW_PATIENT_MODULE: "Viewed patient module",
+  VIEW_PATIENT: "Opened patient chart", VIEW_PATIENT_MODULE: "Viewed patient module", VIEW_DATA_QUALITY: "Viewed patient details to check",
   VIEW_CORRECTIONS: "Viewed correction history", VIEW_ENCOUNTERS: "Viewed visits",
   CORRECT_CHART: "Corrected chart", AMEND_CLINICAL_RECORD: "Signed record amendment",
   START_VISIT: "Started visit", CLOSE_VISIT: "Closed visit", CANCEL_PRESCRIPTION: "Cancelled prescription",

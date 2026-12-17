@@ -13,6 +13,7 @@ import { roleLabel } from "@/lib/roles";
 import { useToast } from "@/lib/toast";
 import type { DuplicateFlag, RefundRequest } from "@/lib/types";
 import { dismissDuplicate, mergeHref } from "@/components/duplicate-alert";
+import { RX_AGE_WARN_DAYS, RxAgePill, rxAgeDays } from "@/components/rx-age";
 import type { AuditEntry, ActiveAlert, DailyReceipts, PayMethod, DueReview, FollowUp, InvoiceRow, InvoiceSummary, PatientSummary, ScheduledSession, StockItem } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 import { useQueue } from "@/lib/queue";
@@ -81,10 +82,10 @@ interface OngoingProgramme {
 }
 const DECISION: Record<string, string> = { CONTINUE: "continue", MODIFY: "modified", STOP: "stopped" };
 
-/** A prescription waiting at the pharmacy (GET /api/pharmacy/queue, oldest first). */
+/** A prescription waiting at the pharmacy (GET /api/pharmacy/queue, newest first). */
 interface WaitingRx {
   prescription_id: string; prescription_no: string; prescribed_at: string; patient_id: string; name: string; uhid: string;
-  prescriber_name: string | null; allergies: string[]; medicines: unknown[];
+  prescriber_user: string | null; prescriber_name: string | null; allergies: string[]; medicines: unknown[];
   review_status: "VALIDATED" | "QUERIED" | null; review_note: string | null;
 }
 /** One of the signed-in doctor's prescriptions not yet dispensed (GET /api/prescriptions/mine/waiting). */
@@ -169,7 +170,8 @@ export default function DashboardPage() {
   // Money received today at this location (the Finance page's daily receipts).
   const daily = useFetch<DailyReceipts>(showMoney && today ? `/api/finance/daily?date=${today}` : null);
   const todaySessions = useFetch<ScheduledSession[]>(showAppts && today ? `/api/therapy-schedule?date=${today}` : null);
-  const mine = useFetch<MyWaitingRx[]>(can("prescriptions.write") ? "/api/prescriptions/mine/waiting" : null);
+  // T-12: whoever also dispenses sees one list (their own prescriptions marked "Yours"), not two of the same prescriptions.
+  const mine = useFetch<MyWaitingRx[]>(can("prescriptions.write") && !dispenser ? "/api/prescriptions/mine/waiting" : null);
   const myActivity = useFetch<MyActivity[]>(can("patients.view") ? "/api/activity/mine" : null);
   const [activity, setActivity] = useState<ActivityKind>("all");
   const [onlyMine, setOnlyMine] = useState(false);
@@ -509,13 +511,16 @@ export default function DashboardPage() {
     </Card>
   );
 
-  // Prescriptions waiting at the pharmacy, oldest first, for whoever dispenses (the Dispensing page's list).
+  // Prescriptions waiting at the pharmacy for whoever dispenses (the Dispensing page's list): the user's own prescriptions
+  // the pharmacist queried come first, then newest first. Own prescriptions are marked "Yours".
+  const isMine = (r: WaitingRx) => !!user && r.prescriber_user === user.id;
+  const rxRows = [...(queue.data ?? [])].sort((a, b) => Number(isMine(b) && b.review_status === "QUERIED") - Number(isMine(a) && a.review_status === "QUERIED"));
   const rxPanel = dispenser && (
     <Card title={`Prescriptions awaiting dispensing${queue.data ? ` · ${queue.data.length}` : ""}`} bodyClass="p-0"
       aside={<Link href="/dispensing" className="text-sm font-semibold text-brand hover:underline">Open dispensing</Link>}>
       {queue.error ? <Empty>Could not load: {queue.error}</Empty> : queue.loading || !queue.data ? <Empty>Loading…</Empty> : queue.data.length ? (
         <ul className="m-0 list-none divide-y divide-line p-0">
-          {queue.data.slice(0, 10).map(r => {
+          {rxRows.slice(0, 10).map(r => {
             const review = r.review_status ? REVIEW[r.review_status] : { label: "Not reviewed", tone: "gray" as const };
             return (
               <li key={r.prescription_id}>
@@ -525,11 +530,13 @@ export default function DashboardPage() {
                     <div className="truncate text-sm font-semibold text-ink">{r.name} <span className="font-normal text-muted">{r.uhid}</span></div>
                     <div className="truncate text-xs text-muted">
                       {[r.prescription_no, r.prescriber_name, r.medicines.length ? `${r.medicines.length} medicine${r.medicines.length === 1 ? "" : "s"}` : null,
-                        now === null ? null : `waiting ${waited(r.prescribed_at, now)}`,
+                        now === null || rxAgeDays(r.prescribed_at, now) >= RX_AGE_WARN_DAYS ? null : `waiting ${waited(r.prescribed_at, now)}`,
                         r.review_status === "QUERIED" && r.review_note ? `query: ${r.review_note}` : null].filter(Boolean).join(" · ")}
                     </div>
                   </div>
                   <span className="flex shrink-0 gap-1.5">
+                    <RxAgePill prescribedAt={r.prescribed_at} now={now} />
+                    {isMine(r) && <Pill tone="sky">Yours</Pill>}
                     {r.allergies.length > 0 && <span title={r.allergies.join(", ")}><Pill tone="red">Allergies</Pill></span>}
                     <Pill tone={review.tone}>{review.label}</Pill>
                   </span>
@@ -537,7 +544,7 @@ export default function DashboardPage() {
               </li>
             );
           })}
-          {queue.data.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {queue.data.length - 10} more</li>}
+          {queue.data.length > 10 && <li><Link href="/dispensing" className="block px-5 py-2.5 text-sm font-semibold text-brand hover:bg-subtle">and {queue.data.length - 10} more: open Dispensing</Link></li>}
         </ul>
       ) : <Empty>No prescriptions waiting. Everything has been dispensed.</Empty>}
     </Card>
@@ -560,11 +567,14 @@ export default function DashboardPage() {
                   <div className="truncate text-sm font-semibold text-ink">{r.name} <span className="font-normal text-muted">{r.uhid}</span></div>
                   <div className="truncate text-xs text-muted">
                     {[r.prescription_no, r.medicines ? `${r.medicines} medicine${r.medicines === 1 ? "" : "s"}` : null,
-                      now === null ? null : `waiting ${waited(r.prescribed_at, now)}`,
+                      now === null || rxAgeDays(r.prescribed_at, now) >= RX_AGE_WARN_DAYS ? null : `waiting ${waited(r.prescribed_at, now)}`,
                       r.review_status === "QUERIED" ? `query${r.reviewed_by_name ? ` from ${r.reviewed_by_name}` : ""}: ${r.review_note || "no note"}` : null].filter(Boolean).join(" · ")}
                   </div>
                 </div>
-                <Pill tone={review.tone}>{review.label}</Pill>
+                <span className="flex shrink-0 gap-1.5">
+                  <RxAgePill prescribedAt={r.prescribed_at} now={now} />
+                  <Pill tone={review.tone}>{review.label}</Pill>
+                </span>
               </button>
             </li>
           );

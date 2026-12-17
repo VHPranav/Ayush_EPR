@@ -2,10 +2,12 @@
 // System health for administrators: is the server, database, document storage and backup in order, and what has gone
 // wrong recently (unexpected API failures and errors in staff browsers).
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { usePatient } from "@/lib/patient";
 import { Download } from "lucide-react";
 import { api, postForFile } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { fmtDateTime } from "@/lib/format";
+import { errMsg, fmtDateTime } from "@/lib/format";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { AreaField, Button, Card, Empty, Field, Input, Modal, PageHead, Pill, Select, StatCard, Table, Td, TextField } from "@/components/ui";
@@ -75,6 +77,7 @@ function HealthView({ h }: { h: Health }) {
         </Card>
         <ErrorsCard errors={h.errors.recent} />
       </div>
+      <DataQualityCard />
     </>
   );
 }
@@ -230,6 +233,44 @@ function ErrorsCard({ errors }: { errors: SystemError[] }) {
             </tr>
           ))}
         </Table>
+      )}
+    </Card>
+  );
+}
+
+interface QualityRow { patient_id: string; uhid: string; name: string; problems: string[] }
+
+/**
+ * Patients whose details need checking (T-10): a phone or date of birth the EPR would no longer accept, a one-word
+ * name, or neither date of birth nor phone. Read-only: open the patient and correct the details there.
+ */
+function DataQualityCard() {
+  const { data, error } = useFetch<{ checked: number; count: number; patients: QualityRow[] }>("/api/patients/data-quality");
+  const { open } = usePatient();
+  const router = useRouter();
+  const toast = useToast();
+  const [showAll, setShowAll] = useState(false);
+  const go = async (id: string) => {
+    try { await open(id); router.push("/record-management"); } catch (e) { toast(errMsg(e)); }
+  };
+  const rows = data ? (showAll ? data.patients : data.patients.slice(0, 15)) : [];
+  return (
+    <Card title="Patient details to check" aside={data ? <Pill tone={data.count ? "amber" : "green"}>{data.count ? `${data.count} of ${data.checked}` : "All clear"}</Pill> : null}>
+      {error ? <Empty>{error}</Empty> : !data ? <Empty>Loading…</Empty> : !data.count ? <Empty>Every patient has a valid phone and date of birth, and a first and last name.</Empty> : (
+        <>
+          <p className="m-0 mb-2 text-sm text-muted">Records saved before the current checks, or imported. Nothing is changed here: open the patient and correct the details under Visits &amp; corrections.</p>
+          <Table head={["Patient", "What to check", ""]}>
+            {rows.map(r => (
+              <tr key={r.patient_id}>
+                <Td><b className="text-ink">{r.name}</b> <span className="text-muted">{r.uhid}</span></Td>
+                <Td>{r.problems.join(" · ")}</Td>
+                <Td><Button onClick={() => go(r.patient_id)}>Open</Button></Td>
+              </tr>
+            ))}
+          </Table>
+          {data.patients.length > 15 && <Button className="mt-2" onClick={() => setShowAll(v => !v)}>{showAll ? "Show fewer" : `Show all ${data.patients.length}`}</Button>}
+          {data.count > data.patients.length && <p className="m-0 mt-2 text-xs text-muted">The first {data.patients.length} are listed.</p>}
+        </>
       )}
     </Card>
   );

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpenText, CalendarDays, ChevronDown, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
+  BookOpenText, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
   NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, TrendingUp, ShieldAlert, HeartPulse, Flower2, ListChecks, Tablet, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -75,16 +75,37 @@ export function PatientTabs({ onAdd }: { onAdd: () => void }) {
 
   // Keep the active tab in view when it changes (e.g. opened from the list while many tabs are open).
   const strip = useRef<HTMLDivElement>(null);
+  // J-10: arrows when the tabs do not fit, and a list of every open patient.
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const [listOpen, setListOpen] = useState(false);
+  const measure = () => {
+    const el = strip.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2, right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setEdges(e => (e.left === left && e.right === right ? e : { left, right }));
+  };
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [tabs.length]);
+  const nudge = (dir: 1 | -1) => strip.current?.scrollBy({ left: dir * Math.max(160, (strip.current?.clientWidth ?? 0) * 0.7), behavior: "smooth" });
   useEffect(() => {
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
   }, [patient?.patient_id, tabs.length]);
 
   if (!tabs.length) return null;
+  const arrow = "shrink-0 rounded-lg p-1 text-muted hover:bg-hover hover:text-ink";
   return (
-    <div className="flex min-w-0 items-center gap-1">
-    {/* Scrolls sideways when the tabs don't fit: the scrollbar, a trackpad, or the mouse wheel over the tabs. */}
+    <div className="relative flex min-w-0 items-center gap-1">
+    {edges.left && <button type="button" onClick={() => nudge(-1)} aria-label="Show earlier patient tabs" title="Earlier tabs" className={arrow}><ChevronLeft size={18} /></button>}
+    {/* Scrolls sideways when the tabs don't fit: the arrows, the scrollbar, a trackpad, or the mouse wheel over the tabs. */}
     <div
       ref={strip}
+      onScroll={measure}
       onWheel={e => { const el = e.currentTarget; if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollLeft += e.deltaY; }}
       className="flex min-w-0 items-center gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]"
       role="tablist"
@@ -92,16 +113,25 @@ export function PatientTabs({ onAdd }: { onAdd: () => void }) {
     >
       {tabs.map(t => {
         const active = t.patient_id === patient?.patient_id;
+        // J-10: number, age and sex under the name, and a red dot for allergies, so look-alike names are told apart.
+        const age = ageOf(t.dob);
+        const allergens = [...new Set((t.allergies ?? []).map(a => a.allergen))];
+        const facts = [t.uhid, age !== null ? `${age} y` : null, t.sex ? t.sex.charAt(0).toUpperCase() : null].filter(Boolean).join(" · ");
+        const tip = [t.name, facts, allergens.length ? `Allergies: ${allergens.join(", ")}` : null].filter(Boolean).join("\n");
         return (
           <div
             key={t.patient_id}
             className={`group flex shrink-0 items-center gap-2 rounded-xl border pl-2 pr-1 text-left transition-colors ${active ? "border-line bg-white shadow-card" : "border-transparent bg-transparent hover:bg-hover"}`}
           >
-            <button type="button" role="tab" aria-selected={active} disabled={switching} onClick={() => show(t.patient_id)} className="flex min-w-0 items-center gap-2 py-1.5">
+            <button type="button" role="tab" aria-selected={active} disabled={switching} onClick={() => show(t.patient_id)} title={tip}
+              aria-label={`${t.name}, ${facts}${allergens.length ? ", has allergies" : ""}`} className="flex min-w-0 items-center gap-2 py-1.5">
               <Avatar name={t.name} size={24} />
               <span className="min-w-0">
-                <span className={`block max-w-[150px] truncate text-sm leading-tight ${active ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>{t.name}</span>
-                <span className="block text-[11px] leading-tight text-muted">{t.uhid}</span>
+                <span className="flex items-center gap-1.5">
+                  <span className={`block max-w-[170px] truncate text-sm leading-tight ${active ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>{t.name}</span>
+                  {allergens.length > 0 && <span aria-hidden className="size-2 shrink-0 rounded-full bg-danger" />}
+                </span>
+                <span className="block text-xs leading-tight text-muted">{facts}</span>
               </span>
             </button>
             <button type="button" onClick={() => closeTab(t.patient_id)} aria-label={`Close ${t.name}`} title="Close patient" className="rounded-md p-1 text-muted hover:bg-subtle hover:text-ink">
@@ -111,6 +141,35 @@ export function PatientTabs({ onAdd }: { onAdd: () => void }) {
         );
       })}
     </div>
+      {edges.right && <button type="button" onClick={() => nudge(1)} aria-label="Show more patient tabs" title="More tabs" className={arrow}><ChevronRight size={18} /></button>}
+      {tabs.length > 1 && (edges.left || edges.right) && (
+        <button type="button" onClick={() => setListOpen(o => !o)} aria-expanded={listOpen} aria-haspopup="listbox"
+          className="shrink-0 rounded-lg border border-line bg-white px-2 py-1 text-xs font-semibold text-ink-2 hover:bg-hover">
+          {tabs.length} open <ChevronDown size={12} className="inline" />
+        </button>
+      )}
+      {listOpen && <>
+        <button type="button" aria-label="Close the list" tabIndex={-1} className="fixed inset-0 z-40 cursor-default" onClick={() => setListOpen(false)} />
+        <ul role="listbox" aria-label="Open patients" className="absolute left-0 top-full z-50 m-0 mt-1 max-h-80 w-80 list-none overflow-y-auto rounded-xl border border-line bg-white p-1 shadow-card">
+          {tabs.map(t => {
+            const age = ageOf(t.dob);
+            const active = t.patient_id === patient?.patient_id;
+            return (
+              <li key={t.patient_id} role="option" aria-selected={active}>
+                <button type="button" onClick={() => { setListOpen(false); show(t.patient_id); }}
+                  className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-subtle ${active ? "bg-subtle" : ""}`}>
+                  <Avatar name={t.name} size={24} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-ink">{t.name}</span>
+                    <span className="block text-xs text-muted">{[t.uhid, age !== null ? `${age} y` : null, t.sex ? t.sex.charAt(0).toUpperCase() : null].filter(Boolean).join(" · ")}</span>
+                  </span>
+                  {(t.allergies?.length ?? 0) > 0 && <span className="size-2 shrink-0 rounded-full bg-danger" title="Allergies" />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </>}
       <button type="button" onClick={onAdd} title="Open another patient" aria-label="Open another patient" className="ml-1 shrink-0 rounded-lg p-1.5 text-muted hover:bg-hover hover:text-ink">
         <Plus size={18} />
       </button>

@@ -36,7 +36,7 @@ import { registerClinicalDocuments } from './clinical-documents.js';
 import { registerDepartments, departmentFrom } from './departments.js';
 import { registerCalendar, findClash, clashesFor, clashError, clashMessage, minutesOf, startTimes } from './calendar.js';
 import { dispensePrescription } from './dispensing.js';
-import { hasText, finiteNumber, missing, nonNegative, prescriptionError, requiredText, sessionDetails } from './validation.js';
+import { clinicToday, dobError, emailError, futureSessionError, hasText, finiteNumber, missing, nonNegative, prescriptionError, requiredText, sessionDetails } from './validation.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -535,7 +535,7 @@ app.post('/api/patients', auth, requirePerm('patients.register'), async (req, re
     await c.query('BEGIN');
     const b = req.body || {};
     if (typeof b.name !== 'string' || !b.name.trim()) { await c.query('ROLLBACK'); return res.status(400).json({ error: 'Patient name is required' }); }
-    const phoneProblem = phoneError(b.phone);
+    const phoneProblem = phoneError(b.phone) || dobError(b.dob) || emailError(b.email);
     if (phoneProblem) { await c.query('ROLLBACK'); return res.status(400).json({ error: phoneProblem }); }
     // Quick booking from the calendar may give only an age: the date of birth is then estimated as 1 January of the birth year.
     let dob = b.dob || null, dobEstimated = false;
@@ -604,6 +604,27 @@ async function findPossibleDuplicates(db, { name = '', dob = null, phone = '', e
 }
 
 // GET /api/patients/possible-duplicates?name=&dob=&phone=&email=  Checked before registering a new patient.
+// GET /api/patients/data-quality (T-10): patients whose details need checking, for System health. Read-only: nothing
+// is changed; staff open each record and correct it (Visits & corrections).
+app.get('/api/patients/data-quality', auth, requirePerm('users.manage'), async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT patient_id, uhid, name, to_char(dob,'YYYY-MM-DD') AS dob, phone FROM patients
+     WHERE archived_at IS NULL AND merged_into IS NULL ORDER BY registered_at DESC NULLS LAST`);
+  const found = [];
+  for (const p of rows) {
+    const problems = [];
+    const phone = p.phone && phoneError(p.phone);
+    if (phone) problems.push(phone.replace(/^Phone number: /, 'Phone: '));
+    const dob = p.dob && dobError(p.dob);
+    if (dob) problems.push(dob);
+    if (!/\S\s+\S/.test(p.name || '')) problems.push('No surname (one-word name)');
+    if (!p.dob && !p.phone) problems.push('No date of birth and no phone');
+    if (problems.length) found.push({ patient_id: p.patient_id, uhid: p.uhid, name: p.name, problems });
+  }
+  await audit(req, 'VIEW_DATA_QUALITY', 'patients');
+  res.json({ checked: rows.length, count: found.length, patients: found.slice(0, 300) });
+});
+
 app.get('/api/patients/possible-duplicates', auth, requirePerm('patients.register'), async (req, res) => {
   const str = (v, n) => String(v ?? '').trim().slice(0, n);
   const name = str(req.query.name, 200), phone = str(req.query.phone, 40), email = str(req.query.email, 200).toLowerCase();
@@ -787,7 +808,10 @@ app.get('/api/pharmacy/queue', auth, requirePerm('pharmacy.write'), async (_req,
             r.prescriber_user, (SELECT display_name FROM users WHERE user_id=r.prescriber_user) AS prescriber_name,
             COALESCE((SELECT json_agg(a.allergen) FROM allergies a WHERE a.patient_id=p.patient_id AND COALESCE(a.status,'ACTIVE')='ACTIVE'), '[]'::json) AS allergies
      FROM prescriptions r JOIN patients p ON p.patient_id=r.patient_id
-     WHERE r.status='ISSUED' ORDER BY r.prescribed_at DESC LIMIT 100`);
+     WHERE r.status='ISSUED'
+       -- T-12: a prescription with treatments only has nothing to dispense (its sessions are booked on Treatments).
+       AND EXISTS (SELECT 1 FROM prescription_medicines m WHERE m.prescription_id=r.prescription_id)
+     ORDER BY r.prescribed_at DESC LIMIT 100`);
   if (!rx.rows.length) return res.json([]);
   const ids = rx.rows.map(r => r.prescription_id);
   const meds = await pool.query('SELECT * FROM prescription_medicines WHERE prescription_id = ANY($1) ORDER BY sort_order', [ids]);
@@ -803,6 +827,7 @@ app.get('/api/prescriptions/mine/waiting', auth, requirePerm('prescriptions.writ
             (SELECT count(*)::int FROM prescription_medicines m WHERE m.prescription_id=r.prescription_id) AS medicines
      FROM prescriptions r JOIN patients p ON p.patient_id=r.patient_id
      WHERE r.status='ISSUED' AND r.prescriber_user=$1
+       AND EXISTS (SELECT 1 FROM prescription_medicines m WHERE m.prescription_id=r.prescription_id)
      ORDER BY (r.review_status='QUERIED') DESC NULLS LAST, r.prescribed_at ASC LIMIT 100`, [req.auth.user_id]);
   res.json(rows);
 });
@@ -1691,7 +1716,9 @@ app.post('/api/patients/:id/treatment-sessions', auth, requirePerm('sessions.wri
   if (!['COMPLETED', 'PLANNED', 'CANCELLED'].includes(b.status || 'COMPLETED')) return res.status(400).json({ error: 'Invalid session status' });
   const kind = sessionDetails(b.sessionType, b.details);
   if (kind.error) return res.status(400).json({ error: kind.error });
-  const sessionDate = b.sessionDate || new Date().toISOString().slice(0, 10);
+  const sessionDate = b.sessionDate || clinicToday();
+  const future = futureSessionError(sessionDate, b.status || 'COMPLETED');
+  if (future) return res.status(400).json({ error: future });
   // Room and therapist (optional): both must be free for the whole session.
   const problem = await checkBooking(c, { sessionDate, startTime: b.startTime || null, endTime: b.endTime || null, roomId: b.roomId || null, therapistId: b.therapistId || null, status: b.status || 'COMPLETED', locationId: req.auth.location_id });
   if (problem) return res.status(409).json({ error: problem });

@@ -15,7 +15,10 @@ in the audit log under your name, so never share your login.
 
 - **Search** at the top (Ctrl+K): name, phone or patient number (e.g. `4080/2026`).
 - **Patients** (Front desk) lists today's and recent patients; **New patient** registers one.
-- An opened patient appears as a tab at the top; you can keep several open and switch between them. The patient header
+- An opened patient appears as a tab at the top; you can keep several open and switch between them. Each tab shows the
+  name, patient number, age and sex (e.g. `4116/2026 · 46 y · F`) and a red dot when the patient has allergies; point at
+  a tab to see them in full. When the tabs do not fit, **‹ ›** arrows scroll them and **N open** lists every open
+  patient to pick from, so patients with similar names are not mixed up. The patient header
   above the pages shows the name, patient number, age, **red flags** and **allergies** (red bar). Always check them.
 - Patient pages: Record, Initial exam, Doctor, Prescription, Treatments, Billing, Documents, Clinical history summary and, under **More**,
   Ayurveda assessment, Treatment plan, Progress & reviews, Red flags & privacy, Clinical modules, Timeline, Discharge, Visits & corrections.
@@ -31,8 +34,15 @@ in the audit log under your name, so never share your login.
 ## 3. Front desk
 
 **Registering**: New patient → fill in identity and contacts → Save. The patient number is given automatically.
-Before saving, the EPR looks for a patient already registered with the same phone (in any format) or email, the same
-name (with the same or no date of birth) or the same surname and date of birth, and asks first. Open the existing record
+Type the **Date of birth** as DD.MM.YYYY: the dots are added as you type (`12031985` becomes `12.03.1985`) and the age
+shows next to the label. The date must exist, be from 1900 and not be in the future; the server checks the same on
+registration, corrections and the intake tablet.
+If something is missing or wrong (first or last name, an unfinished date of birth or one that does not
+exist, a phone number wrong for its country code, an email without @ and domain), the message shows in red under that
+field, the cursor goes to the first one and "Fix the N fields marked in red" stays next to the button until they are
+fixed. If the server cannot save, "Not saved: …" stays above the button. Before saving, the EPR looks for a patient already registered with the same phone (in any format) or email, the same
+name (with the same or no date of birth) or the same surname and date of birth, and asks first in a **Possible
+duplicate** window (Cancel / Register anyway). Open the existing record
 if it is the same person. A patient who registers themselves on the **Intake form (tablet)** is not asked (they must
 not see other people's names): the same check runs when the form is saved, and if a match is found the new record shows
 an amber **Possible duplicate** line in the patient header and appears under **Possible duplicate patients** on the
@@ -243,12 +253,15 @@ reason; **Print** it. Void invoices are left out.
   and links the enrolment to the prescription. A prescribed programme can be enrolled only once.
 - **Prescribed treatments** (top of **Treatments**): every treatment written in the patient's prescriptions, with how
   many sessions the doctor asked for (times a day × days: "Twice daily · 7 days" is 14; "As required" has no number),
-  how many are booked, done and missed, and **N to schedule**. **Book sessions** books the rest: choose the first day,
+  how many are upcoming (booked, not yet given), done and missed, and **N to schedule** (or **Nothing left to schedule**). **Book sessions** books the rest: choose the first day,
   the time (one per session of the day for twice or thrice daily), the minutes, how many sessions (all still to
   schedule by default; required for "As required"), and optionally a room and therapist. Sessions are booked day after
   day from the first day and linked to the prescription line, so they show on the Room schedule and the Dashboard's
   Today's treatments for therapists to record. A room or therapist that is not free at a time is left empty on that
   session and listed, to fix on the Room schedule.
+- **Future sessions**: a session dated after today can only be booked (Planned) or cancelled. It shows **Upcoming**
+  with **Change** and **Cancel**; **Record as done** and **Missed** appear from its day. Choosing a future date in the
+  form turns the status to Planned. The server refuses a done or missed session with a future date.
 - **Treatments** (formerly Therapy sessions): record each session given. Each session has a **Session type**: Panchakarma,
   Yoga, Physiotherapy, Speech therapy, Neuro-rehabilitation or Other. It is filled in from the therapy's Treatment
   Master category (a category containing "Speech" or "Neuro" picks those types) or the therapist's role, and can be
@@ -365,7 +378,10 @@ Open the patient → More → **Red flags & privacy**.
   in the stock list. On the **Prescription** page the medicine name suggestions come from the list (then from stock);
   for a listed medicine the row shows its formulation, strength and ingredients, and choosing a name with only one
   formulation sets it.
-- **Dispensing**: each prescription first needs the pharmacist's review. Tick the checks (patient and allergies, doses,
+- **Dispensing**: only prescriptions with at least one medicine wait here. Each card shows **Waiting N days** from 3 days
+  (red from 7). When another waiting prescription for the same patient was written within 2 hours, a yellow **Possible
+  duplicate** box names it (number, minutes apart, prescriber): check with the prescriber before dispensing more than one.
+  Each prescription first needs the pharmacist's review. Tick the checks (patient and allergies, doses,
   interactions, prescription complete) and press **Validate**, or write a note and press **Query prescriber** if
   something must be checked — a queried prescription stays in the list, marked Queried, until it is validated.
   The list is newest first; type a patient's name, UHID or the prescription number in the search box to find it.
@@ -423,8 +439,8 @@ waiting for a doctor's review come first (**To review**, abnormal ones at the to
 result** (urgent first, then the oldest), with who requested it and how many days it has been waiting. **Only mine**
 shows only those you requested. Click a row to open the patient's Clinical modules, where you add the result or mark
 it reviewed. Reviewed and cancelled investigations leave the list.
-**Prescriptions awaiting dispensing** (pharmacist and Super Administrator): the prescriptions still to be dispensed, oldest first: the patient, the prescription number, the prescriber, how many medicines and how long it has been waiting. The label shows the pharmacist's review (Not reviewed, Validated, or Queried with the query note) and a red **Allergies** label when the patient has active allergies (hover to see them). Click a row or **Open dispensing** to dispense.
-**Your prescriptions waiting** (doctors): your own prescriptions that the pharmacy has not dispensed yet. Any the pharmacist has **Queried** come first, with who queried and the note, and the card shows how many are queried; click the row to open the patient's Prescription page, for example to write a corrected prescription, and let the pharmacist know. The card is hidden when nothing of yours is waiting.
+**Prescriptions awaiting dispensing** (pharmacist and Super Administrator): the prescriptions with medicines still to be dispensed, newest first (your own that the pharmacist queried come first): the patient, the prescription number, the prescriber, how many medicines and how long it has been waiting. Prescriptions with treatments only are not listed: there is nothing to dispense, and their sessions are booked on Treatments. **Waiting N days** shows from 3 days (amber) and turns red from 7. **Yours** marks the prescriptions you wrote, so someone who both prescribes and dispenses sees one list, not two. **and N more** opens Dispensing. The label shows the pharmacist's review (Not reviewed, Validated, or Queried with the query note) and a red **Allergies** label when the patient has active allergies (hover to see them). Click a row or **Open dispensing** to dispense.
+**Your prescriptions waiting** (doctors who do not dispense): your own prescriptions with medicines that the pharmacy has not dispensed yet, with the same **Waiting N days** label. Any the pharmacist has **Queried** come first, with who queried and the note, and the card shows how many are queried; click the row to open the patient's Prescription page, for example to write a corrected prescription, and let the pharmacist know. The card is hidden when nothing of yours is waiting.
 **Refunds waiting for approval** (whoever can approve refunds): refunds and deposit returns that are waiting, with the patient, invoice, amount, reason, who asked and how long it has waited. **To approve** marks the ones you can approve; **Yours: another person approves** the ones you asked for. Click a row to open Finance, where you approve or reject. The card is hidden when nothing is waiting.
 **Outstanding** and **Open invoices** (reception, finance, managers): Outstanding is what is still owed on open invoices at your location (invoice totals less payments, plus refunds), the same figure as on Billing. The Open invoices card starts with **Received today**: the money taken today after refunds, split by Cash, Card and Bank, with a link to the Finance page's daily receipts; its list shows each invoice's total and what is still owed on it.
 **Recent activity** (Super Administrators, managers, the medical director and auditors): the latest entries of the audit log: when, who, what (for example Opened patient chart, Dispensed prescription, Signed in), the patient's number, the location and details. The header shows how many events and failed sign-ins there were in the last 24 hours. Use **Patient records**, **Changes** or **Sign-ins** to narrow it, and **Open audit log** for everything, with search and export. Looking at a screen with no patient (a list, a report, the dashboard itself) is recorded in the audit log but left out of this feed.
@@ -434,7 +450,9 @@ programme sales, therapist and room use, outcomes — for any period up to a yea
 **Clinician utilisation** shows each doctor: appointments booked with them (attended, no-show, cancelled, upcoming),
 hours booked against the hours available (their weekly hours from the online booking set-up, else 8 h days Mon–Sat,
 less all-day leave), and the assessments, Ayurveda assessments, initial exams, treatment plans and prescriptions they
-wrote for this location's patients. **Therapist utilisation** also splits each therapist's completed sessions by
+wrote for this location's patients. Only clinical roles (doctor, Ayurveda physician, modern medical consultant, medical
+director) are listed for records and prescriptions; an administrator who wrote one is not counted as a clinician.
+**Therapist utilisation** also splits each therapist's completed sessions by
 session type (Panchakarma, Yoga, Physio, Speech, Neuro-rehab, Other) and shows the average physiotherapy pain before → after.
 Below the table, **Neuro-rehabilitation assistance level** counts the patients with two or more completed
 neuro-rehabilitation sessions in the period that record the assistance level, comparing their first and last session:
@@ -455,13 +473,23 @@ at least that much (e.g. Pain 2), smaller changes count as unchanged. Empty mean
 The switched-on KPIs show at the top of Reports for the chosen period: the actual value, the target and **Met**,
 **Not met** or **No data** (with an icon), and how many are met; the print starts with the same table. Utilisation KPIs
 are total hours booked over total hours available (clinicians: only those with appointments); patients improved
-counts every scale that has a direction.
+counts every scale that has a direction. Under each KPI, **Based on …** says what it was worked out from (e.g. "10 of
+12 appointments due", "2 clinicians · 13.5 h of 240 h") and **Small sample** marks a percentage from fewer than 5 cases,
+which one more case can change a lot; the print has the same in a **Based on** column. Test records count like any other:
+remove them from the live system so they do not change the figures.
 
 ## 7a. Settings (administrators)
 
 **Administration > Settings** shows all of the clinic's settings on one page with their current values and when they
 were last changed; **Open** goes to the page where each is changed, **Edit here** changes it on the page.
 **Print configuration** and **Export CSV** give the whole list on paper or as a file. See the admin guide.
+A yellow box at the top, **N settings need attention**, names each setting with a problem, says what is wrong (for
+example "No backup is recorded", or a timezone or country code that is not Montenegro's) and links to where it is fixed.
+
+**Patient details to check** (System health, Super Administrators): patients whose phone or date of birth the EPR would
+no longer accept, whose name is one word (no surname), or who have neither date of birth nor phone, with what to check.
+Nothing is changed there: **Open** opens the patient on Visits & corrections to correct the details. Records from before
+the checks or from an import show up here.
 
 ## 8. Locations and departments (administrators)
 

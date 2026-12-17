@@ -81,8 +81,19 @@ export default function SettingsPage() {
       {loading ? <Card><Empty>Loading…</Empty></Card> : error ? <Card><Empty>{error}</Empty></Card> : !data?.length ? <Card><Empty>No settings you can change.</Empty></Card> : (
         <>
           {warnings > 0 && (
-            <div className="mb-3 flex items-center gap-2 rounded-2xl border border-warn bg-warn-soft px-4 py-3 text-sm text-ink">
-              <TriangleAlert size={18} className="shrink-0" /> {warnings === 1 ? "One setting needs a look" : `${warnings} settings need a look`}: see the marked {warnings === 1 ? "row" : "rows"} below.
+            // T-15: name each setting that needs attention, say why, and link to where it is changed.
+            <div role="status" className="mb-3 rounded-2xl border border-warn bg-warn-soft px-4 py-3 text-sm text-ink">
+              <p className="m-0 flex items-center gap-2 font-semibold">
+                <TriangleAlert size={18} className="shrink-0" /> {warnings === 1 ? "One setting needs attention" : `${warnings} settings need attention`}
+              </p>
+              <ul className="m-0 mt-1.5 list-none space-y-1 p-0 pl-6.5">
+                {data.filter(x => x.warning).map(x => (
+                  <li key={x.id} className="flex flex-wrap items-baseline gap-x-2">
+                    <b>{x.title}:</b> <span>{x.warning}</span>
+                    <Link href={x.href} className="font-medium text-brand underline-offset-2 hover:underline">Open {x.where}</Link>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
           {groups.map(g => {
