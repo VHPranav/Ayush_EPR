@@ -17,7 +17,18 @@ import { useFetch } from "@/lib/use-fetch";
 import { usePatient } from "@/lib/patient";
 import { printInvoice, printReceipt } from "@/lib/print";
 import { Table, Td } from "@/components/ui";
-import { AreaField, Button, Card, Empty, Field, Grid, Input, Modal, PageHead, Pill, Select, TextField } from "@/components/ui";
+import { AreaField, Button, Card, Empty, Field, Grid, Input, Modal, PageHead, Pill, RowMenu, Select, TextField } from "@/components/ui";
+import { askReason } from "@/components/confirm-dialog";
+
+/** U-11: voiding asks for a reason (kept in the audit log). Resolves the body to send, or null when staff cancel. */
+async function voidBody(invoiceNumber: string | null | undefined): Promise<{ status: "VOID"; reason: string } | null> {
+  const reason = await askReason(`Void invoice ${invoiceNumber ?? ""}? It stays in the list as Void and no longer counts in the totals. It can be reopened later.`,
+    { title: "Void invoice", confirmLabel: "Void invoice", reasonLabel: "Why is it voided?" });
+  return reason === null ? null : { status: "VOID", reason };
+}
+const REFUND_FIRST = "Void… (refund the payment first)";
+/** U-13: what an empty fiscal number means and what to do about it. */
+const NO_FISCAL = "No fiscal invoice yet. Once it is issued at the fiscal printer, add its codes with Fiscal codes in the ⋯ menu.";
 
 interface Row { description: string; category: string; unit: string; quantity: number; unitPrice: number; discountPct: number; vat: Vat }
 const BASE_CATEGORIES = ["Consultation", "Treatment", "Therapy", "Pharmacy", "Other"];
@@ -38,6 +49,11 @@ function priced(r: Row) {
   const vat = r.vat === "EXEMPT" ? 0 : round2(net * Number(r.vat) / 100);
   return { gross, discount, net, vat, total: round2(net + vat) };
 }
+
+/** An English label with the Montenegrin fiscal term after it in small grey (J-12): "Price excl. VAT · Cijena bez PDV". */
+const Bi = ({ en, me }: { en: string; me: string }) => <>{en} <span className="font-normal text-muted" lang="sr-Latn-ME">· {me}</span></>;
+/** The same for a narrow totals box: the Montenegrin term on a small second line. */
+const Bi2 = ({ en, me }: { en: string; me: string }) => <>{en}<span className="block text-xs font-normal text-muted" lang="sr-Latn-ME">{me}</span></>;
 
 /** All lines with a discount on the whole invoice spread over them before PDV, as server/invoices.js priceLines does. */
 function pricedAll(rs: Row[], whole: { type: "PCT" | "AMOUNT"; value: number }) {
@@ -104,9 +120,10 @@ function Overview() {
   const [payFor, setPayFor] = useState<MoneyTarget | null>(null);
   const owedOn = (i: InvoiceRow) => round2(Number(i.total) - Number(i.paid_net ?? 0));
   async function setInvoice(i: InvoiceRow, next: "PAID" | "VOID") {
-    if (next === "VOID" && !window.confirm(`Void invoice ${i.invoice_number}?`)) return;
+    const body = next === "VOID" ? await voidBody(i.invoice_number) : { status: next };
+    if (!body) return;
     try {
-      await api(`/api/billing/${i.id}`, { method: "PUT", body: { status: next } });
+      await api(`/api/billing/${i.id}`, { method: "PUT", body });
       toast(next === "PAID" ? "Marked as paid" : "Invoice voided");
       reload();
     } catch (e) {
@@ -140,7 +157,7 @@ function Overview() {
             {data.invoices.map(i => (
               <tr key={i.id}>
                 <Td>{i.invoice_number}</Td>
-                <Td>{i.fiscal_number || <span className="text-muted">—</span>}</Td>
+                <Td>{i.fiscal_number || (i.status === "VOID" ? <span className="text-muted">—</span> : <span className="text-muted" title={NO_FISCAL}>Not issued</span>)}</Td>
                 <Td>{fmtDate(i.account_date)}</Td>
                 <Td>{i.buyer_name && i.buyer_name !== i.name ? <>{i.buyer_name} <span className="text-xs text-muted">for {i.name}</span></> : <>{i.name} <span className="text-xs text-muted">{i.uhid}</span></>}</Td>
                 <Td>{money(i.total)}</Td>
@@ -149,10 +166,12 @@ function Overview() {
                 <Td>
                   <span className="flex flex-wrap gap-1.5">
                     {can("billing.write") && i.status === "OPEN" && (owedOn(i) > 0
-                      ? <Button variant="primary" onClick={() => setPayFor({ id: i.id, invoice_number: i.invoice_number, kind: "PAYMENT", max: owedOn(i) })}>Take payment</Button>
+                      ? <Button variant="primary" onClick={() => setPayFor({ id: i.id, invoice_number: i.invoice_number, kind: "PAYMENT", max: owedOn(i) })}>Take payment · {money(owedOn(i))}</Button>
                       : <Button variant="primary" onClick={() => setInvoice(i, "PAID")}>Mark paid</Button>)}
-                    {can("billing.write") && i.status === "OPEN" && <Button variant="danger" onClick={() => setInvoice(i, "VOID")}>Void</Button>}
                     <Button onClick={() => open(i.patient_id).catch(e => toast(errMsg(e)))}>Open patient</Button>
+                    {can("billing.write") && i.status === "OPEN" && <RowMenu label={`More actions for invoice ${i.invoice_number}`} items={[
+                      { label: Number(i.paid_net ?? 0) > 0 ? REFUND_FIRST : "Void…", onClick: () => setInvoice(i, "VOID"), danger: true, disabled: Number(i.paid_net ?? 0) > 0 },
+                    ]} />}
                   </span>
                 </Td>
               </tr>
@@ -268,9 +287,10 @@ function Billing() {
   }
 
   async function setStatus(a: BillingAccount, status: "PAID" | "VOID" | "OPEN") {
-    if (status === "VOID" && !window.confirm(`Void invoice ${a.invoice_number}?`)) return;
+    const body = status === "VOID" ? await voidBody(a.invoice_number) : { status };
+    if (!body) return;
     try {
-      await api(`/api/billing/${a.id}`, { method: "PUT", body: { status } });
+      await api(`/api/billing/${a.id}`, { method: "PUT", body });
       toast(status === "PAID" ? "Marked as paid" : status === "VOID" ? "Invoice voided" : "Invoice reopened");
       reload();
     } catch (e) {
@@ -300,7 +320,7 @@ function Billing() {
                 <TextField label="Postcode and city" value={buyer.city} onChange={v => setBuyer(b => ({ ...b, city: v }))} placeholder="81000 PODGORICA" />
                 <TextField label="Country" value={buyer.country} onChange={v => setBuyer(b => ({ ...b, country: v }))} />
                 <TextField label="PIB" value={buyer.pib} onChange={v => setBuyer(b => ({ ...b, pib: v }))} />
-                <TextField label="PDV no." value={buyer.pdv} onChange={v => setBuyer(b => ({ ...b, pdv: v }))} />
+                <TextField label="VAT no. · PDV broj" value={buyer.pdv} onChange={v => setBuyer(b => ({ ...b, pdv: v }))} />
               </Grid>
             </div>
           )}
@@ -320,13 +340,13 @@ function Billing() {
                 </optgroup>
               )}
             </Select>
-            <span className="text-xs text-muted">Rates come from Treatment Master and the Pharmacy selling price.</span>
+            <span className="text-xs text-muted">Rates come from Treatment master and the Pharmacy selling price.</span>
           </div>
           <datalist id="billing-items">{[...known.values()].map(r => <option key={r.description} value={r.description} />)}</datalist>
           <datalist id="billing-units">{UNITS.map(u => <option key={u} value={u} />)}</datalist>
 
           <div className="mb-2 hidden gap-2 text-xs font-medium text-ink-2 xl:grid xl:grid-cols-[2.4fr_1.1fr_0.8fr_0.8fr_1fr_0.8fr_1.3fr_1fr_auto]">
-            <span>Naziv / Description</span><span>Category</span><span>JM</span><span>Kol.</span><span>Cijena bez PDV</span><span>Popust %</span><span>PDV</span><span className="text-right">Vrijednost</span><span />
+            <span><Bi en="Description" me="Naziv" /></span><span>Category</span><span><Bi en="Unit" me="JM" /></span><span><Bi en="Qty" me="Kol." /></span><span><Bi en="Price excl. VAT" me="Cijena bez PDV" /></span><span><Bi en="Discount %" me="Popust" /></span><span><Bi en="VAT" me="PDV" /></span><span className="text-right"><Bi en="Line total" me="Vrijednost" /></span><span />
           </div>
           {lines.map((r, i) => (
             <div key={i} className="mb-2 grid grid-cols-2 gap-2 rounded-xl bg-subtle p-2 md:grid-cols-4 xl:grid-cols-[2.4fr_1.1fr_0.8fr_0.8fr_1fr_0.8fr_1.3fr_1fr_auto] xl:items-center xl:bg-transparent xl:p-0">
@@ -334,11 +354,11 @@ function Billing() {
               <Select aria-label="Category" value={r.category} onChange={e => update(i, { category: e.target.value })}>
                 {(categories.includes(r.category) ? categories : [r.category, ...categories]).map(c => <option key={c} value={c}>{c}</option>)}
               </Select>
-              <Input aria-label="Unit (JM)" list="billing-units" value={r.unit} onChange={e => update(i, { unit: e.target.value })} />
+              <Input aria-label="Unit" list="billing-units" value={r.unit} onChange={e => update(i, { unit: e.target.value })} />
               <Input type="number" min={0} step="0.5" aria-label="Quantity" value={r.quantity} onChange={e => update(i, { quantity: Number(e.target.value) })} />
-              <Input type="number" min={0} step="0.01" aria-label="Price without PDV" value={r.unitPrice} onChange={e => update(i, { unitPrice: Number(e.target.value) })} />
+              <Input type="number" min={0} step="0.01" aria-label="Price excluding VAT" value={r.unitPrice} onChange={e => update(i, { unitPrice: Number(e.target.value) })} />
               <Input type="number" min={0} max={100} step="1" aria-label="Discount %" value={r.discountPct} onChange={e => update(i, { discountPct: Number(e.target.value) })} />
-              <Select aria-label="PDV rate" value={r.vat} onChange={e => update(i, { vat: e.target.value as Vat })}>
+              <Select aria-label="VAT rate" value={r.vat} onChange={e => update(i, { vat: e.target.value as Vat })}>
                 {VATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </Select>
               <span className="self-center text-right text-sm font-semibold">{money(priced(r).total)}</span>
@@ -349,11 +369,11 @@ function Billing() {
           <div className="mt-4 grid grid-cols-1 gap-x-6 lg:grid-cols-[1fr_320px]">
             <div>
               <Grid cols={3}>
-                <TextField label="Service from (Datum prometa)" type="date" value={periodFrom} onChange={setPeriodFrom} />
+                <TextField label="Service from · Datum prometa" type="date" value={periodFrom} onChange={setPeriodFrom} />
                 <TextField label="Service to" type="date" value={periodTo} onChange={setPeriodTo} />
-                <Field label={`Pay by (Datum valute) · default ${fmtDate(defaultDue)}`}><Input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} /></Field>
+                <Field label={`Pay by · Datum valute (default ${fmtDate(defaultDue)})`}><Input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} /></Field>
               </Grid>
-              <AreaField label="Napomena / note on the invoice" value={notes} onChange={setNotes} placeholder={settings?.note || "Optional"} />
+              <AreaField label="Note on the invoice · Napomena" value={notes} onChange={setNotes} placeholder={settings?.note || "Optional"} />
               <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                 <Field label="Discount on the whole invoice">
                   <div className="flex gap-2">
@@ -368,13 +388,13 @@ function Billing() {
                   <datalist id="discount-reasons">{DISCOUNT_REASONS.map(r => <option key={r} value={r} />)}</datalist>
                 </Field>
               </div>
-              {all.wholeAmount > 0 && <p className="m-0 mt-1 text-xs text-muted">{money(all.wholeAmount)} off the whole invoice, shared over the lines before PDV.</p>}
+              {all.wholeAmount > 0 && <p className="m-0 mt-1 text-xs text-muted">{money(all.wholeAmount)} off the whole invoice, shared over the lines before VAT.</p>}
             </div>
             <dl className="m-0 self-end rounded-xl bg-subtle p-4 text-sm">
-              {([["Iznos bez PDV-a", sums.gross], ["Popust", sums.discount], ["Neto iznos bez PDV-a", sums.gross - sums.discount], ["Ukupno PDV", sums.vat]] as const).map(([k, v]) => (
-                <div key={k} className="flex justify-between py-0.5 text-ink-2"><dt>{k}</dt><dd className="m-0">{money(v)}</dd></div>
+              {([["Total excl. VAT", "Iznos bez PDV-a", sums.gross], ["Discount", "Popust", sums.discount], ["Net excl. VAT", "Neto iznos bez PDV-a", sums.gross - sums.discount], ["VAT", "Ukupno PDV", sums.vat]] as const).map(([en, me, v]) => (
+                <div key={en} className="flex justify-between gap-3 py-0.5 text-ink-2"><dt><Bi2 en={en} me={me} /></dt><dd className="m-0 whitespace-nowrap">{money(v)}</dd></div>
               ))}
-              <div className="mt-1 flex justify-between border-t border-line pt-1.5 text-base font-bold text-ink"><dt>Ukupno sa PDV-om</dt><dd className="m-0">{money(sums.total)}</dd></div>
+              <div className="mt-1 flex justify-between gap-3 border-t border-line pt-1.5 text-base font-bold text-ink"><dt><Bi2 en="Total incl. VAT" me="Ukupno sa PDV-om" /></dt><dd className="m-0 whitespace-nowrap">{money(sums.total)}</dd></div>
             </dl>
           </div>
           <div className="mt-4">
@@ -394,7 +414,7 @@ function Billing() {
             <div key={a.id} className="border-b border-line py-3 last:border-0">
               <div className="flex flex-wrap items-center gap-2">
                 <b>{a.invoice_number}</b>
-                {a.fiscal_number ? <Pill tone="green">Fiscal {a.fiscal_number}</Pill> : a.status !== "VOID" && <Pill tone="gray">No fiscal invoice yet</Pill>}
+                {a.fiscal_number ? <Pill tone="green">Fiscal {a.fiscal_number}</Pill> : a.status !== "VOID" && <span title={NO_FISCAL}><Pill tone="gray">No fiscal invoice yet</Pill></span>}
                 <span className="text-sm text-muted">{fmtDate(a.account_date)}{a.buyer?.name && a.buyer.name !== patient?.name ? ` · billed to ${a.buyer.name}` : ""}</span>
                 <span className="font-semibold">{money(a.total)}</span>
                 <Pill tone={TONE[a.status as keyof typeof TONE] ?? "gray"}>{a.status}</Pill>
@@ -403,29 +423,31 @@ function Billing() {
                 <span className="ml-auto flex flex-wrap gap-1.5">
                   <Button onClick={() => setOpenId(isOpen ? null : a.id)}>{isOpen ? "Hide details" : "Details"}</Button>
                   {patient && <Button onClick={() => { if (!printInvoice(patient, a, items, settings?.seller)) toast("Allow pop-ups for this site to print"); }}>Print</Button>}
-                  {can("billing.write") && a.status !== "VOID" && <Button onClick={() => setFiscalFor(a)}>Fiscal codes</Button>}
                   {can("billing.write") && a.status === "OPEN" && (owedOf(a) > 0
-                    ? <Button variant="primary" onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "PAYMENT", max: owedOf(a) })}>Take payment</Button>
+                    ? <Button variant="primary" onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "PAYMENT", max: owedOf(a) })}>Take payment · {money(owedOf(a))}</Button>
                     : <Button variant="primary" onClick={() => setStatus(a, "PAID")}>Mark paid</Button>)}
-                  {can("billing.write") && a.status === "OPEN" && owedOf(a) > 0 && depositFree > 0 && <Button onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "FROM_DEPOSIT", max: Math.min(owedOf(a), depositFree) })}>Pay from deposit</Button>}
-                  {can("billing.write") && paidOf(a) > 0 && <Button onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "REFUND", max: paidOf(a) })}>Request refund</Button>}
-                  {can("billing.write") && a.status === "OPEN" && <Button variant="danger" onClick={() => setStatus(a, "VOID")}>Void</Button>}
-                  {can("billing.write") && a.status !== "OPEN" && <Button onClick={() => setStatus(a, "OPEN")}>Reopen</Button>}
+                  {can("billing.write") && a.status === "OPEN" && owedOf(a) > 0 && depositFree > 0 && <Button onClick={() => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "FROM_DEPOSIT", max: Math.min(owedOf(a), depositFree) })}>Pay from deposit · {money(Math.min(owedOf(a), depositFree))}</Button>}
+                  {can("billing.write") && <RowMenu label={`More actions for invoice ${a.invoice_number}`} items={[
+                    { label: "Fiscal codes", onClick: () => setFiscalFor(a), hidden: a.status === "VOID" },
+                    { label: `Request refund (up to ${money(paidOf(a))})`, onClick: () => setPayFor({ id: a.id, invoice_number: a.invoice_number, kind: "REFUND", max: paidOf(a) }), hidden: !(paidOf(a) > 0) },
+                    { label: "Reopen", onClick: () => setStatus(a, "OPEN"), hidden: a.status === "OPEN" },
+                    { label: paidOf(a) > 0 ? REFUND_FIRST : "Void…", onClick: () => setStatus(a, "VOID"), danger: true, disabled: paidOf(a) > 0, hidden: a.status !== "OPEN" },
+                  ]} />}
                 </span>
               </div>
               {isOpen && (
                 <div className="mt-2 rounded-xl bg-subtle p-3 text-sm">
                   {items.map(i => (
                     <div key={i.id} className="flex justify-between gap-3 py-0.5">
-                      <span>{i.description} <span className="text-muted">× {Number(i.quantity)}{i.unit ? ` ${i.unit}` : ""}{Number(i.discount_pct) > 0 ? ` · −${Number(i.discount_pct)}%` : ""} · PDV {i.vat_rate === null || i.vat_rate === undefined ? "oslobođeno" : `${Number(i.vat_rate)}%`}</span></span>
+                      <span>{i.description} <span className="text-muted">× {Number(i.quantity)}{i.unit ? ` ${i.unit}` : ""}{Number(i.discount_pct) > 0 ? ` · −${Number(i.discount_pct)}%` : ""} · VAT {i.vat_rate === null || i.vat_rate === undefined ? "exempt" : `${Number(i.vat_rate)}%`}</span></span>
                       <span>{money(Number(i.amount) + Number(i.vat_amount ?? 0))}</span>
                     </div>
                   ))}
-                  <div className="mt-1 flex justify-between border-t border-line pt-1 text-muted"><span>Iznos bez PDV-a</span><span>{money(a.subtotal)}</span></div>
-                  {Number(a.discount) > 0 && <div className="flex justify-between text-muted"><span>Popust{a.invoice_discount_type ? ` (incl. ${a.invoice_discount_type === "PCT" ? `${Number(a.invoice_discount_value)} %` : money(a.invoice_discount_value)} on the whole invoice)` : ""}</span><span>−{money(a.discount)}</span></div>}
+                  <div className="mt-1 flex justify-between border-t border-line pt-1 text-muted"><span><Bi en="Total excl. VAT" me="Iznos bez PDV-a" /></span><span>{money(a.subtotal)}</span></div>
+                  {Number(a.discount) > 0 && <div className="flex justify-between text-muted"><span>Discount{a.invoice_discount_type ? ` (incl. ${a.invoice_discount_type === "PCT" ? `${Number(a.invoice_discount_value)} %` : money(a.invoice_discount_value)} on the whole invoice)` : ""}</span><span>−{money(a.discount)}</span></div>}
                   {Number(a.discount) > 0 && a.discount_reason && <div className="text-xs text-muted">Discount reason: {a.discount_reason}</div>}
-                  {Number(a.tax) > 0 && <div className="flex justify-between text-muted"><span>PDV</span><span>{money(a.tax)}</span></div>}
-                  <div className="flex justify-between font-semibold"><span>Ukupno</span><span>{money(a.total)}</span></div>
+                  {Number(a.tax) > 0 && <div className="flex justify-between text-muted"><span><Bi en="VAT" me="PDV" /></span><span>{money(a.tax)}</span></div>}
+                  <div className="flex justify-between font-semibold"><span><Bi en="Total" me="Ukupno" /></span><span>{money(a.total)}</span></div>
                   {a.due_date && <div className="mt-1 text-muted">Pay by {fmtDate(a.due_date)}{a.period_from ? ` · service ${fmtDate(a.period_from)} – ${fmtDate(a.period_to)}` : ""}</div>}
                   {(a.fiscal_ikof || a.fiscal_jikr) && <div className="mt-1 break-all text-xs text-muted">IKOF {a.fiscal_ikof || "—"} · JIKR {a.fiscal_jikr || "—"}</div>}
                   <Receipts accountId={a.id} nonce={receiptsNonce} onPrint={r => { if (patient && !printReceipt(patient, a, r, settings?.seller)) toast("Allow pop-ups for this site to print"); }} />
@@ -534,7 +556,7 @@ function Receipts({ accountId, nonce, onPrint }: { accountId: string; nonce: num
       {data.map(r => (
         <div key={r.receipt_id} className="flex justify-between gap-3 py-0.5">
           <span>
-            <span className="font-medium">{r.receipt_number}</span> <span className="text-muted">· {fmtDateTime(r.received_at)} · {METHOD_LABEL[r.method]}{r.reference ? ` · ${r.reference}` : ""}{r.created_by_name ? ` · ${r.created_by_name}` : ""}{r.reason ? ` · ${r.reason}` : ""}</span>
+            <span className="font-medium">{r.receipt_number}</span> <span className="text-muted">· {fmtDateTime(r.received_at)} · {METHOD_LABEL[r.method]}{r.reference ? ` · Ref: ${r.reference}` : ""}{r.created_by_name ? ` · by ${r.created_by_name}` : ""}{r.reason ? ` · Reason: ${r.reason}` : ""}</span>
           </span>
           <span className="flex shrink-0 items-center gap-2">
             <span className={r.kind === "REFUND" ? "text-red-600" : ""}>{r.kind === "REFUND" ? "−" : ""}{money(r.amount)}</span>
@@ -636,7 +658,7 @@ function FiscalForm({ invoice, onCancel, onSaved }: { invoice: BillingAccount; o
   }
   return (
     <>
-      <TextField label="Fiscal invoice number (Broj računa)" value={f.fiscalNumber} onChange={v => setF(s => ({ ...s, fiscalNumber: v }))} placeholder="5 / 2026" />
+      <TextField label="Fiscal invoice number · Broj računa" value={f.fiscalNumber} onChange={v => setF(s => ({ ...s, fiscalNumber: v }))} placeholder="5 / 2026" />
       <TextField label="IKOF" value={f.ikof} onChange={v => setF(s => ({ ...s, ikof: v.trim() }))} placeholder="503507115990435ef3d73abce67a05ef" />
       <TextField label="JIKR" value={f.jikr} onChange={v => setF(s => ({ ...s, jikr: v.trim() }))} placeholder="9397109d-3479-4ae5-aeb9-0e1ea261959f" />
       <div className="mt-3 flex justify-end gap-2">

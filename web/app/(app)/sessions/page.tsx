@@ -11,6 +11,7 @@ import { usePatientData } from "@/lib/use-patient-data";
 import type { Prescription, Programme, ProgrammeEnrolment, ProgrammeRemaining, ProgrammeReview, StaffMember, TreatmentMaster, TreatmentRoom, TreatmentSession } from "@/lib/types";
 import { SESSION_FIELDS, SESSION_TYPES, detailRows, detailsForm, detailsPayload, detailsProblem, guessSessionType, sessionTypeLabel, type SessionDetails, type SessionType } from "@/lib/session-types";
 import { AreaField, Button, Card, DataList, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, Field, Input, Select, ViewOnly } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const blank = {
   prescriptionTreatmentId: "", sessionDate: "", startTime: "", endTime: "", status: "COMPLETED", roomId: "", therapistId: "", preAssessment: "", procedureNotes: "", materials: "",
@@ -93,7 +94,7 @@ function Sessions() {
   }
 
   async function markMissed(x: TreatmentSession) {
-    if (!window.confirm(`Mark the session on ${fmtDate(x.session_date)} as missed (the patient did not come)?`)) return;
+    if (!await askConfirm(`Mark the session on ${fmtDate(x.session_date)} as missed (the patient did not come)?`, { danger: true })) return;
     try {
       await api(`/api/treatment-sessions/${x.id}`, { method: "PATCH", body: { status: "MISSED" } });
       toast("Marked as missed");
@@ -106,7 +107,7 @@ function Sessions() {
   }
 
   async function cancelPlanned(x: TreatmentSession) {
-    if (!window.confirm(`Cancel the planned session on ${fmtDate(x.session_date)}?`)) return;
+    if (!await askConfirm(`Cancel the planned session on ${fmtDate(x.session_date)}?`, { danger: true })) return;
     try {
       await api(`/api/treatment-sessions/${x.id}`, { method: "PATCH", body: { status: "CANCELLED" } });
       toast("Session cancelled");
@@ -237,7 +238,7 @@ function Sessions() {
               </Select>
             </Field>
           </Grid>
-          {rooms && !rooms.length && <p className="-mt-1 mb-2 text-sm text-muted">No treatment rooms yet: add them in Treatment Master.</p>}
+          {rooms && !rooms.length && <p className="-mt-1 mb-2 text-sm text-muted">No treatment rooms yet: add them in Treatment master.</p>}
           {f.status !== "PLANNED" && <>
             <AreaField label="Assessment before" value={f.preAssessment} onChange={set("preAssessment")} />
             <AreaField label="Procedure / therapy done*" value={f.procedureNotes} onChange={set("procedureNotes")} />
@@ -429,7 +430,7 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
 
   async function setStatus(e: ProgrammeEnrolment, status: "COMPLETED" | "CANCELLED" | "ACTIVE") {
     const ask = status === "CANCELLED" ? `Cancel "${e.name}"? Its ${e.planned} sessions not yet given are cancelled too.` : status === "COMPLETED" ? `Mark "${e.name}" as completed?` : `Reopen "${e.name}"?`;
-    if (!window.confirm(ask)) return;
+    if (!await askConfirm(ask)) return;
     try {
       await api(`/api/patient-programmes/${e.enrolment_id}`, { method: "PATCH", body: { status } });
       toast(status === "CANCELLED" ? "Programme cancelled" : status === "COMPLETED" ? "Programme completed" : "Programme reopened");
@@ -580,7 +581,7 @@ function ProgrammeReviewPanel({ enrolment, canReview, onSaved }: { enrolment: Pr
     if (f.progress.trim().length < 3) return toast("Write how the patient is progressing");
     if (!f.decision) return toast("Choose continue, modify or stop");
     if (f.decision === "MODIFY" && !changes.length) return toast("Add at least one change");
-    if (f.decision === "STOP" && !window.confirm(`Stop "${enrolment.name}"? Every session still to come is cancelled.`)) return;
+    if (f.decision === "STOP" && !await askConfirm(`Stop "${enrolment.name}"? Every session still to come is cancelled.`, { danger: true })) return;
     setBusy(true);
     try {
       await api(`/api/patient-programmes/${enrolment.enrolment_id}/reviews`, { body: {

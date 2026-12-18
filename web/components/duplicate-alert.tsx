@@ -8,13 +8,14 @@ import { useToast } from "@/lib/toast";
 import type { DuplicateFlag } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 import { Button } from "./ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 /** Link to Patient merge with the two records ready to compare. */
 export const mergeHref = (a: string, b: string) => `/patient-merge?a=${a}&b=${b}`;
 
 /** Marks a warning "not a duplicate" after asking. Returns true when done. */
 export async function dismissDuplicate(flag: DuplicateFlag, toast: (m: string) => void) {
-  if (!window.confirm(`${flag.name} (${flag.uhid}) is a different person from ${flag.matches.map(m => `${m.name} (${m.uhid})`).join(", ")}?`)) return false;
+  if (!await askConfirm(`${flag.name} (${flag.uhid}) is a different person from ${flag.matches.map(m => `${m.name} (${m.uhid})`).join(", ")}?`)) return false;
   try {
     await api(`/api/duplicate-flags/${flag.flag_id}/not-duplicate`, { body: {} });
     toast("Marked as not a duplicate");

@@ -9,6 +9,7 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import type { RefundRequest } from "@/lib/types";
 import { Button, Card, Empty, Pill } from "./ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const METHOD: Record<RefundRequest["method"], string> = { CASH: "cash", CARD: "card", BANK: "bank transfer", OTHER: "other" };
 const STATUS: Record<RefundRequest["status"], ["amber" | "green" | "red" | "gray", string]> = {
@@ -31,8 +32,8 @@ export function RefundRequests({ patientId, nonce = 0, onChanged, hideWhenEmpty 
       note = window.prompt("Why is this request rejected?");
       if (!note?.trim()) return;
     } else if (action === "approve") {
-      if (!window.confirm(`Approve paying back ${money(q.amount)} by ${METHOD[q.method]} to ${q.patient_name}? It is recorded as paid back now.`)) return;
-    } else if (!window.confirm("Withdraw this request?")) return;
+      if (!await askConfirm(`Approve paying back ${money(q.amount)} by ${METHOD[q.method]} to ${q.patient_name}? It is recorded as paid back now.`)) return;
+    } else if (!await askConfirm("Withdraw this request?", { danger: true })) return;
     setBusy(q.request_id);
     try {
       const r = await api<RefundRequest>(`/api/refund-requests/${q.request_id}/${action}`, { body: note ? { note } : {} });

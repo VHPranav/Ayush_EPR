@@ -6,7 +6,7 @@
 
   --color-ink: #1c1b22;          /* primary text */
   --color-ink-2: #45444f;        /* secondary text / labels */
-  --color-muted: #8b8a96;        /* tertiary text */
+  --color-muted: #6e6d78;        /* tertiary text; 5.1:1 on white, 4.8:1 on the panel (WCAG AA, U-14) */
   --color-line: #ececf0;         /* hairlines */
   --color-line-strong: #dddde3;  /* input borders */
   --color-surface: #ffffff;

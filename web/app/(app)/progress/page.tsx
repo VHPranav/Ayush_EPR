@@ -94,7 +94,7 @@ function ScaleChart({ s }: { s: ScaleProgress }) {
         {[yMin, mid, yMax].map(v => (
           <g key={v}>
             <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="currentColor" className="text-line" strokeWidth={1} />
-            <text x={L - 6} y={y(v) + 3.5} textAnchor="end" className="fill-muted" fontSize={10}>{fmtNum(v)}</text>
+            <text x={L - 6} y={y(v) + 3.5} textAnchor="end" className="fill-muted" fontSize={12}>{fmtNum(v)}</text>
           </g>
         ))}
         <line x1={L} x2={W - R} y1={y(s.baseline)} y2={y(s.baseline)} stroke="currentColor" className="text-muted" strokeWidth={1} strokeDasharray="4 3" />
@@ -108,9 +108,9 @@ function ScaleChart({ s }: { s: ScaleProgress }) {
             <circle cx={x(times[i])} cy={y(p.score)} r={4} fill="var(--color-brand)" stroke="white" strokeWidth={2} pointerEvents="none" />
           </g>
         ))}
-        <text x={x(times[times.length - 1])} y={y(last.score) - 9} textAnchor={s.points.length > 1 ? "end" : "middle"} fontSize={11} fontWeight={600} className="fill-ink">{fmtNum(last.score)}</text>
-        <text x={L} y={H - 6} fontSize={10} className="fill-muted">{fmtDate(s.points[0].date)}</text>
-        {t1 !== t0 && <text x={W - R} y={H - 6} textAnchor="end" fontSize={10} className="fill-muted">{fmtDate(last.date)}</text>}
+        <text x={x(times[times.length - 1])} y={y(last.score) - 9} textAnchor={s.points.length > 1 ? "end" : "middle"} fontSize={12} fontWeight={600} className="fill-ink">{fmtNum(last.score)}</text>
+        <text x={L} y={H - 6} fontSize={12} className="fill-muted">{fmtDate(s.points[0].date)}</text>
+        {t1 !== t0 && <text x={W - R} y={H - 6} textAnchor="end" fontSize={12} className="fill-muted">{fmtDate(last.date)}</text>}
       </svg>
       <div className="mt-1 text-xs text-muted">Baseline {fmtNum(s.baseline)}{unit} (dashed) → latest {fmtNum(s.latest)}{unit}</div>
     </figure>
@@ -182,7 +182,7 @@ function ScoresCard({ nonce, reviewFor, onSaved }: { nonce: number; reviewFor: s
             </Select>
           </Field>
         )}
-        {!scales ? <Empty>Loading…</Empty> : !scales.length ? <Empty>No scales set up yet (Treatment Master).</Empty> : (
+        {!scales ? <Empty>Loading…</Empty> : !scales.length ? <Empty>No scales set up yet (Treatment master).</Empty> : (
           <div className="mb-3 divide-y divide-line rounded-xl border border-line">
             {scales.map(s => (
               <label key={s.scale_id} className="flex items-center gap-3 px-3 py-2">

@@ -323,7 +323,17 @@ export function registerShipping({ app, pool, auth, audit, storageDir }) {
     // Retired, not deleted: the code is freed so it can be entered again.
     const r = await c.query(`UPDATE herbal_products SET active=false, code_key=code_key||'#'||id WHERE id=$1 AND active RETURNING id,code`, [req.params.id]);
     if (!r.rows[0]) fail(404, 'Product not found');
-    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'RETIRE_HERBAL_PRODUCT', tableName: 'herbal_products', recordId: r.rows[0].id, req, details: { code: r.rows[0].code } });
+    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'RETIRE_HERBAL_PRODUCT', tableName: 'herbal_products', recordId: r.rows[0].id, req, details: { ...(typeof req.body?.reason === 'string' && req.body.reason.trim() ? { reason: req.body.reason.trim().slice(0, 500) } : {}), code: r.rows[0].code } });
+    res.json({ ok: true });
+  }));
+
+  // Undo of a removal (U-11): the code is taken back, unless a product with the same code was added in the meantime.
+  app.post('/api/herbal-products/:id/restore', auth, requirePerm('products.write'), transactional(pool, async (req, res, c) => {
+    const p = (await c.query(`SELECT id, code, split_part(code_key,'#',1) AS key FROM herbal_products WHERE id=$1 AND NOT active FOR UPDATE`, [req.params.id])).rows[0];
+    if (!p) fail(404, 'Removed product not found');
+    if ((await c.query('SELECT 1 FROM herbal_products WHERE code_key=$1', [p.key])).rowCount) fail(409, `A product with code ${p.code} was added again, so this one cannot come back`);
+    await c.query('UPDATE herbal_products SET active=true, code_key=$2 WHERE id=$1', [p.id, p.key]);
+    await audit(c, { userId: req.auth.user_id, sessionId: req.auth.session_id, action: 'RESTORE_HERBAL_PRODUCT', tableName: 'herbal_products', recordId: p.id, req, details: { code: p.code } });
     res.json({ ok: true });
   }));
 

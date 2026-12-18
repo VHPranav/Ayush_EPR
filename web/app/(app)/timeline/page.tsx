@@ -12,7 +12,7 @@ import { Button, Card, Empty, Modal, PageHead, Pill, RequirePatient, Table, Td }
 export default function TimelinePage() {
   return (
     <>
-      <PageHead title="Longitudinal Patient Timeline" subtitle="Single chronological view of the central patient record. Click an entry to see it in full, with its history." />
+      <PageHead title="Timeline" subtitle="Everything in the patient's record, in date order. Click an entry to see it in full, with its history." />
       <RequirePatient><Timeline /></RequirePatient>
     </>
   );

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDateTime } from "@/lib/format";
@@ -10,7 +10,8 @@ import { useFetch } from "@/lib/use-fetch";
 import type { FollowUp, TreatmentRoom } from "@/lib/types";
 import { Select } from "@/components/ui";
 import { AppointmentCalendar, VISIT_TYPES, withClashCheck } from "@/components/appointment-calendar";
-import { Button, Card, Empty, Grid, PageHead, SelectField, Table, TextField, Td } from "@/components/ui";
+import { Button, Card, ChoosePatient, Empty, Grid, PageHead, SelectField, Table, TextField, Td } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 export default function AppointmentsPage() {
   const { patient } = usePatient();
@@ -26,7 +27,13 @@ export default function AppointmentsPage() {
   const [provider, setProvider] = useState("");
   const { data: rooms } = useFetch<TreatmentRoom[]>(can("appointments.write") ? "/api/rooms" : null);
   const [room, setRoom] = useState("");
-  const [tab, setTab] = useState<"calendar" | "list">("calendar");
+  // Kept for this browser tab, so opening a patient from the List view (which re-renders the page) stays on List.
+  const [tab, setTabState] = useState<"calendar" | "list">("calendar");
+  const setTab = (t: "calendar" | "list") => { setTabState(t); try { sessionStorage.setItem("AYUSH_APPT_TAB", t); } catch {} };
+  useEffect(() => {
+    const t = setTimeout(() => { try { if (sessionStorage.getItem("AYUSH_APPT_TAB") === "list") setTabState("list"); } catch {} }, 0);
+    return () => clearTimeout(t);
+  }, []);
   const [booked, setBooked] = useState<{ id: string; text: string } | null>(null);
   const [onlyThis, setOnlyThis] = useState(true);
   const [historyOf, setHistoryOf] = useState<string | null>(null);
@@ -38,8 +45,8 @@ export default function AppointmentsPage() {
 
   async function setStatus(x: FollowUp, status: "COMPLETED" | "CANCELLED" | "NO_SHOW") {
     if (!x.appointment_id) return;
-    if (status === "CANCELLED" && !window.confirm(`Cancel the appointment for ${x.name}?`)) return;
-    if (status === "NO_SHOW" && !window.confirm(`Record ${x.name} as not attended?`)) return;
+    if (status === "CANCELLED" && !await askConfirm(`Cancel the appointment for ${x.name}?`, { danger: true })) return;
+    if (status === "NO_SHOW" && !await askConfirm(`Record ${x.name} as not attended?`, { danger: true })) return;
     try {
       await api(`/api/appointments/${x.appointment_id}`, { method: "PUT", body: { status } });
       toast(status === "COMPLETED" ? "Marked as completed" : status === "NO_SHOW" ? "Recorded as no-show" : "Appointment cancelled");
@@ -53,7 +60,7 @@ export default function AppointmentsPage() {
     if (!date || !time) return toast("Choose a date and time");
     const past = new Date(`${date}T${time}`).getTime() < Date.now() - 5 * 60_000;
     // A past time records a visit that already took place: staff confirm first.
-    if (past && !window.confirm("This time has already passed. Add it to the calendar anyway?")) return;
+    if (past && !await askConfirm("This time has already passed. Add it to the calendar anyway?")) return;
     try {
       const when = new Date(`${date}T${time}`);
       const made = await withClashCheck(c => api<{ appointment_id: string }>(`/api/patients/${patient!.patient_id}/appointments`, { body: { appointmentAt: when.toISOString(), durationMinutes: Number(minutes), type, reason, providerUser: provider || null, roomId: room || null, allowPast: past, confirmClash: c } }));
@@ -124,7 +131,7 @@ export default function AppointmentsPage() {
           <Button variant="primary" onClick={save}>Save &amp; book</Button>
         </Card>
       ) : (
-        <Card><Empty>Open a patient in Reception to book an appointment.</Empty></Card>
+        <ChoosePatient title="Open a patient to book an appointment" hint="Find the patient here, or pick one of today's or your recent patients; the booking form then opens for them." />
       )}
       <Card
         title="Upcoming appointments"

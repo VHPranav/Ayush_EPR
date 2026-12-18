@@ -20,3 +20,6 @@ export function afterRegister(can: Can): string {
   if (can("appointments.write")) return "/appointments";
   return patientHome(can);
 }
+
+/** The calendar with the booking window already open for the open patient ("Book visit", "Book"). */
+export const BOOK_VISIT_HREF = "/appointments?book=1";

@@ -6,7 +6,8 @@ import { errMsg, money } from "@/lib/format";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import type { Department, TreatmentMaster, TreatmentRoom } from "@/lib/types";
-import { AreaField, Button, Card, Empty, Field, Grid, PageHead, Pill, Select, Table, TextField, Td } from "@/components/ui";
+import { AreaField, Button, Card, Empty, Field, Grid, PageHead, Pill, RowMenu, Select, Table, TextField, Td } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 import { ScalesCard } from "@/components/scales-card";
 
 const blank = { name: "", category: "", frequency: "", duration: "", rate: "", localRate: "", instructions: "", departmentId: "" };
@@ -58,10 +59,12 @@ export default function TreatmentMasterPage() {
   }
 
   async function remove(x: TreatmentMaster) {
-    if (!window.confirm(`Remove "${x.name}" from the catalogue? Existing prescriptions keep it.`)) return;
+    if (!await askConfirm(`Remove "${x.name}" from the catalogue? Existing prescriptions keep it.`, { title: "Remove treatment", confirmLabel: "Remove", danger: true })) return;
     try {
       await api(`/api/treatment-master/${x.treatment_id}`, { method: "DELETE" });
-      toast("Treatment removed");
+      toast(`"${x.name}" removed`, { action: { label: "Undo", run: async () => {
+        try { await api(`/api/treatment-master/${x.treatment_id}/restore`, { method: "POST" }); toast(`"${x.name}" is back`); reload(); } catch (e) { toast(errMsg(e)); }
+      } } });
       reload();
     } catch (e) {
       toast(errMsg(e));
@@ -73,7 +76,7 @@ export default function TreatmentMasterPage() {
 
   return (
     <>
-      <PageHead title="Treatment Master" subtitle="Central catalogue used by prescription and billing. Each rate is the fixed price billed per session or visit." />
+      <PageHead title="Treatment master" subtitle="Central catalogue used by prescription and billing. Each rate is the fixed price billed per session or visit." />
       {can("treatments.write") && (
       <Card title={editing ? "Edit treatment" : "Add treatment"}>
         <Grid cols={4}>
@@ -111,7 +114,10 @@ export default function TreatmentMasterPage() {
               <tr key={x.treatment_id}>
                 <Td>{x.name}</Td><Td>{x.category || "—"}</Td>{hasDepartments && <Td>{x.department_name || "—"}</Td>}<Td>{x.default_frequency || "—"}</Td><Td>{x.default_duration || "—"}</Td><Td>{x.location_rate != null ? <>{money(Number(x.location_rate))} <span className="block text-xs text-muted">here · standard {x.rate == null ? "—" : money(Number(x.rate))}</span></> : x.rate == null ? "—" : money(Number(x.rate))}</Td>
                 {here && <Td>{x.offered_here === false ? <Pill tone="gray">Not offered</Pill> : <Pill>Offered</Pill>}</Td>}
-                {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button>{here && <Button onClick={() => setOffered(x, x.offered_here === false)}>{x.offered_here === false ? "Offer here" : "Not offered here"}</Button>}{canDelete && <Button variant="danger" onClick={() => remove(x)}>Remove</Button>}</span></Td>}
+                {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button><RowMenu label={`More actions for ${x.name}`} items={[
+                  { label: x.offered_here === false ? "Offer here" : "Not offered here", onClick: () => setOffered(x, x.offered_here === false), hidden: !here },
+                  { label: "Remove…", onClick: () => remove(x), danger: true, hidden: !canDelete },
+                ]} /></span></Td>}
               </tr>
             ))}
           </Table>
@@ -151,10 +157,13 @@ function RoomsCard() {
   }
 
   async function remove(r: TreatmentRoom) {
-    if (!window.confirm(`Stop using "${r.name}"? Sessions already booked in it keep it.`)) return;
+    if (!await askConfirm(`Stop using "${r.name}"? Sessions already booked in it keep it.`, { title: "Remove room", confirmLabel: "Remove", danger: true })) return;
+    const body = { name: r.name, description: r.description, sortOrder: r.sort_order };
     try {
-      await api(`/api/rooms/${r.room_id}`, { method: "PUT", body: { name: r.name, description: r.description, sortOrder: r.sort_order, active: false } });
-      toast("Room removed");
+      await api(`/api/rooms/${r.room_id}`, { method: "PUT", body: { ...body, active: false } });
+      toast(`Room "${r.name}" removed`, { action: { label: "Undo", run: async () => {
+        try { await api(`/api/rooms/${r.room_id}`, { method: "PUT", body: { ...body, active: true } }); toast(`Room "${r.name}" is back`); reload(); } catch (e) { toast(errMsg(e)); }
+      } } });
       if (editing?.room_id === r.room_id) { setEditing(null); setName(""); setDescription(""); }
       reload();
     } catch (e) {
@@ -187,7 +196,7 @@ function RoomsCard() {
           {rooms.map(r => (
             <tr key={r.room_id}>
               <Td>{r.name}</Td>{hasDepartments && <Td>{r.department_name || "—"}</Td>}<Td>{r.description || "—"}</Td>
-              {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => { setEditing(r); setName(r.name); setDescription(r.description ?? ""); setDepartmentId(r.department_id ?? ""); }}>Edit</Button><Button variant="danger" onClick={() => remove(r)}>Remove</Button></span></Td>}
+              {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => { setEditing(r); setName(r.name); setDescription(r.description ?? ""); setDepartmentId(r.department_id ?? ""); }}>Edit</Button><RowMenu label={`More actions for ${r.name}`} items={[{ label: "Remove…", onClick: () => remove(r), danger: true }]} /></span></Td>}
             </tr>
           ))}
         </Table>

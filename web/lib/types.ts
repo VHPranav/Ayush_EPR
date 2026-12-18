@@ -285,9 +285,11 @@ export interface FinanceAgeing {
   overdue: number;
 }
 export interface InvoiceSummary { open_count: number; open_total: number | string; /** Still owed on open invoices (total less payments, plus refunds). */ open_owed?: number | string; invoiced_month: number | string; paid_month: number | string }
-export interface AuditEntry { details?: Record<string, unknown> | null; ip_address?: string | null; audit_id?: number; event_time: string; action: string; table_name: string | null; record_id: string | null; username?: string | null; display_name?: string | null;
+export interface AuditEntry { details?: Record<string, unknown> | null; ip_address?: string | null; audit_id?: number | string; event_time: string; action: string; table_name: string | null; record_id: string | null; username?: string | null; display_name?: string | null;
   /** Where the user was working; for a look at a record, the patient's location (and whether it is another one). */
-  location_name?: string | null; patient_location_name?: string | null; patient_uhid?: string | null }
+  location_name?: string | null; patient_location_name?: string | null; patient_uhid?: string | null;
+  /** Names for the ids in details and record_id (users, patients, rooms, programmes, departments, locations). */
+  refs?: Record<string, string> }
 
 /** A location as the administrator manages it. */
 export interface LocationRecord { location_id: string; name: string; code: string; address: string | null; country: string | null; is_default: boolean; active: boolean; staff: number; invoice_prefix?: string | null }

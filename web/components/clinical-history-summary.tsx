@@ -45,7 +45,7 @@ export function ClinicalHistorySummary() {
   const records = patient!.clinicalRecords as ClinicalRecord[];
   const medrec = useFetch<MedRec[]>(can("medrec.read") ? `/api/patients/${patient!.patient_id}/medication-reconciliation` : null);
 
-  // Allergies come with the patient (registration, intake form and Clinical Modules all write to the same list).
+  // Allergies come with the patient (registration, intake form and Clinical modules all write to the same list).
   const allergies = patient!.allergies;
 
   // Current medicines: the latest Initial exam's "Existing medicines" plus the reconciled list.
@@ -55,7 +55,7 @@ export function ClinicalHistorySummary() {
 
   // Latest vitals: the newest of the nurse's Vitals entries and the vitals typed in a doctor's assessment.
   const allVitals = records
-    .map(r => r.section === "VITALS" ? { r, v: (r.payload ?? {}) as Vitals, from: "Clinical Modules" }
+    .map(r => r.section === "VITALS" ? { r, v: (r.payload ?? {}) as Vitals, from: "Clinical modules" }
       : r.section === "INTEGRATED_CLINICAL_ASSESSMENT" ? { r, v: ((r.payload as { vitals?: Vitals } | null)?.vitals ?? {}), from: "Doctor assessment" } : null)
     .filter((x): x is { r: ClinicalRecord; v: Vitals; from: string } => !!x && filled(x.v))
     .sort((a, b) => b.r.created_at.localeCompare(a.r.created_at));
@@ -65,7 +65,7 @@ export function ClinicalHistorySummary() {
     <>
     <Card title="Allergies, medicines and vitals" aside={<Pill tone="gray">Recorded on other pages</Pill>}>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <Section title="Allergies / ADR" edit={[{ href: "/clinical", label: "Edit in Clinical Modules" }]}>
+        <Section title="Allergies / ADR" edit={[{ href: "/clinical", label: "Edit in Clinical modules" }]}>
           {!allergies ? <None>Not visible for your role.</None>
             : !allergies.length ? <None>No known allergies recorded.</None>
             : (
@@ -102,7 +102,7 @@ export function ClinicalHistorySummary() {
           {medrec.error && <p className="mt-1 text-xs text-danger">Reconciliation list could not be loaded.</p>}
         </Section>
 
-        <Section title="Latest vitals" edit={[{ href: "/clinical", label: "Add in Clinical Modules" }]}>
+        <Section title="Latest vitals" edit={[{ href: "/clinical", label: "Add in Clinical modules" }]}>
           {!vitals ? <None>No vitals recorded.</None> : (
             <>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
@@ -199,7 +199,7 @@ function InvestigationHistory({ patientId }: { patientId: string }) {
   const { data, error, loading } = useFetch<Investigation[]>(`/api/patients/${patientId}/investigations`);
   const open = (data ?? []).filter(i => i.status === "REQUESTED" || i.status === "RESULTED").length;
   return (
-    <Card title="Investigations" aside={<span className="flex items-center gap-3"><Pill tone="gray">{data?.length ?? 0}</Pill>{!!open && <Pill tone="amber">{`${open} open`}</Pill>}<Link href="/clinical" className="text-xs font-semibold text-brand hover:underline">Open Clinical Modules</Link></span>}>
+    <Card title="Investigations" aside={<span className="flex items-center gap-3"><Pill tone="gray">{data?.length ?? 0}</Pill>{!!open && <Pill tone="amber">{`${open} open`}</Pill>}<Link href="/clinical" className="text-xs font-semibold text-brand hover:underline">Open Clinical modules</Link></span>}>
       {error ? <None>Could not load: {error}</None> : loading && !data ? <None>Loading…</None> : !data?.length ? <None>No investigations yet.</None> : data.map((x, i) => {
         const st = INV_STATUS[x.status ?? (x.result_summary ? "RESULTED" : "REQUESTED")];
         return (
@@ -326,7 +326,7 @@ function ExamHistory({ records }: { records: ClinicalRecord[] }) {
 
 function VitalsHistory({ rows }: { rows: { r: ClinicalRecord; v: Vitals; from: string }[] }) {
   return (
-    <Card title="Vitals history" aside={<span className="flex items-center gap-3"><Pill tone="gray">{rows.length}</Pill><Link href="/clinical" className="text-xs font-semibold text-brand hover:underline">Open Clinical Modules</Link></span>}>
+    <Card title="Vitals history" aside={<span className="flex items-center gap-3"><Pill tone="gray">{rows.length}</Pill><Link href="/clinical" className="text-xs font-semibold text-brand hover:underline">Open Clinical modules</Link></span>}>
       {!rows.length ? <None>No vitals recorded.</None> : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-sm">

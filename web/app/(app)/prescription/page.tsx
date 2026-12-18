@@ -15,6 +15,7 @@ import { TherapyLabels } from "@/components/therapy-labels";
 import { DispensingHistoryCard } from "@/components/dispensing-history";
 import { AreaField, Button, Card, Empty, Field, Input, Modal, PageHead, Pill, RequirePatient, Select, TextField, ViewOnly } from "@/components/ui";
 import { PrescriptionSettingsCard } from "@/components/prescription-settings-card";
+import { askConfirm } from "@/components/confirm-dialog";
 
 /** Larger boxes for the therapy lines: taller, with slightly larger text. */
 const BOX = "h-12 text-[15px]";
@@ -80,7 +81,7 @@ function Prescription() {
   const [labelsRx, setLabelsRx] = useState<Rx | null>(null);
 
   const addTreatment = () => {
-    if (!master.length) return toast("Add Treatment Master records first in Treatment Master menu");
+    if (!master.length) return toast("Add treatments first in the Treatment master menu");
     setTreatments(r => [...r, { key: ++keySeq, treatmentId: master[0].treatment_id, frequency: "", duration: "" }]);
   };
   // Dose and timing start empty on purpose: a prescription must never carry a value the doctor did not pick.
@@ -129,9 +130,9 @@ function Prescription() {
     }
   }
 
-  const print = (rx: Rx, lang?: Lang) => {
+  const print = async (rx: Rx, lang?: Lang) => {
     if (!settings) return toast("Prescription settings are still loading");
-    if (lang && lang !== (rx.language ?? "en") && !window.confirm("The therapy sentences will be printed in the other language, but anything the doctor typed (instructions, diet, changes) stays as written. Continue?")) return;
+    if (lang && lang !== (rx.language ?? "en") && !await askConfirm("The therapy sentences will be printed in the other language, but anything the doctor typed (instructions, diet, changes) stays as written. Continue?")) return;
     if (!printPrescription(patient!, rx, settings, lang)) toast("Allow pop-ups for this site to print");
   };
 
@@ -224,7 +225,7 @@ function Prescription() {
           </div>
         ))}
         <Button onClick={addTreatment}>+ Add treatment</Button>
-        {!master.length && <span className="ml-3 text-xs text-muted">No treatments yet — add some in <Link href="/treatment-master" className="underline">Treatment Master</Link>.</span>}
+        {!master.length && <span className="ml-3 text-xs text-muted">No treatments yet — add some in <Link href="/treatment-master" className="underline">Treatment master</Link>.</span>}
       </Card>
 
       <Card title="Programme">

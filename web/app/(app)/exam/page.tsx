@@ -13,6 +13,7 @@ import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import type { ClinicalRecord } from "@/lib/types";
 import { Button, Card, Field, Input, PageHead, Pill, RequirePatient, Select, Textarea, ViewOnly } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const KINDS = ["Medicine", "Supplement", "Therapy"] as const;
 interface Med { kind: string; name: string; generic: string; reason: string; prescribedBy: string }
@@ -91,7 +92,7 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
     signedAt: latest?.created_at, onRestore: d => { if (d.form) { setF(d.form); setDirty(true); setFromIntakeForm(false); } },
   });
   async function discardDraft() {
-    if (!window.confirm("Discard your unsigned draft? The form goes back to the last signed exam.")) return;
+    if (!await askConfirm("Discard your unsigned draft? The form goes back to the last signed exam.", { danger: true })) return;
     try {
       await draft.discard();
       setF(fromRecord(latest));
@@ -107,10 +108,10 @@ function ExamForm({ latest }: { latest?: ClinicalRecord }) {
     return { ...e, medicines: k === "kind" ? sortMeds(medicines) : medicines };
   });
 
-  function prefill() {
+  async function prefill() {
     const p = fromIntake((intake!.payload ?? {}) as Record<string, string>);
     const empty = !f.diagnosis.trim() && !f.observations.trim() && !f.medicines.some(m => m.name.trim());
-    if (!empty && !window.confirm("Replace the diagnosis, observations and medicines below with the patient's intake answers?")) return;
+    if (!empty && !await askConfirm("Replace the diagnosis, observations and medicines below with the patient's intake answers?")) return;
     edit(e => ({ ...e, ...p }));
   }
 

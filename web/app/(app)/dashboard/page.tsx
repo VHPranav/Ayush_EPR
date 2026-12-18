@@ -126,7 +126,24 @@ interface MyActivity {
 
 const COLS: Record<number, string> = { 1: "xl:grid-cols-1", 2: "xl:grid-cols-2", 3: "xl:grid-cols-3", 4: "xl:grid-cols-4" };
 
+/** U-08: "Show N more" under a dashboard list opens the rest of it in place; "Show fewer" closes it again. */
+function MoreToggle({ total, limit, open, onToggle, tag = "li" }: { total: number; limit: number; open: boolean; onToggle: () => void; tag?: "li" | "div" }) {
+  if (total <= limit) return null;
+  const Tag = tag;
+  return (
+    <Tag className={tag === "div" ? "border-t border-line" : undefined}>
+      <button type="button" aria-expanded={open} onClick={onToggle} className="block w-full px-5 py-2.5 text-left text-sm font-semibold text-brand hover:bg-subtle">
+        {open ? "Show fewer" : `Show ${total - limit} more`}
+      </button>
+    </Tag>
+  );
+}
+
 export default function DashboardPage() {
+  // Dashboard lists opened with "Show N more".
+  const [openLists, setOpenLists] = useState<Record<string, boolean>>({});
+  const cap = (k: string, n: number) => (openLists[k] ? undefined : n);
+  const toggleList = (k: string) => setOpenLists(o => ({ ...o, [k]: !o[k] }));
   const { user, can } = useAuth();
   const router = useRouter();
   const toast = useToast();
@@ -152,7 +169,7 @@ export default function DashboardPage() {
   const showAudit = can("audit.read");
 
   const patients = useFetch<PatientSummary[]>(showPatients ? "/api/patients?q=" : null);
-  const stats = useFetch<{ total: number; months: { month: string; n: number }[] }>(showPatients ? "/api/stats/patients" : null);
+  const stats = useFetch<{ total: number; first?: string | null; months: { month: string; n: number }[] }>(showPatients ? "/api/stats/patients" : null);
   const followups = useFetch<FollowUp[]>(showAppts ? "/api/reception/followups?days=14" : null);
   const stock = useFetch<StockItem[]>(showStock ? "/api/pharmacy/stock" : null);
   const queue = useFetch<WaitingRx[]>(dispenser ? "/api/pharmacy/queue" : null);
@@ -186,6 +203,23 @@ export default function DashboardPage() {
   const waiting = useQueue(showAppts);
 
   const series = useMemo(() => (stats.data ? monthlySeries(stats.data.months, range) : null), [stats.data, range]);
+  // U-08: which months the chart covers, and (when the EPR's first registration falls inside them) where its data starts,
+  // so a flat line at the start reads as "no records yet" rather than "no new patients".
+  const rangeInfo = useMemo(() => {
+    if (!stats.data) return null;
+    const base = monthKey(new Date()), startK = base - (range - 1);
+    const name = (k: number, year: boolean) => new Date(Math.floor(k / 12), k % 12, 1).toLocaleString(undefined, year ? { month: "short", year: "numeric" } : { month: "short" });
+    const m = stats.data.first && /^(\d{4})-(\d{2})$/.exec(stats.data.first);
+    const firstK = m ? +m[1] * 12 + (+m[2] - 1) : null;
+    // Leading months with no registration at all (when the EPR's records do not simply start later).
+    const zeros = series ? series.findIndex(p => p.value > 0) : -1;
+    const lead = zeros >= 2 ? `${name(startK, false)} – ${name(startK + zeros - 1, true)}` : null;
+    return {
+      text: `${name(startK, Math.floor(startK / 12) !== Math.floor(base / 12))} – ${name(base, true)}`,
+      startsAt: firstK !== null && firstK > startK ? name(firstK, true) : null,
+      emptyLead: lead,
+    };
+  }, [stats.data, range, series]);
   const thisMonth = series?.[series.length - 1]?.value ?? 0;
   const lastMonth = series?.[series.length - 2]?.value ?? 0;
 
@@ -203,9 +237,10 @@ export default function DashboardPage() {
 
   const cards: ReactNode[] = [];
   if (showPatients) {
-    cards.push(<StatCard key="p" label="Patients" value={num(stats, stats.data?.total ?? 0)} />);
+    cards.push(<StatCard key="p" label="Patients" href="/reception" value={num(stats, stats.data?.total ?? 0)}
+      hint={admin && !stats.loading && !stats.error ? <span>{thisMonth} new this month</span> : null} />);
     if (!admin) cards.push(
-      <StatCard key="n" label="New this month" value={num(stats, thisMonth)}
+      <StatCard key="n" label="New this month" href="/reports" value={num(stats, thisMonth)}
         hint={!stats.loading && !stats.error ? <Delta value={thisMonth - lastMonth} label=" vs last month" /> : null} />,
     );
   }
@@ -215,48 +250,48 @@ export default function DashboardPage() {
     const maxH = health.data?.backups?.maxAgeHours ?? 26;
     const label = !health.data ? null : !health.data.backups ? "Not monitored here" : ageH == null ? "No backup found" : ageH > maxH ? (maxH > 26 ? `Older than ${Math.round(maxH / 24)} days` : "Older than a day") : "Recent";
     cards.push(
-      <StatCard key="bk" label="Last backup" value={health.loading ? "…" : latest ? fmtDateTime(latest) : "—"}
-        hint={label ? <Link href="/system"><Pill tone={!health.data!.backups ? "gray" : ageH == null ? "red" : ageH > maxH ? "amber" : "green"}>{label}</Pill></Link> : null} />,
+      <StatCard key="bk" label="Last backup" href="/system" value={health.loading ? "…" : latest ? fmtDateTime(latest) : "—"}
+        hint={label ? <span><Pill tone={!health.data!.backups ? "gray" : ageH == null ? "red" : ageH > maxH ? "amber" : "green"}>{label}</Pill></span> : null} />,
     );
   }
   if (showAppts) {
     // Today at this location: who is in the waiting room now, out of all of today's appointments.
     const g = waiting.groups;
     cards.push(
-      <StatCard key="a" label="Waiting now" value={num(waiting, g.waiting.length)}
-        hint={waiting.data ? <Link href="/queue" className="font-semibold text-brand hover:underline">{g.total} today · {g.done.filter(a => a.status === "COMPLETED").length} seen · {g.consulting.length} with doctor · {g.expected.length} expected</Link> : null} />,
+      <StatCard key="a" label="Waiting now" href="/queue" value={num(waiting, g.waiting.length)}
+        hint={waiting.data ? <span className="font-semibold text-brand">{g.total} today · {g.done.filter(a => a.status === "COMPLETED").length} seen · {g.consulting.length} with doctor · {g.expected.length} expected</span> : null} />,
     );
   }
   if (showMoney) {
     const s = money.data?.summary;
-    cards.push(<StatCard key="out" label="Outstanding" value={num(money, s ? fmtMoney(s.open_owed ?? s.open_total) : 0)} hint={s?.open_count ? <Link href="/billing" className="font-semibold text-brand hover:underline">{s.open_count} open invoice{s.open_count === 1 ? "" : "s"}</Link> : null} />);
-    cards.push(<StatCard key="inv" label="Invoiced this month" value={num(money, s ? fmtMoney(s.invoiced_month) : 0)} />);
+    cards.push(<StatCard key="out" label="Outstanding" href="/billing?view=all" value={num(money, s ? fmtMoney(s.open_owed ?? s.open_total) : 0)} hint={s?.open_count ? <span className="font-semibold text-brand">{s.open_count} open invoice{s.open_count === 1 ? "" : "s"}</span> : null} />);
+    cards.push(<StatCard key="inv" label="Invoiced this month" href="/finance" value={num(money, s ? fmtMoney(s.invoiced_month) : 0)} />);
   }
   if (dispenser) {
     cards.push(
-      <StatCard key="q" label="Prescriptions to dispense" value={num(queue, queue.data?.length ?? 0)}
-        hint={queue.data?.length ? <Link href="/dispensing" className="font-semibold text-brand hover:underline">Open dispensing</Link> : null} />,
+      <StatCard key="q" label="Prescriptions to dispense" href="/dispensing" value={num(queue, queue.data?.length ?? 0)}
+        hint={queue.data?.length ? <span className="font-semibold text-brand">Open dispensing</span> : null} />,
     );
   }
   if (showStock) {
     cards.push(
-      <StatCard key="l" label="Low-stock medicines" value={num(stock, lowStock.length)}
+      <StatCard key="l" label="Low-stock medicines" href="/pharmacy" value={num(stock, lowStock.length)}
         hint={lowStock.length ? <Pill tone="amber">Needs reorder</Pill> : null} />,
     );
     cards.push(
-      <StatCard key="e" label="Expiring within 30 days" value={num({ loading: stock.loading || now === null, error: stock.error }, expiring.length)}
+      <StatCard key="e" label="Expiring within 30 days" href="/pharmacy" value={num({ loading: stock.loading || now === null, error: stock.error }, expiring.length)}
         hint={expiring.length ? <Pill tone="red">Check batches</Pill> : null} />,
     );
   }
   if (showAudit) {
     if (crossOpens.data?.length) {
       const people = new Set(crossOpens.data.map(e => `${e.username}|${e.patient_uhid}`)).size;
-      cards.push(<StatCard key="xl" label="Records from another location · 7 days" value={people}
-        hint={<Link href="/audit" className="font-semibold text-brand hover:underline">See who opened what in the Audit log</Link>} />);
+      cards.push(<StatCard key="xl" label="Records from another location · 7 days" href="/audit?other=1" value={people}
+        hint={<span className="font-semibold text-brand">See who opened what in the Audit log</span>} />);
     }
-    cards.push(<StatCard key="ev" label="Audit events · last 24h" value={num({ loading: audit.loading || now === null, error: audit.error }, recentAudit.length)} />);
+    cards.push(<StatCard key="ev" label="Audit events · last 24h" href="/audit" value={num({ loading: audit.loading || now === null, error: audit.error }, recentAudit.length)} />);
     cards.push(
-      <StatCard key="fl" label="Failed logins · last 24h" value={num({ loading: audit.loading || now === null, error: audit.error }, failedLogins)}
+      <StatCard key="fl" label="Failed logins · last 24h" href="/audit?action=LOGIN_FAILURE" value={num({ loading: audit.loading || now === null, error: audit.error }, failedLogins)}
         hint={failedLogins ? <Pill tone="red">Review</Pill> : null} />,
     );
   }
@@ -311,7 +346,7 @@ export default function DashboardPage() {
         <>
           <div className="border-b border-line px-5 py-2.5 text-sm text-ink-2">{doneCount} done · {toCome} to come{sessionsShown.length - doneCount - toCome ? ` · ${sessionsShown.length - doneCount - toCome} missed` : ""}</div>
           <ul className="m-0 list-none divide-y divide-line p-0">
-            {sessionsShown.slice(0, 10).map(x => {
+            {sessionsShown.slice(0, cap("sessions", 10)).map(x => {
               const st = SESSION_STATUS[x.status] ?? { label: x.status, tone: "gray" as const };
               return (
                 <li key={x.id}>
@@ -328,7 +363,7 @@ export default function DashboardPage() {
               );
             })}
           </ul>
-          {sessionsShown.length > 10 && <div className="border-t border-line px-5 py-2.5 text-sm text-muted">and {sessionsShown.length - 10} more</div>}
+          <MoreToggle total={sessionsShown.length} limit={10} open={!!openLists.sessions} onToggle={() => toggleList("sessions")} tag="div" />
         </>
       ) : <Empty>{onlyMine && hasMine ? "No treatments for you today." : "No treatments booked today."}</Empty>}
       <div className="border-t border-line px-5 py-3 text-sm"><Link href="/therapy-schedule" className="font-semibold text-brand hover:underline">Open room schedule</Link></div>
@@ -339,7 +374,7 @@ export default function DashboardPage() {
     <Card title={`Ongoing programmes${ongoing.data ? ` · ${ongoing.data.length}` : ""}`} bodyClass="p-0">
       {ongoing.error ? <Empty>Could not load: {ongoing.error}</Empty> : ongoing.loading || !ongoing.data ? <Empty>Loading…</Empty> : ongoing.data.length ? (
         <ul className="m-0 list-none divide-y divide-line p-0">
-          {ongoing.data.slice(0, 10).map(e => (
+          {ongoing.data.slice(0, cap("ongoing", 10)).map(e => (
             <li key={e.enrolment_id}>
               <button type="button" disabled={!can("patients.view")} onClick={async () => { try { await open(e.patient_id); router.push("/sessions"); } catch (err) { toast(errMsg(err)); } }}
                 className="flex w-full items-center gap-3 px-5 py-3 text-left enabled:hover:bg-subtle">
@@ -356,7 +391,7 @@ export default function DashboardPage() {
               </button>
             </li>
           ))}
-          {ongoing.data.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {ongoing.data.length - 10} more</li>}
+          <MoreToggle total={ongoing.data.length} limit={10} open={!!openLists.ongoing} onToggle={() => toggleList("ongoing")} />
         </ul>
       ) : <Empty>No programmes running at this location.</Empty>}
     </Card>
@@ -375,7 +410,7 @@ export default function DashboardPage() {
     <Card title={`Treatments to schedule${toSchedule.data ? ` · ${scheduleItems.length}` : ""}`} bodyClass="p-0" aside={<span className="text-xs text-muted">prescribed, not booked yet</span>}>
       {toSchedule.error ? <Empty>Could not load: {toSchedule.error}</Empty> : !toSchedule.data ? <Empty>Loading…</Empty> : scheduleItems.length ? (
         <ul className="m-0 list-none divide-y divide-line p-0">
-          {scheduleItems.slice(0, 10).map(it => (
+          {scheduleItems.slice(0, cap("schedule", 10)).map(it => (
             <li key={it.key}>
               <button type="button" disabled={!can("patients.view")} onClick={async () => { try { await open(it.patient_id); router.push("/sessions"); } catch (err) { toast(errMsg(err)); } }}
                 className="flex w-full items-center gap-3 px-5 py-3 text-left enabled:hover:bg-subtle">
@@ -390,7 +425,7 @@ export default function DashboardPage() {
               </button>
             </li>
           ))}
-          {scheduleItems.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {scheduleItems.length - 10} more</li>}
+          <MoreToggle total={scheduleItems.length} limit={10} open={!!openLists.schedule} onToggle={() => toggleList("schedule")} />
         </ul>
       ) : <Empty>Everything prescribed is booked.</Empty>}
     </Card>
@@ -400,7 +435,7 @@ export default function DashboardPage() {
   const draftsPanel = !!drafts.data?.length && (
     <Card title={`Unsigned drafts · ${drafts.data.length}`} bodyClass="p-0" aside={<span className="text-xs text-muted">saved automatically, not in the record until signed</span>}>
       <ul className="m-0 list-none divide-y divide-line p-0">
-        {drafts.data.slice(0, 10).map(d => {
+        {drafts.data.slice(0, cap("drafts", 10)).map(d => {
           const form = DRAFT_FORM[d.section] ?? { label: d.section, href: "/record" };
           return (
             <li key={d.patient_id + d.section}>
@@ -416,7 +451,7 @@ export default function DashboardPage() {
             </li>
           );
         })}
-        {drafts.data.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {drafts.data.length - 10} more</li>}
+        <MoreToggle total={drafts.data.length} limit={10} open={!!openLists.drafts} onToggle={() => toggleList("drafts")} />
       </ul>
     </Card>
   );
@@ -434,7 +469,7 @@ export default function DashboardPage() {
       </span>}>
       {investigations.error ? <Empty>Could not load: {investigations.error}</Empty> : investigations.loading || !investigations.data ? <Empty>Loading…</Empty> : invShown.length ? (
         <ul className="m-0 list-none divide-y divide-line p-0">
-          {invShown.slice(0, 10).map(i => (
+          {invShown.slice(0, cap("inv", 10)).map(i => (
             <li key={i.id}>
               <button type="button" disabled={!can("patients.view")} onClick={async () => { try { await open(i.patient_id); router.push("/clinical"); } catch (err) { toast(errMsg(err)); } }}
                 className="flex w-full items-center gap-3 px-5 py-3 text-left enabled:hover:bg-subtle">
@@ -452,7 +487,7 @@ export default function DashboardPage() {
               </button>
             </li>
           ))}
-          {invShown.length > 10 && <li className="px-5 py-2.5 text-sm text-muted">and {invShown.length - 10} more</li>}
+          <MoreToggle total={invShown.length} limit={10} open={!!openLists.inv} onToggle={() => toggleList("inv")} />
         </ul>
       ) : <Empty>No investigations waiting for a result or a review.</Empty>}
     </Card>
@@ -465,7 +500,7 @@ export default function DashboardPage() {
     <Card title={`Refunds waiting for approval · ${waitingRefunds.length}`} bodyClass="p-0"
       aside={<Link href="/finance" className="text-sm font-semibold text-brand hover:underline">Open finance</Link>}>
       <ul className="m-0 list-none divide-y divide-line p-0">
-        {waitingRefunds.slice(0, 8).map(q => {
+        {waitingRefunds.slice(0, cap("refunds", 8)).map(q => {
           const own = q.requested_by === user?.id;
           return (
             <li key={q.request_id}>
@@ -483,7 +518,7 @@ export default function DashboardPage() {
             </li>
           );
         })}
-        {waitingRefunds.length > 8 && <li className="px-5 py-2.5 text-sm text-muted">and {waitingRefunds.length - 8} more</li>}
+        <MoreToggle total={waitingRefunds.length} limit={8} open={!!openLists.refunds} onToggle={() => toggleList("refunds")} />
       </ul>
       {!!toApprove.length && <p className="m-0 border-t border-line px-5 py-2.5 text-xs text-muted">{toApprove.length} to approve or reject on the Finance page.</p>}
     </Card>
@@ -495,7 +530,7 @@ export default function DashboardPage() {
     <Card title={`Possible duplicate patients · ${dupFlags.length}`} bodyClass="p-0"
       aside={<Link href="/patient-merge" className="text-sm font-semibold text-brand hover:underline">Open duplicate patients</Link>}>
       <ul className="m-0 list-none divide-y divide-line p-0">
-        {dupFlags.slice(0, 8).map(f => (
+        {dupFlags.slice(0, cap("dups", 8)).map(f => (
           <li key={f.flag_id} className="flex flex-wrap items-center gap-3 px-5 py-3">
             <Avatar name={f.name} size={34} />
             <div className="min-w-0 flex-1">
@@ -506,7 +541,7 @@ export default function DashboardPage() {
             <Button className="px-3 py-1.5" onClick={async () => { if (await dismissDuplicate(f, toast)) duplicates.reload(); }}>Not a duplicate</Button>
           </li>
         ))}
-        {dupFlags.length > 8 && <li className="px-5 py-2.5 text-sm text-muted">and {dupFlags.length - 8} more</li>}
+        <MoreToggle total={dupFlags.length} limit={8} open={!!openLists.dups} onToggle={() => toggleList("dups")} />
       </ul>
     </Card>
   );
@@ -556,7 +591,7 @@ export default function DashboardPage() {
     <Card title={`Your prescriptions waiting · ${mine.data.length}`} bodyClass="p-0"
       aside={queried ? <Pill tone="amber">{queried} queried by the pharmacist</Pill> : null}>
       <ul className="m-0 list-none divide-y divide-line p-0">
-        {mine.data.slice(0, 8).map(r => {
+        {mine.data.slice(0, cap("mine", 8)).map(r => {
           const review = r.review_status ? REVIEW[r.review_status] : { label: "Not reviewed", tone: "gray" as const };
           return (
             <li key={r.prescription_id}>
@@ -579,7 +614,7 @@ export default function DashboardPage() {
             </li>
           );
         })}
-        {mine.data.length > 8 && <li className="px-5 py-2.5 text-sm text-muted">and {mine.data.length - 8} more</li>}
+        <MoreToggle total={mine.data.length} limit={8} open={!!openLists.mine} onToggle={() => toggleList("mine")} />
       </ul>
     </Card>
   );
@@ -613,7 +648,7 @@ export default function DashboardPage() {
                 <span className="flex flex-wrap items-center gap-1.5">{e.location_name || "—"}
                   {e.details?.otherLocation === true && <Pill tone="amber">Patient at {e.patient_location_name || "another location"}</Pill>}</span>
               </Td>
-              <Td><span className="line-clamp-2 max-w-[28rem] text-xs text-muted">{detailText(e.details && { ...e.details, patientId: undefined }) || "—"}</span></Td>
+              <Td><span className="line-clamp-2 max-w-[28rem] text-xs text-muted">{detailText(e.details && { ...e.details, patientId: undefined }, e.refs) || "—"}</span></Td>
             </tr>
           ))}
         </Table>
@@ -667,7 +702,7 @@ export default function DashboardPage() {
             <section className={`rounded-2xl bg-white p-6 shadow-card ${showAppts ? "xl:col-span-2" : "xl:col-span-3"}`}>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-base font-semibold text-ink">New patients</div>
+                  <div className="text-base font-semibold text-ink">New patients{rangeInfo && <span className="font-normal text-muted"> · {rangeInfo.text}</span>}</div>
                   <div className="mt-3 text-[32px] font-semibold leading-9 tracking-tight text-ink">{series ? series.reduce((s, p) => s + p.value, 0) : "…"}</div>
                 </div>
                 <div className="flex gap-1 text-sm font-medium" role="tablist" aria-label="Range">
@@ -679,6 +714,8 @@ export default function DashboardPage() {
                   ))}
                 </div>
               </div>
+              {rangeInfo?.startsAt ? <p className="m-0 mt-1 text-sm text-muted">Patient records in the EPR start in {rangeInfo.startsAt}; earlier months show 0.</p>
+                : rangeInfo?.emptyLead ? <p className="m-0 mt-1 text-sm text-muted">No patients were registered {rangeInfo.emptyLead}.</p> : null}
               {series ? <AreaChart data={series} /> : <Empty>{stats.error ? `Could not load: ${stats.error}` : "Loading…"}</Empty>}
             </section>
           )}

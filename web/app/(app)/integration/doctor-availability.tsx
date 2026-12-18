@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { Copy, Plus, X } from "lucide-react";
+import { askConfirm } from "@/components/confirm-dialog";
 
 type Period = { starts: string; ends: string };
 type Hours = Period & { weekday: number; is_break: boolean };
@@ -284,8 +285,9 @@ function Editor({ doctor, timezone, doctors, onSelect, onSave }: {
   return <form className="availability-form" onSubmit={submit}>
     <fieldset disabled={saving} className="availability-fields">
       <div className="availability-toolbar">
-        <label>Doctor<select value={doctor.id} onChange={event => {
-          if (!dirty || window.confirm("Discard unsaved availability changes?")) onSelect(event.target.value);
+        <label>Doctor<select value={doctor.id} onChange={async event => {
+          const id = event.target.value;
+          if (!dirty || await askConfirm("Discard unsaved availability changes?", { confirmLabel: "Discard", danger: true })) onSelect(id);
         }}>{doctors.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Appointment length<select value={slot} onChange={event => setSlot(Number(event.target.value))}>
           {[...new Set([...SLOT_OPTIONS, slot])].sort((a, b) => a - b).map(length =>

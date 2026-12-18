@@ -9,7 +9,7 @@ import type { InvoiceSettings } from "@/lib/types";
 import { AreaField, Button, Card, Field, Grid, Pill, Select, TextField } from "@/components/ui";
 
 export type Vat = "EXEMPT" | "0" | "7" | "15" | "21";
-export const VATS: [Vat, string][] = [["EXEMPT", "Oslobođeno (exempt)"], ["0", "0 %"], ["7", "7 %"], ["15", "15 %"], ["21", "21 %"]];
+export const VATS: [Vat, string][] = [["EXEMPT", "Exempt"], ["0", "0 %"], ["7", "7 %"], ["15", "15 %"], ["21", "21 %"]];
 export const vatOf = (v: number | null | undefined): Vat => (v === null || v === undefined ? "EXEMPT" : (String(v) as Vat));
 
 /** Seller details printed on every invoice (company, PIB, bank account …); Super Admin only. */
@@ -69,16 +69,16 @@ function SettingsForm({ initial, locationName, onSaved }: { initial: InvoiceSett
         <TextField label="Address" value={f.seller.address ?? ""} onChange={seller("address")} />
         <TextField label="Postcode and city" value={f.seller.city ?? ""} onChange={seller("city")} />
         <TextField label="PIB" value={f.seller.pib ?? ""} onChange={seller("pib")} />
-        <TextField label="PDV no." value={f.seller.pdv ?? ""} onChange={seller("pdv")} />
+        <TextField label="VAT no. · PDV broj" value={f.seller.pdv ?? ""} onChange={seller("pdv")} />
         <TextField label="Phone" value={f.seller.phone ?? ""} onChange={seller("phone")} />
         <TextField label="Email" value={f.seller.email ?? ""} onChange={seller("email")} />
         <TextField label="Bank account (Žiro račun / IBAN)" value={f.seller.bankAccount ?? ""} onChange={seller("bankAccount")} />
         <TextField label="Bank name" value={f.seller.bankName ?? ""} onChange={seller("bankName")} />
         <TextField label="SWIFT" value={f.seller.swift ?? ""} onChange={seller("swift")} />
-        <TextField label="Place of issue (Mjesto)" value={f.place} onChange={v => setF(s => ({ ...s, place: v }))} />
+        <TextField label="Place of issue · Mjesto" value={f.place} onChange={v => setF(s => ({ ...s, place: v }))} />
         <TextField label="Payment term (days)" type="number" min={0} max={365} value={String(f.dueDays)} onChange={v => setF(s => ({ ...s, dueDays: Number(v) }))} />
-        <TextField label="Default unit (JM)" value={f.defaultUnit} onChange={v => setF(s => ({ ...s, defaultUnit: v }))} />
-        <Field label="Default PDV">
+        <TextField label="Default unit · JM" value={f.defaultUnit} onChange={v => setF(s => ({ ...s, defaultUnit: v }))} />
+        <Field label="Default VAT · PDV">
           <Select value={vatOf(f.defaultVat)} onChange={e => setF(s => ({ ...s, defaultVat: e.target.value === "EXEMPT" ? null : Number(e.target.value) }))}>
             {VATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </Select>

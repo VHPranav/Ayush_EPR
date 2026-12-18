@@ -93,7 +93,7 @@ export function detailRows(type: string | null | undefined, details: Record<stri
     .map(f => [f.label.replace(" (0–10)", ""), f.kind === "pain" ? `${details[f.key]}/10` : String(details[f.key])]);
 }
 
-/** A sensible type for a new session: from the therapy's Treatment Master category, else the user's therapist role. */
+/** A sensible type for a new session: from the therapy's Treatment master category, else the user's therapist role. */
 export function guessSessionType(category: string | null | undefined, roles: string[]): SessionType | "" {
   const c = (category ?? "").toLowerCase();
   if (c.includes("panchakarma")) return "PANCHAKARMA";

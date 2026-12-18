@@ -10,7 +10,8 @@ import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import type { ResourceBlock, RoomAppointment, ScheduledSession, StaffMember, TreatmentRoom } from "@/lib/types";
-import { Button, Card, Empty, Field, Grid, Input, PageHead, Pill, Select, TextField } from "@/components/ui";
+import { Button, Card, ChoosePatient, Empty, Field, Grid, Input, PageHead, Pill, Select, TextField } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 // The day's therapy sessions and room appointments per treatment room. Click a free slot to book the open patient there.
 const PX_PER_MIN = 1.2;
@@ -107,7 +108,7 @@ export default function TherapySchedulePage() {
 
   async function removeBlock(x: ResourceBlock) {
     const who = x.room_name ?? x.user_name ?? "";
-    if (!window.confirm(`Make ${who} available again ${x.start_time ? `${x.start_time}–${x.end_time}` : "all day"}?`)) return;
+    if (!await askConfirm(`Make ${who} available again ${x.start_time ? `${x.start_time}–${x.end_time}` : "all day"}?`)) return;
     try {
       await api(`/api/resource-blocks/${x.block_id}`, { method: "DELETE" });
       toast("Block removed");
@@ -166,7 +167,7 @@ export default function TherapySchedulePage() {
         )}
         {error ? <Empty>Could not load the schedule: {error}</Empty> : sessions === null || rooms === null ? <Empty>Loading…</Empty> : !columns.length ? (
           <Empty>
-            {rooms.length ? "No sessions or room appointments on this day." : <>No treatment rooms yet. {can("treatments.write") ? <Link href="/treatment-master" className="font-medium text-brand hover:underline">Add rooms in Treatment Master</Link> : "Ask a doctor to add them in Treatment Master."}</>}
+            {rooms.length ? "No sessions or room appointments on this day." : <>No treatment rooms yet. {can("treatments.write") ? <Link href="/treatment-master" className="font-medium text-brand hover:underline">Add rooms in Treatment master</Link> : "Ask a doctor to add them in Treatment master."}</>}
           </Empty>
         ) : (
           <div className="overflow-x-auto">
@@ -245,7 +246,7 @@ export default function TherapySchedulePage() {
       {canBook && (
         <div ref={formRef}>
           <Card title={patient ? `Book a session for ${patient.name} on ${date ? fmtDate(date) : ""}` : "Book a session"}>
-            {!patient ? <Empty>Open a patient in Reception, then click a free slot or fill this in to book them.</Empty> : <>
+            {!patient ? <ChoosePatient compact title="Choose the patient to book" hint="Find the patient here; then click a free slot above or fill in this form to book them." /> : <>
               {prescribed.length > 0 && (
                 <Field label="Prescribed treatment (optional)">
                   <Select aria-label="Prescribed treatment" value={b.prescriptionTreatmentId} onChange={e => setB(s => ({ ...s, prescriptionTreatmentId: e.target.value }))}>

@@ -2,7 +2,7 @@
 // Open patients, like browser tabs: several charts can be open at once and one of them is active. Every patient
 // page works on the active one (`patient`), exactly as before; the tab strip in the app shell switches between them.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, PATIENT_KEY, PATIENT_TABS_KEY } from "./api";
+import { api, LAST_CLOSED_KEY, PATIENT_KEY, PATIENT_TABS_KEY } from "./api";
 import { PatientRequests } from "./patient-requests";
 import type { Patient } from "./types";
 
@@ -127,6 +127,7 @@ export function PatientProvider({ children }: { children: ReactNode }) {
     const ts = tabsRef.current;
     const i = ts.findIndex(t => t.patient_id === id);
     const rest = ts.filter(t => t.patient_id !== id);
+    if (ts[i]) try { sessionStorage.setItem(LAST_CLOSED_KEY, JSON.stringify({ id, name: ts[i].name, uhid: ts[i].uhid })); } catch {}
     setTabs(rest);
     if (isActive) {
       setSwitching(false);

@@ -206,7 +206,14 @@ export function registerProgrammes({ app, pool, auth, audit }) {
     if (b.active === false && b.name === undefined) {
       const r = await c.query('UPDATE programmes SET active=false WHERE programme_id=$1 AND location_id=$2 RETURNING programme_id', [req.params.id, req.auth.location_id]);
       if (!r.rowCount) return res.status(404).json({ error: 'Programme not found' });
-      await audit(req, 'REMOVE_PROGRAMME', 'programmes', req.params.id);
+      await audit(req, 'REMOVE_PROGRAMME', 'programmes', req.params.id, null, (typeof req.body?.reason === 'string' && req.body.reason.trim() ? { reason: req.body.reason.trim().slice(0, 500) } : {}));
+      return res.json({ ok: true });
+    }
+    // { active: true } alone brings a removed programme back (Undo, U-11).
+    if (b.active === true && b.name === undefined) {
+      const r = await c.query('UPDATE programmes SET active=true WHERE programme_id=$1 AND NOT active AND location_id=$2 RETURNING programme_id', [req.params.id, req.auth.location_id]);
+      if (!r.rowCount) return res.status(404).json({ error: 'Removed programme not found' });
+      await audit(req, 'RESTORE_PROGRAMME', 'programmes', req.params.id);
       return res.json({ ok: true });
     }
     const { error, value: v } = readProgramme(b);

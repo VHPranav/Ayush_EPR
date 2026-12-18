@@ -1,5 +1,5 @@
 "use client";
-// Treatment plan linked to the assessment: Panchakarma, Yoga and Physiotherapy (therapies from the Treatment Master),
+// Treatment plan linked to the assessment: Panchakarma, Yoga and Physiotherapy (therapies from the Treatment master),
 // diet, lifestyle, goals and a review date. Each save is a new signed record (section TREATMENT_PLAN) that records
 // which doctor's and Ayurveda assessment it was based on; earlier plans stay listed below.
 import Link from "next/link";
@@ -20,6 +20,7 @@ import {
 import type { ClinicalRecord, ProgrammeEnrolment, TreatmentMaster } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
 import { AreaField, Button, Card, Field, Grid, Input, PageHead, Pill, RequirePatient, SelectField, ViewOnly } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const NOTE_BOX = "min-h-[120px] max-h-[480px] text-[15px] leading-relaxed [field-sizing:content]";
 
@@ -79,7 +80,7 @@ function PlanForm({ latest, previous, lastReviewed }: { latest?: ClinicalRecord;
     signedAt: latest?.created_at, onRestore: d => { if (d.form) { setF(d.form); setDirty(true); } },
   });
   async function discardDraft() {
-    if (!window.confirm("Discard your unsigned draft? The form goes back to the last signed plan.")) return;
+    if (!await askConfirm("Discard your unsigned draft? The form goes back to the last signed plan.", { danger: true })) return;
     try {
       await draft.discard();
       setF(startFrom(latest));
@@ -350,7 +351,7 @@ function BasisCard({ basis }: { basis: PlanBasis }) {
   );
 }
 
-/** One part of the plan (Panchakarma, Yoga, Physiotherapy): therapy rows picked from the Treatment Master. */
+/** One part of the plan (Panchakarma, Yoga, Physiotherapy): therapy rows picked from the Treatment master. */
 function PartCard({ label, partKey, items, options, onChange, canWrite }: {
   label: string; partKey: PlanPartKey; items: PlanItem[]; options: TreatmentMaster[]; onChange: (items: PlanItem[]) => void; canWrite: boolean;
 }) {
@@ -358,7 +359,7 @@ function PartCard({ label, partKey, items, options, onChange, canWrite }: {
   const setItem = (i: number, k: keyof PlanItem, v: string) => onChange(items.map((it, j) => {
     if (j !== i) return it;
     const next = { ...it, [k]: v };
-    // Picking a therapy from the Treatment Master fills in its usual frequency and duration when still empty.
+    // Picking a therapy from the Treatment master fills in its usual frequency and duration when still empty.
     const t = k === "name" ? options.find(o => o.name === v) : undefined;
     if (t) { next.frequency ||= t.default_frequency ?? ""; next.duration ||= t.default_duration ?? ""; }
     return next;
@@ -383,7 +384,7 @@ function PartCard({ label, partKey, items, options, onChange, canWrite }: {
           <Button onClick={() => onChange([...items, blankItem()])}><Plus size={16} /> Add {label} therapy</Button>
           {!options.length && (
             <span className="text-xs text-muted">
-              No {label} therapies in the <Link href="/treatment-master" className="underline">Treatment Master</Link> yet (category &quot;{label}&quot;). You can still type a name.
+              No {label} therapies in the <Link href="/treatment-master" className="underline">Treatment master</Link> yet (category &quot;{label}&quot;). You can still type a name.
             </span>
           )}
         </div>

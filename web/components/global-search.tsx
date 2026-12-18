@@ -87,7 +87,7 @@ export function GlobalSearch() {
         aria-controls="global-search-results"
         className="w-full rounded-xl border border-line-strong bg-white py-2.5 pl-10 pr-14 text-sm text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand-ring"
       />
-      <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-md bg-hover px-1.5 py-0.5 text-[11px] font-medium text-muted md:block">⌘ K</kbd>
+      <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-md bg-hover px-1.5 py-0.5 text-xs font-medium text-muted md:block">⌘ K</kbd>
 
       {showPanel && (
         <ul id="global-search-results" role="listbox" className="absolute left-0 right-0 top-[calc(100%+8px)] z-30 m-0 list-none overflow-hidden rounded-2xl bg-white p-1.5 shadow-pop">

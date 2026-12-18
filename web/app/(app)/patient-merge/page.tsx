@@ -11,6 +11,7 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import type { MergeCandidate, MergeRecord, MergeRequest, PatientSummary } from "@/lib/types";
 import { AreaField, Button, Card, Empty, Grid, Input, Modal, PageHead, Pill, Table, Td } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 type Labels = Record<string, string>;
 const STATUS: Record<MergeRequest["status"], { label: string; tone: "amber" | "green" | "red" | "gray" }> = {
@@ -220,7 +221,7 @@ export default function PatientMergePage() {
   }, []);
 
   async function cancel(r: MergeRequest) {
-    if (!window.confirm(`Cancel the request to merge ${r.duplicate_uhid} into ${r.keep_uhid}?`)) return;
+    if (!await askConfirm(`Cancel the request to merge ${r.duplicate_uhid} into ${r.keep_uhid}?`, { danger: true })) return;
     try {
       await api(`/api/patient-merges/${r.merge_id}/cancel`, { body: {} });
       toast("Request cancelled");

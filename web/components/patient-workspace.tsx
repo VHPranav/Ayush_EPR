@@ -249,18 +249,77 @@ export function PatientHead() {
   const { close } = usePatient();
   const { can } = useAuth();
   const pathname = usePathname();
+  // U-01: once the page is scrolled, the header shrinks to one line (name, number, age, allergy and red-flag chips)
+  // plus the tabs on one line, so the page keeps the room; back at the top the full header returns. Two thresholds
+  // so the change in height cannot make it flicker.
+  const headRef = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  const hasPatient = !!info;
+  useEffect(() => {
+    const main = headRef.current?.closest("main");
+    if (!main) return;
+    // Only on pages long enough to stay scrolled after the header shrinks (~140px), or it would flicker.
+    const onScroll = () => setCompact(c => (c ? main.scrollTop > 8 : main.scrollTop > 80 && main.scrollHeight - main.clientHeight > 300));
+    main.addEventListener("scroll", onScroll, { passive: true });
+    return () => main.removeEventListener("scroll", onScroll);
+  }, [hasPatient]);
+  // In the one-line header the tabs scroll sideways: keep the open page's tab in view.
+  useEffect(() => {
+    if (!compact) return;
+    const nav = headRef.current?.querySelector<HTMLElement>("[data-tab-scroll]");
+    const tab = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !tab) return;
+    const l = tab.getBoundingClientRect().left - nav.getBoundingClientRect().left + nav.scrollLeft, r = l + tab.offsetWidth;
+    if (l < nav.scrollLeft || r > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = r - nav.clientWidth + 24;
+  }, [compact, pathname]);
+  // U-01: a field that gets focus (Tab, or a form error) scrolls to just below the sticky header, whatever its height now.
+  useEffect(() => {
+    const head = headRef.current;
+    const main = head?.closest("main");
+    if (!head || !main) return;
+    // --patient-head-h lets a page put its own sticky bar (the Doctor page jump menu) just below the header.
+    const ro = new ResizeObserver(() => {
+      const h = Math.ceil(head.offsetHeight);
+      main.style.scrollPaddingTop = `${h + 16}px`;
+      main.style.setProperty("--patient-head-h", `${h}px`);
+    });
+    ro.observe(head);
+    return () => { ro.disconnect(); main.style.scrollPaddingTop = ""; main.style.removeProperty("--patient-head-h"); };
+  }, [hasPatient]);
   // No patient open: keep the same space under the top bar so the page heading does not touch it.
   if (!info) return <div className="h-4" />;
   const { p, age, openVisits, allergies, alerts } = info;
+  const facts = [p.sex || null, age !== null ? `${age} yrs` : null].filter(Boolean).join(" · ");
   const modules = MODULES.filter(m => can(m.perm));
   const main = modules.filter(m => !m.more);
   const more = modules.filter(m => m.more);
   const moreActive = more.find(m => m.href === pathname);
 
   return (
-    <div className="sticky top-0 z-20 -mx-1 mb-3 bg-panel px-1 pt-2">
+    <div ref={headRef} data-patient-head className="sticky top-0 z-20 -mx-1 mb-3 bg-panel px-1 pt-2">
       <div className="rounded-2xl bg-white shadow-card">
-        <div className="min-[1440px]:hidden">
+        {compact && (
+          <div className="flex items-center gap-2 overflow-hidden px-3 py-1.5 min-[1440px]:hidden">
+            <Avatar name={p.name} size={26} />
+            <b className="truncate text-sm font-semibold text-ink">{p.name}</b>
+            <span className="shrink-0 rounded-md bg-brand-soft px-1.5 py-0.5 text-xs font-semibold text-brand">{p.uhid}</span>
+            {facts && <span className="shrink-0 text-xs text-muted">{facts}</span>}
+            {allergies.length > 0 && (
+              <span role="alert" title={allergies.map(a => `${a.allergen}${a.severity ? ` (${a.severity})` : ""}${a.reaction ? ` — ${a.reaction}` : ""}`).join("; ")}
+                className="min-w-0 truncate rounded-md bg-danger-soft px-2 py-0.5 text-xs font-semibold text-danger">
+                Allergies: {allergies.map(a => a.allergen).join(", ")}
+              </span>
+            )}
+            {alerts.length > 0 && (
+              <Link href="/safety" role="alert" title={alerts.map(a => a.title).join("; ")}
+                className="shrink-0 rounded-md border border-danger/40 bg-danger-soft px-2 py-0.5 text-xs font-semibold text-danger hover:border-danger">
+                ⚠ {alerts.length} red flag{alerts.length === 1 ? "" : "s"}
+              </Link>
+            )}
+            <button type="button" onClick={close} aria-label="Close patient" title="Close patient" className="ml-auto shrink-0 rounded-lg p-1 text-muted hover:bg-hover hover:text-ink"><X size={15} /></button>
+          </div>
+        )}
+        <div className={compact ? "hidden" : "min-[1440px]:hidden"}>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
             <Avatar name={p.name} size={44} />
             <div className="min-w-0 flex-1">
@@ -283,7 +342,9 @@ export function PatientHead() {
           <AllergyAlert allergies={allergies} className="mx-4 mb-3" />
           <DuplicateAlert patientId={p.patient_id} className="mx-4 mb-3" />
         </div>
-        <nav aria-label="Patient pages" className="flex flex-wrap border-t border-line px-2 min-[1440px]:border-t-0">
+        <nav aria-label="Patient pages" className={`flex border-t border-line px-2 min-[1440px]:border-t-0 ${compact ? "flex-nowrap" : "flex-wrap"}`}>
+          {/* One line when compact: these tabs scroll sideways; More stays outside the scroll so its menu is not cut off. */}
+          <div data-tab-scroll className={compact ? "flex min-w-0 flex-1 flex-nowrap overflow-x-auto [scrollbar-width:thin]" : "contents"}>
           {main.map(m => {
             const active = pathname === m.href;
             const Icon = m.icon;
@@ -292,13 +353,14 @@ export function PatientHead() {
                 key={m.href}
                 href={m.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex shrink-0 items-center gap-1 border-b-2 px-2 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-2 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}
               >
                 <Icon size={16} aria-hidden className={active ? "text-brand" : "text-muted"} />
                 {m.label}
               </Link>
             );
           })}
+          </div>
           {more.length > 0 && <MoreMenu items={more} active={moreActive} />}
         </nav>
       </div>
@@ -309,6 +371,8 @@ export function PatientHead() {
 /** "More" tab: the less used patient pages in a small menu. Shows the open one's name when one of them is open. */
 function MoreMenu({ items, active }: { items: typeof MODULES; active?: (typeof MODULES)[number] }) {
   const [open, setOpen] = useState(false);
+  // Open the menu towards the left when there is no room for it on the right (the button sits at the far right in the one-line header).
+  const [alignRight, setAlignRight] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
   useEffect(() => {
@@ -324,14 +388,14 @@ function MoreMenu({ items, active }: { items: typeof MODULES; active?: (typeof M
   const Icon = active?.icon ?? MoreHorizontal;
   return (
     <div ref={box} className="relative">
-      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}
-        className={`flex shrink-0 items-center gap-1 border-b-2 px-2 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}>
+      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={e => { setAlignRight(e.currentTarget.getBoundingClientRect().left + 232 > window.innerWidth); setOpen(o => !o); }}
+        className={`flex shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-2 py-2.5 text-sm font-medium transition-colors ${active ? "border-brand text-brand" : "border-transparent text-ink-2 hover:text-ink"}`}>
         <Icon size={16} aria-hidden className={active ? "text-brand" : "text-muted"} />
         {active ? active.label : "More"}
         <ChevronDown size={14} aria-hidden className={`transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
-        <div role="menu" className="absolute left-0 top-full z-30 mt-1 w-56 rounded-xl bg-white p-1.5 shadow-pop">
+        <div role="menu" className={`absolute ${alignRight ? "right-0" : "left-0"} top-full z-30 mt-1 w-56 rounded-xl bg-white p-1.5 shadow-pop`}>
           {items.map(m => {
             const I = m.icon;
             const on = m.href === pathname;
@@ -468,7 +532,7 @@ function RecentHistory({ patient }: { patient: Patient }) {
               <Link href={h.href} className="group block">
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-sm font-medium leading-tight text-ink group-hover:text-brand">{h.title}</span>
-                  {h.status && <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-none ${STATUS_STYLE[h.status.tone]}`}>{h.status.label}</span>}
+                  {h.status && <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-semibold leading-none ${STATUS_STYLE[h.status.tone]}`}>{h.status.label}</span>}
                 </div>
                 <div className="mt-0.5 truncate text-xs text-muted">{[fmtDateEU(h.at), h.detail].filter(Boolean).join(" · ")}</div>
               </Link>
@@ -516,23 +580,25 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
     return () => clearTimeout(t);
   }, [q]);
 
-  const range = useMemo(() => {
+  const { range, dayStart } = useMemo(() => {
     const from = new Date();
     from.setHours(0, 0, 0, 0);
     const to = new Date(from);
     to.setDate(to.getDate() + 1);
-    return `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`;
+    return { range: `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`, dayStart: from.getTime() };
   }, []);
   const searching = term.length >= 2;
   const today = useFetch<TodayAppointment[]>(canToday && view === "today" && !searching ? `/api/appointments?${range}` : null);
   const people = useFetch<PatientSummary[]>(can("patients.view") && (searching || view === "recent") ? `/api/patients?q=${encodeURIComponent(searching ? term : "")}` : null);
+  // Today also lists the patients registered today who have no appointment yet (the newest registrations).
+  const fresh = useFetch<PatientSummary[]>(can("patients.view") && canToday && view === "today" && !searching ? "/api/patients?q=" : null);
   // A patient registered or booked from the calendar shows here at once.
-  const { reload: reloadPeople } = people, { reload: reloadToday } = today;
+  const { reload: reloadPeople } = people, { reload: reloadToday } = today, { reload: reloadFresh } = fresh;
   useEffect(() => {
-    const refresh = () => { reloadPeople(); reloadToday(); };
+    const refresh = () => { reloadPeople(); reloadToday(); reloadFresh(); };
     window.addEventListener(PATIENTS_CHANGED, refresh);
     return () => window.removeEventListener(PATIENTS_CHANGED, refresh);
-  }, [reloadPeople, reloadToday]);
+  }, [reloadPeople, reloadToday, reloadFresh]);
 
   const openIds = new Set(tabs.map(t => t.patient_id));
   async function pick(id: string) {
@@ -581,10 +647,18 @@ export function PatientsPanel({ searchRef }: { searchRef: React.RefObject<HTMLIn
       : <ul className="space-y-0.5">{people.data.slice(0, 50).map(p => row(p.patient_id, p.name, [p.uhid, p.sex, ageOf(p.dob) !== null ? `${ageOf(p.dob)}y` : null, p.phone, p.other_location].filter(Boolean).join(" · ")))}</ul>;
   } else {
     const list = (today.data ?? []).filter(a => a.status !== "CANCELLED");
+    const booked = new Set(list.map(a => a.patient_id));
+    const unbooked = (fresh.data ?? []).filter(p => new Date(p.registered_at).getTime() >= dayStart && !booked.has(p.patient_id) && !p.other_location);
     body = today.error ? <p className="px-2 text-sm text-muted">Could not load: {today.error}</p>
       : today.loading ? <p className="px-2 text-sm text-muted">Loading…</p>
-      : !list.length ? <p className="px-2 text-sm text-muted">No appointments today.</p>
-      : <ul className="space-y-0.5">{list.map(a => row(a.patient_id, a.name, [a.uhid, a.type?.toLowerCase(), a.provider_name].filter(Boolean).join(" · "), time(a.appointment_at)))}</ul>;
+      : <>
+        {list.length ? <ul className="space-y-0.5">{list.map(a => row(a.patient_id, a.name, [a.uhid, a.type?.toLowerCase(), a.provider_name].filter(Boolean).join(" · "), time(a.appointment_at)))}</ul>
+          : <p className="px-2 text-sm text-muted">No appointments today.</p>}
+        {unbooked.length > 0 && <>
+          <h3 className="m-0 mt-3 px-2 pb-1 text-xs font-medium uppercase tracking-wider text-muted">Registered today, not booked</h3>
+          <ul className="space-y-0.5">{unbooked.map(p => row(p.patient_id, p.name, [p.uhid, "not booked yet"].join(" · "), time(p.registered_at)))}</ul>
+        </>}
+      </>;
   }
 
   return (

@@ -9,7 +9,8 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import type { DispensedLogLine, Medicine, StockAdjustment, StockItem } from "@/lib/types";
 import { FORMS } from "@/lib/prescription-text";
-import { Button, Card, Empty, Field, Grid, Input, PageHead, Pill, Select, Table, TextField, Td } from "@/components/ui";
+import { Button, Card, Empty, Field, Grid, Input, PageHead, Pill, RowMenu, Select, Table, TextField, Td } from "@/components/ui";
+import { askReason } from "@/components/confirm-dialog";
 import { PharmacyReport, PurchaseOrdersView, PurchasesView, SuppliersView } from "@/components/pharmacy-extras";
 
 /** Adjustment reasons: which way each one moves stock. BATCH_EDIT is recorded when a batch is edited. */
@@ -107,10 +108,16 @@ export default function PharmacyPage() {
   }
 
   async function remove(x: StockItem) {
-    if (!window.confirm(`Remove ${x.medicine_name}${x.batch_no ? ` (batch ${x.batch_no})` : ""} from stock?`)) return;
+    const what = `${x.medicine_name}${x.batch_no ? ` (batch ${x.batch_no})` : ""}`;
+    // A stock line that disappears is a stock question later; the reason goes into the audit log (U-11).
+    const reason = await askReason(`Remove ${what} from stock? ${x.quantity} ${x.unit || ""} will no longer be counted. To correct the quantity, use Adjust instead.`,
+      { title: "Remove stock line", confirmLabel: "Remove", reasonLabel: "Why is it removed?", minLength: 3 });
+    if (reason === null) return;
     try {
-      await api(`/api/pharmacy/stock/${x.stock_id}`, { method: "DELETE" });
-      toast("Stock item removed");
+      await api(`/api/pharmacy/stock/${x.stock_id}`, { method: "DELETE", body: { reason } });
+      toast(`${what} removed`, { action: { label: "Undo", run: async () => {
+        try { await api(`/api/pharmacy/stock/${x.stock_id}/restore`, { method: "POST" }); toast(`${what} is back`); reload(); } catch (e) { toast(errMsg(e)); }
+      } } });
       reload();
     } catch (e) {
       toast(errMsg(e));
@@ -218,7 +225,7 @@ export default function PharmacyPage() {
               <tr key={x.stock_id}>
                 <Td><span title={x.medicine_ingredients ? `Ingredients: ${x.medicine_ingredients}` : undefined}>{x.medicine_name}</span>{x.medicine_ingredients && <span className="block max-w-xs truncate text-xs text-muted">{x.medicine_ingredients}</span>}</Td><Td>{x.form || "—"}</Td><Td>{x.batch_no || "—"}</Td><Td>{fmtDate(x.expiry_date)}{daysLeft(x.expiry_date) <= 30 && <span className="ml-2"><Pill tone="red">{daysLeft(x.expiry_date) < 0 ? "Expired" : `${daysLeft(x.expiry_date)}d left`}</Pill></span>}</Td>
                 <Td>{x.quantity}{x.low_stock && <span className="ml-2"><Pill tone="amber">Low</Pill></span>}</Td><Td>{x.unit || "—"}</Td><Td>{x.reorder_level}</Td>
-                {can("pharmacy.write") && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button><Button onClick={() => startAdjust(x)}>Adjust</Button><Button variant="danger" onClick={() => remove(x)}>Remove</Button></span></Td>}
+                {can("pharmacy.write") && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button><Button onClick={() => startAdjust(x)}>Adjust</Button><RowMenu label={`More actions for ${x.medicine_name}`} items={[{ label: "Remove…", onClick: () => remove(x), danger: true }]} /></span></Td>}
               </tr>
             ))}
           </Table>

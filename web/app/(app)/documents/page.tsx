@@ -45,7 +45,7 @@ async function shrink(file: File): Promise<File> {
 export default function DocumentsPage() {
   return (
     <>
-      <PageHead title="Documents & reports" subtitle="Take a photo of a report or upload a PDF. Everything is stored on the server and opens right here." />
+      <PageHead title="Documents" subtitle="Take a photo of a report or upload a PDF. Everything is stored on the server and opens right here." />
       <RequirePatient><Documents /></RequirePatient>
     </>
   );

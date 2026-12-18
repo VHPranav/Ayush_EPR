@@ -8,7 +8,7 @@ import { useFetch } from "./use-fetch";
 const POLL_MS = 20_000;
 
 /** Start and end of today in the browser's time zone, fixed after mount so the request path stays stable. */
-function useToday() {
+export function useToday() {
   const [day, setDay] = useState<{ from: string; to: string; key: string } | null>(null);
   useEffect(() => {
     const set = () => {
@@ -45,19 +45,21 @@ export function useQueue(enabled = true) {
     window.addEventListener("focus", reload);
     return () => { clearInterval(t); window.removeEventListener("focus", reload); };
   }, [enabled, reload]);
-  const groups = useMemo(() => {
-    const list = q.data?.appointments ?? [];
-    const by = (s: string) => list.filter(a => a.status === s);
-    const at = (v: string | null) => (v ? new Date(v).getTime() : 0);
-    return {
-      expected: by("SCHEDULED"),
-      waiting: by("CHECKED_IN").sort((a, b) => at(a.checked_in_at) - at(b.checked_in_at)),
-      consulting: by("IN_CONSULTATION").sort((a, b) => at(a.consultation_started_at) - at(b.consultation_started_at)),
-      done: list.filter(a => a.status === "COMPLETED" || a.status === "NO_SHOW").sort((a, b) => at(b.completed_at ?? b.appointment_at) - at(a.completed_at ?? a.appointment_at)),
-      total: list.length,
-    };
-  }, [q.data]);
+  const groups = useMemo(() => groupQueue(q.data?.appointments ?? []), [q.data]);
   return { ...q, groups };
+}
+
+/** The day's entries by lane: Expected, Waiting (longest first), In consultation, and Finished (latest first). */
+export function groupQueue(list: QueueEntry[]) {
+  const by = (s: string) => list.filter(a => a.status === s);
+  const at = (v: string | null) => (v ? new Date(v).getTime() : 0);
+  return {
+    expected: by("SCHEDULED"),
+    waiting: by("CHECKED_IN").sort((a, b) => at(a.checked_in_at) - at(b.checked_in_at)),
+    consulting: by("IN_CONSULTATION").sort((a, b) => at(a.consultation_started_at) - at(b.consultation_started_at)),
+    done: list.filter(a => a.status === "COMPLETED" || a.status === "NO_SHOW").sort((a, b) => at(b.completed_at ?? b.appointment_at) - at(a.completed_at ?? a.appointment_at)),
+    total: list.length,
+  };
 }
 
 /** Whole minutes from `since` to `now`. */

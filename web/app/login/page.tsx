@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { DottedGlobe } from "@/components/dotted-globe";
 import { Button, Field, Input } from "@/components/ui";
-import { DEMO, EXPIRED_KEY, checkHealth } from "@/lib/api";
+import { DEMO, EXPIRED_KEY, RETURN_KEY, checkHealth, safeReturn } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg } from "@/lib/format";
 
@@ -75,9 +75,12 @@ export default function LoginPage() {
     if (!(ready && user) || user.chooseLocation) return;
     let back = "/dashboard";
     try {
-      const p = sessionStorage.getItem(EXPIRED_KEY);
+      // A page opened before signing in (with its ?query), else the page the session expired on.
+      const opened = sessionStorage.getItem(RETURN_KEY), expired = sessionStorage.getItem(EXPIRED_KEY);
+      sessionStorage.removeItem(RETURN_KEY);
       sessionStorage.removeItem(EXPIRED_KEY);
-      if (p && p.startsWith("/") && !p.startsWith("//") && p !== "/login" && p !== "/") back = p;
+      if (safeReturn(opened)) back = opened!;
+      else if (safeReturn(expired)) back = expired!;
     } catch {}
     router.replace(back);
   }, [ready, user, router]);

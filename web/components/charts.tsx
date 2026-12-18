@@ -45,7 +45,7 @@ export function AreaChart({ data, unit = "" }: { data: Point[]; unit?: string })
         {ticks.map(t => (
           <g key={t}>
             <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} stroke="var(--color-line)" strokeWidth="1" />
-            <text x={PAD.l - 8} y={y(t) + 4} textAnchor="end" fontSize="11" fill="var(--color-muted)">{Number.isInteger(t) ? t : t.toFixed(1)}</text>
+            <text x={PAD.l - 8} y={y(t) + 4} textAnchor="end" fontSize="12" fill="var(--color-muted)">{Number.isInteger(t) ? t : t.toFixed(1)}</text>
           </g>
         ))}
         {area && <path d={area} fill={`url(#${gid})`} />}
@@ -60,7 +60,7 @@ export function AreaChart({ data, unit = "" }: { data: Point[]; unit?: string })
           </g>
         )}
         {data.map((d, i) => (
-          <text key={d.label} x={x(i)} y={H - 6} textAnchor="middle" fontSize="11" fill="var(--color-muted)">{d.label}</text>
+          <text key={d.label} x={x(i)} y={H - 6} textAnchor="middle" fontSize="12" fill="var(--color-muted)">{d.label}</text>
         ))}
         {/* Hit targets wider than the marks */}
         {data.map((d, i) => {

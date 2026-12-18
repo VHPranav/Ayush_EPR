@@ -9,6 +9,7 @@ import { money } from "@/lib/format";
 import { roleLabel } from "@/lib/roles";
 import Link from "next/link";
 import { Button, Card, Empty, Grid, PageHead, Pill, Table, TextField, Td } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 // Clinic locations (Ayush Montenegro, Ayush London, Vivum centres…). Patient records are shared by every location;
 // rooms, schedules, appointments, programmes and invoices belong to one. Staff are given locations on the Users page.
@@ -89,7 +90,7 @@ export default function LocationsPage() {
                     <Button variant={viewing === l.location_id ? "primary" : undefined} onClick={() => setViewing(v => v === l.location_id ? null : l.location_id)}>{viewing === l.location_id ? "Hide" : "View"}</Button>
                     {l.active ? <>
                       <Button onClick={() => { setEditing(l); setF({ name: l.name, code: l.code, country: l.country ?? "", address: l.address ?? "", invoicePrefix: l.invoice_prefix ?? "" }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Edit</Button>
-                      {!l.is_default && <Button variant="danger" onClick={() => window.confirm(`Close ${l.name}? Staff can no longer work there; its records are kept.`) && save(false, l)}>Close</Button>}
+                      {!l.is_default && <Button variant="danger" onClick={async () => { if (await askConfirm(`Close ${l.name}? Staff can no longer work there; its records are kept.`, { title: "Close location", confirmLabel: "Close location", danger: true })) save(false, l); }}>Close</Button>}
                     </> : <Button onClick={() => reopen(l)}>Reopen</Button>}
                   </span>
                 </Td>
@@ -107,7 +108,7 @@ export default function LocationsPage() {
 
 /**
  * One location at a glance: who works there, its rooms, which services it offers and at what price. Read-only;
- * staff are changed on the Users page and rooms, services and location prices in Treatment Master.
+ * staff are changed on the Users page and rooms, services and location prices in Treatment master.
  */
 function LocationOverviewCard({ id, onClose }: { id: string; onClose: () => void }) {
   const { data: o, error } = useFetch<LocationOverview>(`/api/locations/${id}/overview`);
@@ -155,7 +156,7 @@ function LocationOverviewCard({ id, onClose }: { id: string; onClose: () => void
       <h3 className="mb-1 mt-4 text-sm font-semibold">Services and prices</h3>
       <p className="mt-0 text-xs text-muted">
         {ownPrices ? `${ownPrices} service${ownPrices === 1 ? " has" : "s have"} a price of its own here; the rest use the clinic rate.` : "All services use the clinic rate here."}
-        {" "}To change what is offered or set a location price, switch to this location and open <Link className="font-semibold text-brand hover:underline" href="/treatment-master">Treatment Master</Link>.
+        {" "}To change what is offered or set a location price, switch to this location and open <Link className="font-semibold text-brand hover:underline" href="/treatment-master">Treatment master</Link>.
       </p>
       {o.services.length ? (
         <Table head={["Service", "Category", "Department", "Clinic rate", "Price here", "Offered here"]}>
@@ -170,7 +171,7 @@ function LocationOverviewCard({ id, onClose }: { id: string; onClose: () => void
             </tr>
           ))}
         </Table>
-      ) : <Empty>No services in Treatment Master yet.</Empty>}
+      ) : <Empty>No services in Treatment master yet.</Empty>}
     </Card>
   );
 }
@@ -238,7 +239,7 @@ const blankDept = { name: "", description: "" };
 
 /**
  * Clinic-wide departments (e.g. Consultation, Panchakarma, Yoga, Physiotherapy). Staff are put in departments on the
- * Users page; rooms and services get theirs in Treatment Master, where each location also chooses which services it offers.
+ * Users page; rooms and services get theirs in Treatment master, where each location also chooses which services it offers.
  */
 function DepartmentsCard() {
   const toast = useToast();
@@ -262,7 +263,7 @@ function DepartmentsCard() {
   }
 
   async function setActive(d: Department, active: boolean) {
-    if (!active && !window.confirm(`Close ${d.name}? Staff, rooms and services keep their history; it can no longer be chosen.`)) return;
+    if (!active && !await askConfirm(`Close ${d.name}? Staff, rooms and services keep their history; it can no longer be chosen.`, { danger: true })) return;
     try {
       await api(`/api/departments/${d.department_id}`, { method: "PUT", body: { name: d.name, description: d.description, sortOrder: d.sort_order, active } });
       toast(active ? "Department reopened" : "Department closed");
@@ -275,7 +276,7 @@ function DepartmentsCard() {
 
   return (
     <Card title="Departments">
-      <p className="mt-0 text-sm text-muted">Departments are the same at every location. Put staff in them on the Users page; give rooms and services a department in Treatment Master, where each location also marks the services it offers.</p>
+      <p className="mt-0 text-sm text-muted">Departments are the same at every location. Put staff in them on the Users page; give rooms and services a department in Treatment master, where each location also marks the services it offers.</p>
       <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_2fr_auto]">
         <TextField label={editing ? "Department name*" : "New department*"} value={f.name} onChange={v => setF(s => ({ ...s, name: v }))} placeholder="e.g. Panchakarma" maxLength={100} />
         <TextField label="Description" value={f.description} onChange={v => setF(s => ({ ...s, description: v }))} placeholder="e.g. Detox therapies and oil treatments" />

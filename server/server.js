@@ -24,6 +24,7 @@ import { registerTherapyRooms, checkBooking, checkAppointmentRoom, isUuid, syncS
 import { registerProgrammes } from './programmes.js';
 import { registerLocations, ensureSessionLocation, userLocations } from './locations.js';
 import { registerFinance, accountMoney, recordReceipt, METHODS } from './finance.js';
+const round2 = n => Math.round(n * 100) / 100;
 import { registerReviews, scoreError, TIMEPOINTS } from './reviews.js';
 import { registerReports } from './reports.js';
 import { registerPurchases } from './purchases.js';
@@ -125,7 +126,8 @@ const audit = async (c, optsOrAction, ...rest) => {
     action = optsOrAction;
     tableName = rest[0] || null;
     recordId = rest[1] || null;
-    details = rest[2] ? { patientId: rest[2], ...(rest[3] || {}) } : null;
+    // Details are kept even without a patient (e.g. the reason for removing a stock line, U-11).
+    details = rest[2] || rest[3] ? { ...(rest[2] ? { patientId: rest[2] } : {}), ...(rest[3] || {}) } : null;
     userId = req?.auth?.user_id || null;
     sessionId = req?.auth?.session_id || null;
   } else {
@@ -796,7 +798,15 @@ app.put('/api/pharmacy/stock/:id', auth, requirePerm('pharmacy.write'), transact
 app.delete('/api/pharmacy/stock/:id', auth, requirePerm('pharmacy.write'), transactional(pool, async (req, res, c) => {
   const r = await c.query('UPDATE pharmacy_stock SET active=false,updated_at=now() WHERE stock_id=$1 AND active AND location_id=$2', [req.params.id, req.auth.location_id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Stock item not found' });
-  await audit(req, 'DELETE_STOCK', 'pharmacy_stock', req.params.id);
+  await audit(req, 'DELETE_STOCK', 'pharmacy_stock', req.params.id, null, (typeof req.body?.reason === 'string' && req.body.reason.trim() ? { reason: req.body.reason.trim().slice(0, 500) } : {}));
+  res.json({ ok: true });
+}));
+
+// Undo of a removal (U-11): the stock line comes back as it was.
+app.post('/api/pharmacy/stock/:id/restore', auth, requirePerm('pharmacy.write'), transactional(pool, async (req, res, c) => {
+  const r = await c.query('UPDATE pharmacy_stock SET active=true,updated_at=now() WHERE stock_id=$1 AND NOT active AND location_id=$2', [req.params.id, req.auth.location_id]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Removed stock item not found' });
+  await audit(req, 'RESTORE_STOCK', 'pharmacy_stock', req.params.id);
   res.json({ ok: true });
 }));
 
@@ -1011,7 +1021,15 @@ app.put('/api/treatment-master/:id', auth, requirePerm('treatments.write'), tran
 app.delete('/api/treatment-master/:id', auth, requirePerm('treatments.delete'), transactional(pool, async (req, res, c) => {
   const r = await c.query('UPDATE treatment_master SET active=false WHERE treatment_id=$1 AND active', [req.params.id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Treatment not found' });
-  await audit(req, 'DELETE_TREATMENT', 'treatment_master', req.params.id);
+  await audit(req, 'DELETE_TREATMENT', 'treatment_master', req.params.id, null, (typeof req.body?.reason === 'string' && req.body.reason.trim() ? { reason: req.body.reason.trim().slice(0, 500) } : {}));
+  res.json({ ok: true });
+}));
+
+// Undo of a removal (U-11).
+app.post('/api/treatment-master/:id/restore', auth, requirePerm('treatments.delete'), transactional(pool, async (req, res, c) => {
+  const r = await c.query('UPDATE treatment_master SET active=true WHERE treatment_id=$1 AND NOT active', [req.params.id]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Removed treatment not found' });
+  await audit(req, 'RESTORE_TREATMENT', 'treatment_master', req.params.id);
   res.json({ ok: true });
 }));
 
@@ -1216,17 +1234,48 @@ app.get('/api/stats/patients', auth, requirePerm('patients.view'), async (_req, 
   const { rows } = await pool.query(
     `SELECT to_char(date_trunc('month', registered_at), 'YYYY-MM') AS month, count(*)::int AS n
      FROM patients WHERE archived_at IS NULL AND registered_at >= date_trunc('month', now()) - interval '11 months' GROUP BY 1 ORDER BY 1`);
-  const total = (await pool.query('SELECT count(*)::int AS n FROM patients WHERE archived_at IS NULL')).rows[0].n;
-  res.json({ total, months: rows });
+  // first: the month of the earliest registration, so the dashboard chart can say when the EPR's records start.
+  const t = (await pool.query(`SELECT count(*)::int AS n, to_char(min(registered_at), 'YYYY-MM') AS first FROM patients WHERE archived_at IS NULL`)).rows[0];
+  res.json({ total: t.n, first: t.first, months: rows });
 });
 
 // Filters: ?q= (user, action, table or record), ?action=, ?from=YYYY-MM-DD, ?to=YYYY-MM-DD, ?limit= (default 500, max 5000 for export).
+// Paging: ?before=<audit_id> returns the entries older than that one (stable while new entries arrive).
+// Each row carries refs: a name for every id in its details or record_id that is a user, patient, room, programme,
+// department or location, so the page never has to show a raw id.
+function auditIds(row) {
+  const out = new Set();
+  const add = v => { if (typeof v === 'string' && UUID_RE.test(v)) out.add(v.toLowerCase()); };
+  add(row.record_id);
+  for (const v of Object.values(row.details || {})) (Array.isArray(v) ? v : [v]).forEach(add);
+  return out;
+}
+async function auditRefs(rows) {
+  const all = new Set();
+  for (const r of rows) for (const id of auditIds(r)) all.add(id);
+  if (!all.size) return rows.map(r => ({ ...r, refs: {} }));
+  const { rows: names } = await pool.query(
+    `SELECT user_id::text AS id, coalesce(nullif(display_name,''), username) AS label FROM users WHERE user_id = ANY($1::uuid[])
+     UNION ALL SELECT patient_id::text, name || ' (' || uhid || ')' FROM patients WHERE patient_id = ANY($1::uuid[])
+     UNION ALL SELECT room_id::text, name FROM treatment_rooms WHERE room_id = ANY($1::uuid[])
+     UNION ALL SELECT programme_id::text, name FROM programmes WHERE programme_id = ANY($1::uuid[])
+     UNION ALL SELECT department_id::text, name FROM departments WHERE department_id = ANY($1::uuid[])
+     UNION ALL SELECT location_id::text, name FROM locations WHERE location_id = ANY($1::uuid[])`, [[...all]]);
+  const label = new Map(names.map(n => [n.id, n.label]));
+  return rows.map(r => {
+    const refs = {};
+    for (const id of auditIds(r)) if (label.has(id)) refs[id] = label.get(id);
+    return { ...r, refs };
+  });
+}
+
 app.get('/api/audit', auth, requirePerm('audit.read'), async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 100);
   const action = String(req.query.action || '').trim().slice(0, 60);
   const day = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
   const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 5000);
   const other = req.query.otherLocation === '1';
+  const before = /^\d{1,18}$/.test(String(req.query.before || '')) ? String(req.query.before) : null;
   const { rows } = await pool.query(
     `SELECT a.audit_id, a.event_time, a.action, a.table_name, a.record_id, a.ip_address, a.details, u.username, u.display_name,
             ls.name AS location_name, lp.name AS patient_location_name, p.uhid AS patient_uhid
@@ -1238,9 +1287,10 @@ app.get('/api/audit', auth, requirePerm('audit.read'), async (req, res) => {
        AND (NOT $7 OR a.details->>'otherLocation' = 'true')
        AND ($2='' OR u.username ILIKE $3 OR a.action ILIKE $3 OR a.table_name ILIKE $3 OR a.record_id ILIKE $3)
        AND ($4::date IS NULL OR a.event_time >= $4::date) AND ($5::date IS NULL OR a.event_time < $5::date + 1)
+       AND ($8::bigint IS NULL OR (a.event_time, a.audit_id) < (SELECT b.event_time, b.audit_id FROM audit_log b WHERE b.audit_id = $8::bigint))
      ORDER BY a.event_time DESC, a.audit_id DESC LIMIT $6`,
-    [action, q, `%${q.replace(/[\\%_]/g, '\\$&')}%`, day(req.query.from), day(req.query.to), limit, other]);
-  res.json(rows);
+    [action, q, `%${q.replace(/[\\%_]/g, '\\$&')}%`, day(req.query.from), day(req.query.to), limit, other, before]);
+  res.json(await auditRefs(rows));
 });
 
 // GET /api/activity/mine: the patients the signed-in user worked on in the last 14 days (from their own audit entries),
@@ -1850,6 +1900,37 @@ app.get('/api/patients/:id/billable', auth, requirePerm('billing.write'), async 
   res.json({ since: last.rows[0].at, medicines: meds.rows, sessions: sessions.rows });
 });
 
+// GET /api/patients/:id/visit-today?from=&to= (the browser's day): where today's visit stands, for the visit bar on
+// every patient page (J-13). Counts only, each part only for staff who may read it; not audited, since opening the
+// patient already was and the bar asks again after each page change.
+app.get('/api/patients/:id/visit-today', auth, requirePerm('patients.view'), async (req, res) => {
+  const from = new Date(String(req.query.from || '')), to = new Date(String(req.query.to || ''));
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from || to - from > 2 * 864e5) return res.status(400).json({ error: 'Give today as from and to' });
+  const id = req.params.id;
+  const can = perm => req.auth.permissions.includes(perm);
+  const range = [id, from.toISOString(), to.toISOString()];
+  const appt = can('appointments.read') ? (await pool.query(
+    `SELECT appointment_id, appointment_at, type, status, checked_in_at FROM appointments
+      WHERE patient_id=$1 AND appointment_at >= $2 AND appointment_at < $3 AND status <> 'CANCELLED'
+      ORDER BY (status = 'COMPLETED' OR status = 'NO_SHOW'), appointment_at LIMIT 1`, range)).rows[0] ?? null : null;
+  const exam = can('clinical.read') ? (await pool.query(
+    `SELECT count(*) FILTER (WHERE section = 'INITIAL_EXAM')::int AS initial, count(*)::int AS any
+       FROM clinical_records WHERE patient_id=$1 AND created_at >= $2 AND created_at < $3
+        AND section IN ('INITIAL_EXAM','INTEGRATED_CLINICAL_ASSESSMENT','NOTE')`, range)).rows[0] : null;
+  const ever = can('clinical.read') ? (await pool.query("SELECT EXISTS (SELECT 1 FROM clinical_records WHERE patient_id=$1 AND section='INITIAL_EXAM') AS e", [id])).rows[0].e : null;
+  const rx = can('prescriptions.read') ? (await pool.query(
+    `SELECT count(*)::int AS total,
+            count(*) FILTER (WHERE EXISTS (SELECT 1 FROM prescription_medicines m WHERE m.prescription_id=r.prescription_id))::int AS with_meds,
+            count(*) FILTER (WHERE r.status = 'DISPENSED' AND EXISTS (SELECT 1 FROM prescription_medicines m WHERE m.prescription_id=r.prescription_id))::int AS dispensed
+       FROM prescriptions r WHERE r.patient_id=$1 AND r.prescribed_at >= $2 AND r.prescribed_at < $3 AND r.status <> 'CANCELLED'`, range)).rows[0] : null;
+  const bill = can('billing.read') ? (await pool.query(
+    `SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'PAID')::int AS paid
+       FROM billing_accounts WHERE patient_id=$1 AND created_at >= $2 AND created_at < $3 AND status <> 'VOID'`, range)).rows[0] : null;
+  const discharge = can('clinical.read') ? (await pool.query(
+    'SELECT count(*)::int AS n FROM discharge_summaries WHERE patient_id=$1 AND created_at >= $2 AND created_at < $3', range)).rows[0].n : null;
+  res.json({ appointment: appt, exam: exam && { ...exam, everInitial: ever }, prescriptions: rx, invoices: bill, discharges: discharge });
+});
+
 app.get('/api/patients/:id/billing', auth, requirePerm('billing.read'), async (req, res) => {
   const a = await pool.query(
     `SELECT ba.*, l.name AS location_name,
@@ -1894,13 +1975,20 @@ app.put('/api/billing/:id', auth, requirePerm('billing.write'), transactional(po
   if (!['OPEN', 'PAID', 'VOID'].includes(status)) return res.status(400).json({ error: 'Invalid status' });
   const money = await accountMoney(c, req.params.id);
   if (!money) return res.status(404).json({ error: 'Invoice not found' });
+  // U-11: voiding needs a written reason (kept in the audit log), and an invoice with money still taken on it cannot be
+  // voided: the payment would vanish from the totals while the cash is still in the till. Refund it first.
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
+  if (status === 'VOID' && money.account.status !== 'VOID') {
+    if (reason.length < 5) return res.status(400).json({ error: 'Write the reason for voiding this invoice (at least 5 characters)' });
+    if (round2(money.paid - money.refunded) > 0) return res.status(409).json({ error: `${round2(money.paid - money.refunded).toFixed(2)} € has been paid on this invoice. Refund the payment first, then void it.` });
+  }
   // "Mark paid" records what is still owed as one payment, so it shows in the day's receipts.
   if (status === 'PAID' && money.balance > 0) {
     if (money.account.status === 'VOID') return res.status(409).json({ error: 'This invoice was voided' });
     await recordReceipt(c, req, money.account, { kind: 'PAYMENT', amount: money.balance, method: METHODS.includes(method) ? method : 'OTHER' });
   }
   const { rows } = await c.query('UPDATE billing_accounts SET status=$1 WHERE id=$2 RETURNING id,patient_id,invoice_number,status', [status, req.params.id]);
-  await audit(req, 'UPDATE_INVOICE_STATUS', 'billing_accounts', rows[0].id, rows[0].patient_id, { status, invoice: rows[0].invoice_number });
+  await audit(req, 'UPDATE_INVOICE_STATUS', 'billing_accounts', rows[0].id, rows[0].patient_id, { status, invoice: rows[0].invoice_number, ...(status === 'VOID' && reason ? { reason } : {}) });
   res.json(rows[0]);
 }));
 

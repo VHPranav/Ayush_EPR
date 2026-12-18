@@ -13,7 +13,8 @@ import { errMsg, fmtDate, fmtDateTime } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import type { ClinicalRecord } from "@/lib/types";
-import { AreaField, Button, Card, Grid, PageHead, Pill, RequirePatient, SelectField, TextField, ViewOnly } from "@/components/ui";
+import { AreaField, Button, Card, Grid, GrowField, PageHead, Pill, RequirePatient, SelectField, ViewOnly } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const NOTE_BOX = "min-h-[150px] max-h-[520px] text-[15px] leading-relaxed [field-sizing:content]";
 
@@ -76,7 +77,7 @@ function AyurvedaForm({ latest, fromDoctor }: { latest?: ClinicalRecord; fromDoc
     signedAt: latest?.created_at, onRestore: d => { if (d.form) { setF(d.form); setDirty(true); } },
   });
   async function discardDraft() {
-    if (!window.confirm("Discard your unsigned draft? The form goes back to the last signed assessment.")) return;
+    if (!await askConfirm("Discard your unsigned draft? The form goes back to the last signed assessment.", { danger: true })) return;
     try {
       await draft.discard();
       setF(fromRecord(latest ?? fromDoctor));
@@ -123,7 +124,7 @@ function AyurvedaForm({ latest, fromDoctor }: { latest?: ClinicalRecord; fromDoc
       <Card title={`Ayurveda assessment · ${fmtDate(new Date().toISOString().slice(0, 10))}`}>
         <Grid cols={4}>
           <SelectField label="Prakriti (constitution)" value={f.prakriti} onChange={set("prakriti")} options={PRAKRITI} placeholder="Select…" />
-          <TextField label="Vikriti (current imbalance)" value={f.vikriti} onChange={set("vikriti")} placeholder="e.g. Vata aggravated" />
+          <GrowField label="Vikriti (current imbalance)" value={f.vikriti} onChange={set("vikriti")} placeholder="e.g. Vata aggravated" />
           <SelectField label="Agni (digestive fire)" value={f.agni} onChange={set("agni")} options={AGNI} placeholder="Select…" />
           <SelectField label="Ama (toxins)" value={f.ama} onChange={set("ama")} options={AMA} placeholder="Select…" />
         </Grid>
@@ -134,14 +135,14 @@ function AyurvedaForm({ latest, fromDoctor }: { latest?: ClinicalRecord; fromDoc
           <div />
         </Grid>
         <Grid cols={2}>
-          <TextField label="Dhatu" value={f.dhatu} onChange={set("dhatu")} placeholder="Dhatus affected (e.g. Rasa, Rakta…)" />
-          <TextField label="Srotas" value={f.srotas} onChange={set("srotas")} placeholder="Srotas involved" />
+          <GrowField label="Dhatu" value={f.dhatu} onChange={set("dhatu")} placeholder="Dhatus affected (e.g. Rasa, Rakta…)" />
+          <GrowField label="Srotas" value={f.srotas} onChange={set("srotas")} placeholder="Srotas involved" />
         </Grid>
       </Card>
 
       <Card title="Ashtavidha Pariksha" aside={<Pill tone="gray">Eightfold examination</Pill>}>
         <Grid cols={4}>
-          {ASHTAVIDHA.map(([k, label]) => <TextField key={k} label={label} value={f[k]} onChange={set(k)} />)}
+          {ASHTAVIDHA.map(([k, label]) => <GrowField key={k} label={label} value={f[k]} onChange={set(k)} />)}
         </Grid>
         <Grid cols={2}>
           <AreaField className={NOTE_BOX} label="Examination notes" value={f.ashtavidha} onChange={set("ashtavidha")} />

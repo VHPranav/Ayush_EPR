@@ -16,7 +16,7 @@ import { Button, Card, DataList, Field, Grid, Input, PageHead, Pill, RequirePati
 export default function ClinicalPage() {
   return (
     <>
-      <PageHead title="Clinical Modules" subtitle="Problems, allergies, medication reconciliation, investigations, outcomes, referrals and integrated care plans." />
+      <PageHead title="Clinical modules" subtitle="Problems, allergies, medication reconciliation, investigations, outcomes, referrals and integrated care plans." />
       <RequirePatient>
         <ClinicalViewOnly />
         {/* Single column until there is room for two cards side by side, so inputs stay readable. */}

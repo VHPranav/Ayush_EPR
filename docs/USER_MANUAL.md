@@ -10,6 +10,26 @@ in the audit log under your name, so never share your login.
 2. If you work at more than one clinic (e.g. Montenegro and London), choose the location. Appointments, stock, prices
    and invoices you see are those of that location. Change it later from the location button at the top.
 3. Sign out when you leave the computer. A session ends by itself after a period of inactivity.
+4. Each browser tab signs in on its own. A link or typed address opened in a tab that is not signed in shows "Sign in
+   to open this page…", then the sign-in page; after signing in (and choosing the location) you are taken to that page.
+   After **Log out** the next person starts on their own Dashboard instead.
+5. A mistyped or old address shows **Page not found** with **Go to Dashboard** and **Find a patient**; nothing is changed.
+6. The menu on the left is grouped: **Front desk**, **Clinical**, **Pharmacy & catalogue**, **Finance** (Billing,
+   Finance, Reports) and **Administration**. On screens 1600 px wide or more it opens with names; on smaller screens it
+   is a row of icons that opens with names while the pointer (or keyboard focus) is on it. The pin button at its top
+   keeps it open with names, or back to icons, and the browser remembers your choice. Click a group name to hide or
+   show its items (the number shows how many are hidden); the browser remembers this too. The group of the page you are
+   on always stays open, and the menu scrolls by itself so that page is always visible in it.
+7. A patient page opened with no patient (a link, a bookmark, a new tab) says **Open a patient first** and offers a
+   search box (name, phone or patient number), the patient you last closed in this tab (**Open … again**),
+   **Today's patients** (today's appointments with their time and status: Expected, Waiting, With doctor, Done) and
+   **Your recent patients · 14 days** (the patients you worked on, with your last change), as large cards. One click
+   opens that patient on the same page. The EPR never opens a patient by itself. The Appointments **List** view shows
+   the same choice, and the Room schedule's **Book a session** form has the search box.
+8. **Keyboard and screen readers:** on any page the first **Tab** shows **Skip to main content** at the top left;
+   **Enter** jumps past the menu, top bar and patient list to the page heading, and the next Tab goes to the page's
+   first field. Every icon button and menu item has a name that screen readers read out (the same as its tooltip).
+   Helper text (grey) and chart labels are at least 12 px and readable against their background (WCAG AA contrast).
 
 ## 2. Finding and opening a patient
 
@@ -20,8 +40,18 @@ in the audit log under your name, so never share your login.
   a tab to see them in full. When the tabs do not fit, **‹ ›** arrows scroll them and **N open** lists every open
   patient to pick from, so patients with similar names are not mixed up. The patient header
   above the pages shows the name, patient number, age, **red flags** and **allergies** (red bar). Always check them.
+  On screens narrower than 1440 px, once you scroll down a long page the header shrinks to one line, leaving more room
+  for the form: name, number, sex and age, a red **Allergies: …** chip (point at it for severity and reaction), a red
+  **⚠ N red flags** chip (opens Red flags & privacy) and the page tabs on one line (scroll them sideways; the open page
+  stays in view, **More** stays on the right). Scroll back to the top to see the full header and its banners again.
+  When you press Tab or a save points you to a missing field, the field is never hidden under the header or the save bar.
 - Patient pages: Record, Initial exam, Doctor, Prescription, Treatments, Billing, Documents, Clinical history summary and, under **More**,
   Ayurveda assessment, Treatment plan, Progress & reviews, Red flags & privacy, Clinical modules, Timeline, Discharge, Visits & corrections.
+  Each page's heading is the same as its tab and menu name (only **Record** is short for **Patient record**).
+- **Which pages show the patient:** pages about one patient (the tabs above, Appointments and Clinical notes) show the
+  patient list on the left, the patient header and the patient's details on the right. Pages about the whole clinic
+  (Dashboard, Waiting room, Pharmacy, Finance, Reports, admin pages and the left menu's **Billing**, which lists every
+  invoice in the clinic) do not; the open patients stay as tabs at the top to go back to.
 - If you leave a form unsaved and switch patient, the EPR asks first. Unsaved text is not kept.
 - **Duplicate patients** (Front desk): if the same person was registered twice, open Duplicate patients. Possible
   duplicates (same phone, same email, or same name and date of birth) are listed; or pick the two records yourself.
@@ -37,6 +67,13 @@ in the audit log under your name, so never share your login.
 Type the **Date of birth** as DD.MM.YYYY: the dots are added as you type (`12031985` becomes `12.03.1985`) and the age
 shows next to the label. The date must exist, be from 1900 and not be in the future; the server checks the same on
 registration, corrections and the intake tablet.
+When the date of birth is not known, type the **Age** in years in the small box next to it instead (0 to 130): it is
+saved as an estimated date of birth and shown as "about N years". With neither, an amber note above the button says the
+age will not show; you can still save and ask at the next visit.
+The patient list on the left, **Today**, shows today's appointments and, below them, **Registered today, not booked**:
+new patients who have no appointment yet. **Book visit** in the Patient Directory (and **Book** after a visit is
+completed in the Waiting room) opens the booking window at once for that patient at the next free half hour; choose the
+type, doctor and time and press Book.
 If something is missing or wrong (first or last name, an unfinished date of birth or one that does not
 exist, a phone number wrong for its country code, an email without @ and domain), the message shows in red under that
 field, the cursor goes to the first one and "Fix the N fields marked in red" stays next to the button until they are
@@ -70,7 +107,9 @@ alcohol or drugs needs the details. A problem is shown in red under the question
 **Appointments** has a Calendar view and a List view.
 - **Calendar**: click a day in Month view, or a free slot in Week or Day view, to book with a doctor or a therapist;
   click an appointment for details. Each card shows its time, patient, type, doctor and reason; where several share a
-  time, **Show N more** lists them all. **List** view books for the open patient.
+  time, **+N more** lists them all. **List** view books for the open patient. Week and Day views open at the current
+  time. When a day (Week) or a doctor (Day) does not fit in the window, a button with its name at that edge (e.g.
+  **Sun ›**) scrolls to it.
 - **Book an appointment** (top of the calendar) opens the booking window on the next free time.
 - **Room** (optional, in the booking window, when editing an appointment and on the patient's Appointments page): the
   consultation or treatment room. A room is never double-booked: if another appointment or a therapy session already
@@ -106,6 +145,14 @@ they have waited: amber after 20, red after 40). When the doctor is ready, **Cal
 what is still to do before the patient leaves, each with a button to the page where it is done: a prescription waiting
 at the pharmacy (**Open prescription**), no invoice for today or one not paid in full (**Create invoice** / **Take
 payment**), and no next appointment (**Book**).
+**Today's visit** (on every patient page, under the patient's name, when the patient has an appointment today): one
+line with the steps of today's visit: **Check-in › Initial exam** (for a *New exam* visit or a patient never examined;
+otherwise **Doctor**) **› Prescription › Dispense › Invoice › Discharge › Complete**. Green ✓ is done, amber ● is the
+step to do now, a dashed step (Prescription, Discharge) is only needed for some visits, and – means nothing to do (no
+medicines to dispense). **Next: …** on the right opens the page for the step to do now (Check-in and Complete open the
+Waiting room); each step can also be clicked. When a step is done anywhere in the EPR the line updates by itself, a
+message says what is next (for example "Initial exam done. Next: Invoice") and the Next button lights up for a moment.
+When everything is done it shows **Visit complete**.
 **Patient journey** (top of the patient's **Record** page): one line showing where the patient is: Registered, Booked,
 Checked in, Exam, Assessment, Prescription, Plan, Sessions (given / booked), Dispensed (prescriptions with medicines),
 Paid (invoices paid / made; only for staff who see billing) and Discharge. Green ✓ is done, amber … is part done, ✗ is
@@ -113,7 +160,10 @@ not yet and – is nothing to do. Each step opens the page where it is done.
 The **Record** page also shows every tablet **intake form** as a dated entry with all the patient's answers (filter
 **Intake forms**); the signed PDF is in Documents.
 **No-show** records a patient who did not come; **Undo** and **Back to waiting** correct a mistake. Red flags show on the
-card. Doctors can filter to **Only my patients**. The list refreshes itself every 20 seconds. **Waiting-room screen**
+card. Doctors can filter to **Only my patients**. The list refreshes itself every 20 seconds. A card moves to its new
+column as soon as you press the button; the page scrolls to it and outlines it in green for a moment, and each column's
+name and count stay at the top while you scroll it. If the change could not be saved the card goes back and the reason
+is shown. **Waiting-room screen**
 opens a full-screen view for a TV in the waiting room: it shows only initials and patient numbers, never full names.
 If patients are still Expected more than 2 hours after their time, or In consultation for more than 3 hours, a yellow
 banner offers **Mark N as no-show** or **Complete N** (each asks first). The Dashboard shows how many are waiting now
@@ -123,16 +173,27 @@ and how many were seen today. The same steps are available from an appointment i
 its column in blue ("Appointment · consultation"); click one to open the patient's appointments. The calendar cards, the
 appointment details and the dashboard's upcoming appointments also show the room.
 
-**Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it. With a patient
+**Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it. On screen every
+label is in English with the Montenegrin fiscal term next to it in grey (for example **Price excl. VAT** · Cijena bez
+PDV, **Total incl. VAT** · Ukupno sa PDV-om), so it matches the printed invoice, which stays in Montenegrin. With a patient
 open, Billing shows only that patient: **New invoice** first, then their invoices, deposit and refunds. The list of
 every invoice in the clinic is the left menu's **Billing** (or **All invoices in the clinic** at the bottom of a
 patient's Billing).
+- **Less common actions (⋯):** next to Details, Print and Take payment, the **⋯** button holds Fiscal codes, Request
+  refund, Reopen and **Void…**. Voiding asks *why* (at least 5 characters); the reason is kept in the audit log with
+  your name. An invoice on which money has been taken cannot be voided: the menu shows "Void… (refund the payment
+  first)". Request the refund, then void it.
 - **Discounts**: a line can have its own discount %. **Discount on the whole invoice** takes a % or an amount (€) off
   the whole invoice; it is shared over the lines in proportion to their amount before PDV, so each line's PDV stays
   right, and the printed invoice shows each line's effective discount. Any discount needs a **Reason** (pick one or type
   your own, for example "Programme package"); the reason is kept on the invoice (Details) and in the audit log but is
   not printed.
-- **Take payment** records a payment (cash, card, bank transfer…) and prints a receipt number (`R n/year`).
+- **Take payment · 10.00 €** records a payment (cash, card, bank transfer…) and prints a receipt number (`R n/year`).
+  The button shows what is still owed; **Pay from deposit** shows how much the deposit can cover, and **Request
+  refund** in the ⋯ menu shows the most that can be paid back. In the receipts, **Ref:** is the reference typed with
+  the payment (card slip, transfer number) and **Reason:** the reason given for a refund. In the list of all invoices,
+  **Fiscal no.** says **Not issued** until the fiscal invoice's codes are added (⋯ › Fiscal codes); point at it for
+  what to do.
 - **Request refund** (anyone who bills) asks for money to be paid back. Nothing is paid yet: the request waits in
   **Refunds waiting for approval** until a second person (Finance or a Manager, never the one who asked) approves it.
   Approval records the refund (`RF n/year`); **Reject** needs a reason; the person who asked can **Withdraw** it.
@@ -162,6 +223,12 @@ reason; **Print** it. Void invoices are left out.
 
 - **Initial exam** and **Doctor**: assessments, diagnosis and plan. Saved records are signed and cannot be silently
   changed; corrections are made as amendments with a reason (Visits & corrections).
+  - **Doctor page layout:** a row of buttons under the heading (**Intake · Assessment · Correlation · Documents ·
+    Previous · Notes**) jumps straight to that part of the page; it stays under the patient header while you scroll and
+    the part you are in is shown in green. Buttons only appear for parts the patient has (no intake form, no Intake button).
+    The **Patient intake form** card shows the key answers (diagnosis, symptoms, allergies, medical history, present
+    therapies, supplements) with amber tags for smoking, alcohol, drugs, interrupted sleep and no daily bowel movement.
+    **Show all N answers** opens the rest; the browser remembers whether you keep it open.
   - **Automatic draft (Doctor page, Initial exam, Ayurveda assessment, Treatment plan and a new Clinical note):** while you type, the form is saved on the server as your **unsigned draft**
     about 2 seconds after each change. The bar at the bottom shows "Saving draft…", then "Draft saved 10:42 · not
     signed yet". If the tab closes, the connection drops or you continue on another computer, open the patient's
@@ -173,7 +240,7 @@ reason; **Print** it. Void invoices are left out.
     (patient, which form, when last saved); click one to continue and sign it.
   - The **Clinical history summary** tab (next to Documents) shows the patient's active allergies, current medicines
     (the latest Initial exam's *Existing medicines* and the *Medication Reconciliation* list) and the latest vitals (from
-    Clinical Modules or a doctor's assessment, with date and who recorded them). Below that it shows the full history:
+    Clinical modules or a doctor's assessment, with date and who recorded them). Below that it shows the full history:
     **Complaint and medical history** (every doctor assessment: complaints, HPI, past and family history, diagnosis,
     findings, impression), **Initial exam history** (every initial exam with its medicines, diet and notes) and a
     **Vitals history** table. The newest entry is open; older ones open on click. It only shows; each part has a link
@@ -183,7 +250,9 @@ reason; **Print** it. Void invoices are left out.
     had two boxes open with both texts in it).
   - **Ayurveda assessment** (under **More**): the Ayurvedic assessment. Prakriti, Vikriti, Agni, Ama, **Koshta**, **Ojas**,
     **Nidra**, **Dhatu** and **Srotas**, and the **Ashtavidha Pariksha** as eight boxes (Nadi, Mutra, Mala, Jihwa,
-    Shabda, Sparsha, Drik, Akriti) with **Examination notes** and an **Ayurvedic diagnosis / assessment**. Press
+    Shabda, Sparsha, Drik, Akriti) with **Examination notes** and an **Ayurvedic diagnosis / assessment**. Vikriti,
+    Dhatu, Srotas and the eight boxes start one line high and grow as you write (up to about ten lines, then they
+    scroll), so long text is never cut off; Enter starts a new line. The note boxes grow the same way. Press
     **Sign and save Ayurveda assessment**; each save is a new signed record and earlier ones are listed below. If the
     patient has no Ayurveda assessment yet, the form starts from the Ayurveda part of their latest doctor assessment.
     Saved assessments also show in the Patient record (filter **Ayurveda**) and in the Clinical history summary. The
@@ -192,12 +261,12 @@ reason; **Print** it. Void invoices are left out.
   assessment** (diagnosis) and **Ayurveda assessment** (Prakriti, Vikriti, Ayurvedic diagnosis); the plan is linked to
   them when saved. Add therapies under **Panchakarma**, **Yoga**, **Physiotherapy**, **Speech therapy** and
   **Neuro-rehabilitation**: the therapy box suggests the
-  Treatment Master therapies of that category and fills in their usual frequency and duration (a name can also be
+  Treatment master therapies of that category and fills in their usual frequency and duration (a name can also be
   typed). Then **Diet**, **Lifestyle**, **Goals**, a **Review date** and the **Status** (Active, On hold, Completed).
   Press **Sign and save treatment plan**; each save is a new signed version and earlier plans are listed below. Plans
   show in the Patient record (filter **Treatment plans**) and in the Clinical history summary. For therapies to be
   suggested, give them the category Panchakarma, Yoga, Physiotherapy, Speech therapy or Neuro-rehabilitation in the
-  Treatment Master. Every part is printed in the Treatment plan PDF (in Montenegrin: Logopedska terapija,
+  Treatment master. Every part is printed in the Treatment plan PDF (in Montenegrin: Logopedska terapija,
   Neurorehabilitacija).
   - **Doctor review:** once a plan is saved, the **Doctor review** card at the top shows the last review and the next
     review date (**Review due** when it has passed). Press **Review plan**, choose the patient's **progress** (Better /
@@ -423,6 +492,11 @@ Open the patient → More → **Red flags & privacy**.
 The **Dashboard** shows today's appointments, red flags, reviews due, open invoices and stock alerts for your role.
 Administrators also see when the **last backup** was made (green when within the backup policy, 7 days unless changed;
 details and the backup log in System health).
+Every number tile at the top opens the page behind it (› at its top right): Patients, Waiting room, Billing, Finance,
+Dispensing, Pharmacy, System health or the Audit log (Failed logins opens it filtered to failed sign-ins). A list
+that has more entries than it shows ends with **Show N more**, which opens the rest in place (**Show fewer** closes it).
+The **New patients** chart names the months it covers (e.g. Jul – Dec 2026) and says when the first months are empty
+because nobody was registered then, or because the EPR's patient records start later.
 **Reviews due · 14 days** lists review points and, for clinical staff, **Treatment plan review**: each active treatment
 plan whose next review date has passed (Overdue) or falls in the next 14 days, for patients registered at your
 location. Clicking a plan review opens the patient's Treatment plan, where **Review plan** records it.
@@ -498,7 +572,7 @@ the checks or from an import show up here.
 - **Location overview** (same page, **View** on a location): the location at a glance: staff (with roles and
   departments; Super Administrators work at every location), rooms, every service with the clinic rate, the price at
   this location and whether it is offered here, and counts of patients registered there and upcoming appointments.
-  It only shows; change staff on the Users page and services or location prices in Treatment Master.
+  It only shows; change staff on the Users page and services or location prices in Treatment master.
 - **Records from other locations** (Locations & departments): choose whether staff may open the record of a patient
   registered at another location who has never been booked or treated at theirs. **Open** (default): yes, marked in
   the Audit log. **Ask for a reason**: a window asks for the reason (Continuing care, Emergency, Administration or
@@ -510,6 +584,13 @@ the checks or from an import show up here.
   When someone opens a patient registered at another location who was never booked or treated at their own, the entry
   is marked "Patient at {location}". Tick **Only records opened from another location** to list just those; the CSV
   export has the same columns.
+- **Reading the Audit log**: each entry fits on one line, with the time as "17 Dec 2026, 14:58". Details are in words
+  ("Provider", "Skip reason") and name the people, patients (with their number), rooms, programmes, departments and
+  locations rather than showing their ids; an id with no name is shown as **record no. 3f9a2c1b…** (the start of its
+  internal number, explained above the list), and pointing at the details shows it in full. Sign-in entries say
+  **sign-in session**, not to be confused with therapy sessions. The newest 100 entries load first; **Load 100 more** adds the next older ones, as far
+  back as the filters reach ("That is the oldest entry for these filters"). **Export CSV** takes up to 5,000 entries,
+  with the names in "Record name" and "Details" and the full ids in "Details (ids)".
 - **All locations** (Reports, last card): for someone who works at more than one location (a Super Administrator
   works at all of them): every location side by side for the same period: appointments, attendance, no-show rate, new
   patients, therapy sessions, clinician / therapist / room utilisation, programmes, patients improved, invoiced,
@@ -520,9 +601,18 @@ the checks or from an import show up here.
   closed department can no longer be chosen; reopen it if needed.
 - **Users**: tick where each person **works at** and the **departments** they belong to. The calendar, the "With" list
   and the therapist list only show staff who work at the location you are signed in to.
-- **Treatment Master**: give each service and each treatment room a department. With more than one location, each
-  service shows whether it is **Offered** at your location; press **Not offered here** to hide it there (it disappears
+- **Treatment master**: give each service and each treatment room a department. With more than one location, each
+  service shows whether it is **Offered** at your location; in the row's **⋯** menu press **Not offered here** to hide it there (it disappears
   from the invoice, prescription and programme pick lists at that location only) and **Offer here** to bring it back.
+- **Removing things (Treatment master, rooms, stock, herbal products, programmes):** Remove sits in the row's **⋯**
+  menu, not beside Edit. The app asks first (red button); afterwards the message at the bottom right has **Undo** for
+  10 seconds, which brings the entry back as it was. Removing a stock line also asks why (it goes into the audit log);
+  to correct a quantity use **Adjust** instead. Every "Are you sure?" question in the EPR is now a window inside the
+  app, not the browser's own pop-up.
+- **Retreats & programmes** (Pharmacy & catalogue): a programme has a name, number of days, price and one line per
+  therapy (Therapy, From day, To day, Start time, Minutes, Room). On a wide form each therapy is one row under the
+  column names; on a narrow window (or with the menu pinned open on a small laptop) each therapy is a small card with
+  its own labels and a **Remove** button.
 
 ## 9. If something goes wrong
 

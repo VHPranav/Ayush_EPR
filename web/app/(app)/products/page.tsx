@@ -8,7 +8,8 @@ import { errMsg, fmtDateTime } from "@/lib/format";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { FORMS } from "@/lib/prescription-text";
-import { AreaField, Button, Card, Empty, Field, Input, Modal, PageHead, Pill, Select, Table, Td, TextField } from "@/components/ui";
+import { AreaField, Button, Card, Empty, Field, Input, Modal, PageHead, Pill, RowMenu, Select, Table, Td, TextField } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 interface HerbalProduct {
   id: string; code: string; name: string; product_type: string; ingredients: string; product_use: string; way_of_use: string;
@@ -33,8 +34,14 @@ export default function ProductsPage() {
   const list = (data?.products ?? []).filter(p => !q.trim() || `${p.code} ${p.name} ${p.ingredients}`.toLowerCase().includes(q.trim().toLowerCase()));
 
   async function retire(p: HerbalProduct) {
-    if (!window.confirm(`Remove ${p.code} from the catalogue? Documents already made keep their text.`)) return;
-    try { await api(`/api/herbal-products/${p.id}`, { method: "DELETE" }); toast("Removed"); reload(); } catch (e) { toast(errMsg(e)); }
+    if (!await askConfirm(`Remove ${p.code} from the catalogue? Documents already made keep their text.`, { title: "Remove product", confirmLabel: "Remove", danger: true })) return;
+    try {
+      await api(`/api/herbal-products/${p.id}`, { method: "DELETE" });
+      toast(`${p.code} removed`, { action: { label: "Undo", run: async () => {
+        try { await api(`/api/herbal-products/${p.id}/restore`, { method: "POST" }); toast(`${p.code} is back`); reload(); } catch (e) { toast(errMsg(e)); }
+      } } });
+      reload();
+    } catch (e) { toast(errMsg(e)); }
   }
 
   return (
@@ -52,7 +59,7 @@ export default function ProductsPage() {
                 <Td>{p.code}</Td><Td>{p.name}</Td><Td><Pill tone="gray">{typeLabel(p.product_type)}</Pill></Td>
                 <Td><span className="line-clamp-2 max-w-md">{p.ingredients || <span className="text-danger">no ingredients</span>}</span></Td>
                 <Td>{fmtDateTime(p.updated_at)}</Td>
-                <Td>{can("products.write") && <span className="flex gap-1.5"><Button onClick={() => setEdit(p)}>Edit</Button><Button variant="danger" onClick={() => retire(p)}>Remove</Button></span>}</Td>
+                <Td>{can("products.write") && <span className="flex gap-1.5"><Button onClick={() => setEdit(p)}>Edit</Button><RowMenu label={`More actions for ${p.code}`} items={[{ label: "Remove…", onClick: () => retire(p), danger: true }]} /></span>}</Td>
               </tr>
             ))}
           </Table>

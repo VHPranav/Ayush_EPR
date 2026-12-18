@@ -8,9 +8,10 @@ import { useToast } from "@/lib/toast";
 import { errMsg, fmtDateTime } from "@/lib/format";
 import type { Allergy, Problem, ClinicalRecord } from "@/lib/types";
 import { AreaField, Button, Card, Empty, Grid, PageHead, RequirePatient, SelectField, TextField, Pill } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 export default function RecordManagementPage() {
-  return <><PageHead title="Record management" subtitle="Manage visits and correct records. Corrections retain the original values, author, time and reason." />
+  return <><PageHead title="Visits & corrections" subtitle="Open and close visits and correct records. Corrections retain the original values, author, time and reason." />
     <RequirePatient>{DEMO ? <Card><Empty>Visit management and corrections are available in the connected application.</Empty></Card> : <Management />}</RequirePatient></>;
 }
 
@@ -33,7 +34,7 @@ function Management() {
     {can("clinical.read") && <Card title="Visits">
       <p className="text-sm text-muted">New assessments, prescriptions and supported clinical modules are linked to the open visit. Close the visit after completing documentation. Historical records remain available.</p>
       {can("chart.write") && !(patient!.encounters ?? []).some(e => e.status === "OPEN") && <div className="flex items-end gap-3"><SelectField label="Visit type" value={type} onChange={setType} options={["OPD","IPD","FOLLOWUP","THERAPY"]} /><Button onClick={() => mutate(`/api/patients/${id}/encounters`, { type })}>Start visit</Button></div>}
-      {(patient!.encounters ?? []).map(e => <div key={e.encounter_id} className="my-3 flex flex-wrap items-center gap-3"><b>{e.encounter_type}</b><Pill>{e.status}</Pill>{fmtDateTime(e.started_at)}{e.ended_at && ` · Closed ${fmtDateTime(e.ended_at)}`}{e.status === "OPEN" && can("chart.write") && <Button onClick={() => { if (window.confirm("Close this visit? Finish and save its documentation first.")) void mutate(`/api/patients/${id}/encounters/${e.encounter_id}/close`, {}); }}>Close visit</Button>}</div>)}
+      {(patient!.encounters ?? []).map(e => <div key={e.encounter_id} className="my-3 flex flex-wrap items-center gap-3"><b>{e.encounter_type}</b><Pill>{e.status}</Pill>{fmtDateTime(e.started_at)}{e.ended_at && ` · Closed ${fmtDateTime(e.ended_at)}`}{e.status === "OPEN" && can("chart.write") && <Button onClick={async () => { if (await askConfirm("Close this visit? Finish and save its documentation first.", { confirmLabel: "Close visit" })) void mutate(`/api/patients/${id}/encounters/${e.encounter_id}/close`, {}); }}>Close visit</Button>}</div>)}
     </Card>}
     {can("patients.register") && <Demographics key={`${id}-${revision}`} mutate={mutate} />}
     {can("chart.write") && <StatusCorrections key={`problems-${revision}`} resource="problems" mutate={mutate} />}

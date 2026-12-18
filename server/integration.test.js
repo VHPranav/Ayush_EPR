@@ -943,6 +943,41 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const log = (await call('GET', '/api/audit')).body.map(e => e.action);
       assert.ok(log.includes('FLAG_POSSIBLE_DUPLICATE') && log.includes('DISMISS_POSSIBLE_DUPLICATE'));
     });
+    await t.test('audit log pages with a cursor and names the ids it holds', async () => {
+      const p = (await call('POST', '/api/patients', { name: 'Test Audit Names', phone: '+382 67 123 456' })).body;
+      await call('GET', `/api/patients/${p.patient_id}`);
+      const first = (await call('GET', '/api/audit?limit=3')).body;
+      assert.equal(first.length, 3);
+      const next = (await call('GET', `/api/audit?limit=3&before=${first[2].audit_id}`)).body;
+      assert.equal(next.length, 3);
+      const seen = new Set(first.map(e => e.audit_id));
+      assert.ok(next.every(e => !seen.has(e.audit_id)), 'the next page repeats no entry');
+      assert.ok(Date.parse(next[0].event_time) <= Date.parse(first[2].event_time));
+      const all = (await call('GET', '/api/audit?limit=6')).body.map(e => e.audit_id);
+      assert.deepEqual([...first, ...next].map(e => e.audit_id), all, 'two pages equal one page of six');
+      const viewed = (await call('GET', '/api/audit?action=VIEW_PATIENT')).body.find(e => e.details?.patientId === p.patient_id);
+      assert.equal(viewed.refs[p.patient_id], `Test Audit Names (${p.uhid})`);
+      assert.equal((await call('GET', '/api/audit?before=abc&limit=2')).body.length, 2, 'a bad cursor is ignored');
+    });
+    await t.test('visit-today reports where today\'s visit stands', async () => {
+      const p = (await call('POST', '/api/patients', { name: 'Test Visit Bar' })).body.patient_id;
+      const from = new Date(Date.now() - 12 * 3600e3).toISOString(), to = new Date(Date.now() + 12 * 3600e3).toISOString();
+      const q = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+      let v = (await call('GET', `/api/patients/${p}/visit-today?${q}`)).body;
+      assert.equal(v.appointment, null, 'no visit yet');
+      const at = new Date(Date.now() + 3600e3).toISOString();
+      const appt = (await call('POST', `/api/patients/${p}/appointments`, { appointmentAt: at, durationMinutes: 30, type: 'NEW EXAM', confirmClash: true })).body;
+      v = (await call('GET', `/api/patients/${p}/visit-today?${q}`)).body;
+      assert.equal(v.appointment.appointment_id, appt.appointment_id);
+      assert.equal(v.appointment.status, 'SCHEDULED');
+      assert.deepEqual(v.exam, { initial: 0, any: 0, everInitial: false });
+      assert.deepEqual(v.prescriptions, { total: 0, with_meds: 0, dispensed: 0 });
+      assert.deepEqual(v.invoices, { total: 0, paid: 0 });
+      assert.equal(v.discharges, 0);
+      assert.equal((await call('PUT', `/api/appointments/${appt.appointment_id}`, { status: 'CHECKED_IN' })).status, 200);
+      assert.equal((await call('GET', `/api/patients/${p}/visit-today?${q}`)).body.appointment.status, 'CHECKED_IN');
+      assert.equal((await call('GET', `/api/patients/${p}/visit-today?from=x&to=y`)).status, 400);
+    });
     await t.test('discharge with open items needs a reason and can complete the visit', async () => {
       const p = (await call('POST', '/api/patients', { name: 'Test Discharge Check' })).body.patient_id;
       const check = (await call('GET', `/api/patients/${p}/discharge-check`)).body;
@@ -1183,6 +1218,44 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal((await call('POST', '/api/medicines/import', {})).body.added, 0);
       const actions = (await pool.query("SELECT action FROM audit_log WHERE table_name='medicine_master'")).rows.map(r => r.action);
       for (const act of ['CREATE_MEDICINE', 'UPDATE_MEDICINE', 'ARCHIVE_MEDICINE', 'IMPORT_MEDICINES']) assert.ok(actions.includes(act), act);
+    });
+    await t.test('U-11: voiding needs a reason and no money taken; removals keep a reason and can be undone', async () => {
+      const lastAudit = async action => (await pool.query('SELECT details FROM audit_log WHERE action=$1 ORDER BY audit_id DESC LIMIT 1', [action])).rows[0]?.details;
+      const inv = (await call('POST', `/api/patients/${a}/billing`, { items: [{ description: 'Void test', quantity: 1, unitPrice: 20 }] })).body;
+      assert.equal((await call('PUT', `/api/billing/${inv.id}`, { status: 'VOID' })).status, 400);
+      assert.equal((await call('PUT', `/api/billing/${inv.id}`, { status: 'VOID', reason: 'no' })).status, 400);
+      const voided = await call('PUT', `/api/billing/${inv.id}`, { status: 'VOID', reason: 'Entered twice by mistake' });
+      assert.equal(voided.status, 200);
+      assert.equal((await lastAudit('UPDATE_INVOICE_STATUS')).reason, 'Entered twice by mistake');
+      const paidInv = (await call('POST', `/api/patients/${a}/billing`, { items: [{ description: 'Paid void test', quantity: 1, unitPrice: 30 }] })).body;
+      assert.equal((await call('POST', `/api/billing/${paidInv.id}/payments`, { amount: 10, method: 'CASH' })).status, 201);
+      const blocked = await call('PUT', `/api/billing/${paidInv.id}`, { status: 'VOID', reason: 'Patient changed mind' });
+      assert.equal(blocked.status, 409);
+      assert.match(blocked.body.error, /Refund the payment first/);
+
+      const stock = (await call('POST', '/api/pharmacy/stock', { medicineName: 'Undo medicine', quantity: 5 })).body;
+      assert.equal((await call('DELETE', `/api/pharmacy/stock/${stock.stock_id}`, { reason: 'Wrong batch' })).status, 200);
+      assert.equal((await lastAudit('DELETE_STOCK')).reason, 'Wrong batch');
+      assert.equal((await call('POST', `/api/pharmacy/stock/${stock.stock_id}/restore`)).status, 200);
+      assert.equal((await pool.query('SELECT active FROM pharmacy_stock WHERE stock_id=$1', [stock.stock_id])).rows[0].active, true);
+      assert.equal((await call('POST', `/api/pharmacy/stock/${stock.stock_id}/restore`)).status, 404);
+
+      const tr = (await call('POST', '/api/treatment-master', { name: 'Undo therapy', rate: 10 })).body;
+      assert.equal((await call('DELETE', `/api/treatment-master/${tr.treatment_id}`)).status, 200);
+      assert.equal((await call('POST', `/api/treatment-master/${tr.treatment_id}/restore`)).status, 200);
+      assert.equal((await pool.query('SELECT active FROM treatment_master WHERE treatment_id=$1', [tr.treatment_id])).rows[0].active, true);
+
+      const prog = (await call('POST', '/api/programmes', { name: 'Undo programme', days: 1, items: [{ treatmentName: 'Undo therapy', dayFrom: 1, dayTo: 1, startTime: '08:00', durationMinutes: 30 }] })).body;
+      assert.equal((await call('PUT', `/api/programmes/${prog.programme_id}`, { active: false })).status, 200);
+      assert.equal((await call('PUT', `/api/programmes/${prog.programme_id}`, { active: true })).status, 200);
+      assert.equal((await pool.query('SELECT active FROM programmes WHERE programme_id=$1', [prog.programme_id])).rows[0].active, true);
+
+      const p1 = (await call('POST', '/api/herbal-products', { code: 'UNDO-1', name: 'Undo powder', productType: 'POWDER' })).body;
+      assert.equal((await call('DELETE', `/api/herbal-products/${p1.id}`)).status, 200);
+      assert.equal((await call('POST', `/api/herbal-products/${p1.id}/restore`)).status, 200);
+      assert.equal((await call('DELETE', `/api/herbal-products/${p1.id}`)).status, 200);
+      assert.equal((await call('POST', '/api/herbal-products', { code: 'UNDO-1', name: 'Undo powder', productType: 'POWDER' })).status, 201);
+      assert.equal((await call('POST', `/api/herbal-products/${p1.id}/restore`)).status, 409);
     });
     await t.test('investigation results: date and content required, report from the same patient, reviewed by a doctor once', async () => {
       const inv = (await call('POST', `/api/patients/${a}/investigations`, { testName: 'Lipid profile' })).body;

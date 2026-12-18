@@ -460,7 +460,7 @@ function AttendanceChart({ days }: { days: Kpis["days"] }) {
       {ticks.map(v => (
         <g key={v}>
           <line x1={L} x2={W} y1={y(v)} y2={y(v)} stroke="currentColor" className="text-line" />
-          <text x={L - 6} y={y(v) + 3.5} textAnchor="end" fontSize={10} className="fill-muted">{v}</text>
+          <text x={L - 6} y={y(v) + 3.5} textAnchor="end" fontSize={12} className="fill-muted">{v}</text>
         </g>
       ))}
       {buckets.map((b, i) => {
@@ -471,7 +471,7 @@ function AttendanceChart({ days }: { days: Kpis["days"] }) {
               <title>{`${b.label}: ${b.patients} patient(s) seen · ${b.appointments} appointment(s) · ${b.sessions} session(s) done`}</title>
             </rect>
             {b.patients > 0 && <path pointerEvents="none" fill="var(--color-brand)" d={`M${x},${H - B} V${H - B - h + Math.min(4, h)} q0,-${Math.min(4, h)} ${Math.min(4, bw / 2)},-${Math.min(4, h)} H${x + bw - Math.min(4, bw / 2)} q${Math.min(4, bw / 2)},0 ${Math.min(4, bw / 2)},${Math.min(4, h)} V${H - B} Z`} />}
-            {i % labelEvery === 0 && <text x={L + i * step + step / 2} y={H - 6} textAnchor="middle" fontSize={10} className="fill-muted">{weekly ? fmtDate(b.date) : b.date.slice(8)}</text>}
+            {i % labelEvery === 0 && <text x={L + i * step + step / 2} y={H - 6} textAnchor="middle" fontSize={12} className="fill-muted">{weekly ? fmtDate(b.date) : b.date.slice(8)}</text>}
           </g>
         );
       })}

@@ -68,8 +68,35 @@ export const actionLabel = (a: string) => AUDIT_ACTIONS[a] ?? a.replaceAll("_", 
 /** A short human summary of an entry's details (username, UHID, invoice number, ...). */
 const LOCATION_KEYS = new Set(["location", "patientLocation", "otherLocation"]);
 
-export function detailText(d: Record<string, unknown> | null | undefined) {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const KEY_LABELS: Record<string, string> = {
+  patientId: "Patient", userId: "User", provider_user: "Provider", requestedBy: "Requested by", duplicateId: "Duplicate",
+  keepId: "Kept record", mergeId: "Merge request", roomId: "Room", amendedFrom: "Amended from", programme: "Programme",
+};
+/** "duplicateUhid" or "skip_reason" as words: "Duplicate uhid", "Skip reason". */
+export function keyLabel(k: string) {
+  if (KEY_LABELS[k]) return KEY_LABELS[k];
+  const words = k.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/\b(id|ids)$/i, "").trim().toLowerCase();
+  return words.replace(/\buhid\b/g, "UHID").replace(/^./, c => c.toUpperCase()) || k;
+}
+/** An id as a name when the server knows it, else "record no. " and its first 8 characters (the whole id is in the row's tooltip, U-13). */
+const idText = (v: string, refs?: Record<string, string>) => refs?.[v.toLowerCase()] ?? `record no. ${v.slice(0, 8)}…`;
+function valueText(v: unknown, refs?: Record<string, string>): string {
+  if (typeof v === "string") return UUID.test(v) ? idText(v, refs) : v;
+  if (Array.isArray(v)) return v.map(x => valueText(x, refs)).join(", ");
+  return typeof v === "object" ? JSON.stringify(v) : String(v);
+}
+
+/** Details in words. With refs (from GET /api/audit) ids become names; without, raw ids are shortened. */
+export function detailText(d: Record<string, unknown> | null | undefined, refs?: Record<string, string>) {
   if (!d) return "";
   // Locations are shown in their own column by name, not as ids.
-  return Object.entries(d).filter(([k]) => !LOCATION_KEYS.has(k)).filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join(" · ");
+  return Object.entries(d).filter(([k]) => !LOCATION_KEYS.has(k)).filter(([, v]) => v !== null && v !== undefined && v !== "")
+    .map(([k, v]) => `${keyLabel(k)}: ${valueText(v, refs)}`).join(" · ");
+}
+/** The same details with every id written out in full, for a tooltip or export. */
+export function detailRaw(d: Record<string, unknown> | null | undefined) {
+  if (!d) return "";
+  return Object.entries(d).filter(([k]) => !LOCATION_KEYS.has(k)).filter(([, v]) => v !== null && v !== undefined && v !== "")
+    .map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join(" · ");
 }

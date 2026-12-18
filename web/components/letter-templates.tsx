@@ -6,6 +6,7 @@ import { errMsg } from "@/lib/format";
 import { PLACEHOLDER_HELP, type LetterLang, type LetterTemplate } from "@/lib/letters";
 import { useToast } from "@/lib/toast";
 import { AreaField, Button, Empty, Modal, Pill, TextField } from "./ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const LANGS: [LetterLang, string][] = [["en", "English"], ["me", "Crnogorski"]];
 const chip = (on: boolean) => `rounded-lg px-3 py-1.5 text-sm font-medium ${on ? "bg-brand text-white" : "bg-subtle text-ink-2 hover:bg-hover"}`;
@@ -39,9 +40,9 @@ export function LetterTemplatesEditor({ onClose }: { onClose: () => void }) {
     setAt(list.length);
     setLang("en");
   }
-  function remove() {
+  async function remove() {
     if (!list || list.length < 2 || !cur) return;
-    if (!window.confirm(`Remove the template "${cur.name}"? Letters already written with it are kept.`)) return;
+    if (!await askConfirm(`Remove the template "${cur.name}"? Letters already written with it are kept.`, { danger: true })) return;
     setList(list.filter((_, i) => i !== at));
     setAt(0);
   }

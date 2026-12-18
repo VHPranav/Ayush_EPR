@@ -20,6 +20,16 @@ import { Button, Field, Input, Modal, Pill, Select } from "./ui";
 import { askConfirm } from "./confirm-dialog";
 
 const START_H = 7, END_H = 20;
+/** The next half hour from now within opening hours (else 09:00 the next day): where a new booking starts. */
+function nextBookingStart() {
+  const start = new Date(); start.setSeconds(0, 0);
+  start.setMinutes(Math.ceil((start.getMinutes() + 1) / 30) * 30);
+  if (start.getHours() >= END_H || start.getHours() < START_H) {
+    if (start.getHours() >= END_H) start.setDate(start.getDate() + 1);
+    start.setHours(9, 0, 0, 0);
+  }
+  return start;
+}
 // Week and day views: an hour is tall enough that even a 30-minute card shows its time band, name and details
 // (the page scrolls instead of squeezing the day onto one screen).
 const HOUR_H = 80, GRID_HEAD_H = 52, BOTTOM_GAP = 2;
@@ -158,7 +168,7 @@ export async function withClashCheck<T>(send: (confirmClash: boolean) => Promise
 /** True when the time has passed (with the same 5-minute grace as the server). */
 const isPast = (t: Date) => t.getTime() < Date.now() - 5 * 60_000;
 /** Times in the past can be added (e.g. a visit that already took place), after staff confirm. */
-const confirmPast = (t: Date, what = "Add it to the calendar") => !isPast(t) || window.confirm(`This time (${t.toLocaleDateString()} ${hhmm(t)}) has already passed. ${what} anyway?`);
+const confirmPast = async (t: Date, what = "Add it to the calendar") => !isPast(t) || await askConfirm(`This time (${t.toLocaleDateString()} ${hhmm(t)}) has already passed. ${what} anyway?`);
 
 /** Moves or resizes an appointment or block on the server (with the double-booking question). True when saved. */
 async function saveTimes(a: CalAppt, start: Date, minutes: number, provider: string | null): Promise<boolean> {
@@ -190,6 +200,12 @@ export function AppointmentCalendar() {
   // Height the grid can take so its scrolling container (the page's main area) needs no scrolling:
   // the container's visible height minus everything above the grid and everything below it (paddings, card edge).
   const gridRef = useRef<HTMLDivElement>(null);
+  // U-07: the first day (or doctor) cut off at each side of the scrolling grid, for the "Sun ›" hint.
+  const [hiddenCols, setHiddenCols] = useState<{ l: string | null; r: string | null }>({ l: null, r: null });
+  const scrollCols = (side: "l" | "r") => {
+    const el = gridRef.current;
+    if (el) el.scrollBy({ left: (side === "r" ? 1 : -1) * Math.max(120, el.clientWidth - 56 - 90), behavior: "smooth" });
+  };
   const [fitH, setFitH] = useState(0);
   // Space taken above and below the grid on the screen; the day and week grids are 100dvh minus this, so the page fills the window.
   const [gridOffset, setGridOffset] = useState(0);
@@ -301,15 +317,20 @@ export function AppointmentCalendar() {
 
   /** "Book an appointment" in the toolbar: the booking window opens on the next free half hour (tomorrow 9:00 after hours). */
   function bookNext(newPatient: boolean) {
-    const t = new Date();
-    const start = new Date(t); start.setSeconds(0, 0);
-    start.setMinutes(Math.ceil((start.getMinutes() + 1) / 30) * 30);
-    if (start.getHours() >= END_H || start.getHours() < START_H) {
-      if (start.getHours() >= END_H) start.setDate(start.getDate() + 1);
-      start.setHours(9, 0, 0, 0);
-    }
+    const start = nextBookingStart();
     setSlot({ date: ymd(start), time: hhmm(start), provider: doctor, newPatient });
   }
+  // Opened with ?book=1 ("Book visit" in the patient directory): the booking window opens at once for the open
+  // patient at the next free half hour; the address loses ?book=1 so a reload does not open it again.
+  useEffect(() => {
+    if (!canWrite || new URLSearchParams(window.location.search).get("book") !== "1") return;
+    const t = setTimeout(() => {
+      const start = nextBookingStart();
+      setSlot({ date: ymd(start), time: hhmm(start), provider: "", newPatient: false });
+      window.history.replaceState(null, "", window.location.pathname);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [canWrite]);
 
   const days = view === "day" ? [dayStart(cur)] : Array.from({ length: 7 }, (_, i) => addDays(range[0], i));
   // Day view: one column per doctor (plus anyone unassigned); week view: one column per day.
@@ -319,6 +340,26 @@ export function AppointmentCalendar() {
   const columns: Col[] = view === "day"
     ? (dayCols.length ? dayCols : [{ key: "none", label: "Appointments", provider: "" }]).map(c => ({ ...c, date: days[0], items: shown.filter(a => sameDay(new Date(a.appointment_at), days[0]) && (clinicWide(a) || (c.key === "none" ? !a.provider_user : a.provider_user === c.provider))) }))
     : days.map(d => ({ key: ymd(d), label: d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }), provider: doctor, date: d, items: shown.filter(a => sameDay(new Date(a.appointment_at), d)) }));
+
+  // Which columns are cut off at the left and right edges; checked on scroll and whenever the grid or its content resizes.
+  const colCount = columns.length;
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el || view === "month") return;
+    const check = () => {
+      const box = el.getBoundingClientRect();
+      const cells = [...el.querySelectorAll<HTMLElement>("[data-col]")];
+      const left = [...cells].reverse().find(c => c.getBoundingClientRect().left < box.left + 56 - 2);
+      const right = cells.find(c => c.getBoundingClientRect().right > box.right + 2);
+      const l = left?.dataset.col || null, r = right?.dataset.col || null;
+      setHiddenCols(h => (h.l === l && h.r === r ? h : { l, r }));
+    };
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    el.addEventListener("scroll", check, { passive: true });
+    return () => { ro.disconnect(); el.removeEventListener("scroll", check); };
+  }, [view, ready, colCount, gridOffset]);
 
   // ── Drag to move / resize (week and day views) ──
   const snapMin = (dy: number) => Math.round(((dy / hourH) * 60) / SNAP) * SNAP;
@@ -365,7 +406,7 @@ export function AppointmentCalendar() {
       if (!d.moved) { setSelected(d.a); return; } // a click, not a drag
       const { start, minutes, provider } = dropOf(d);
       if (start.getTime() === new Date(d.a.appointment_at).getTime() && minutes === d.a.duration_minutes && provider === d.a.provider_user) return;
-      if (start.getTime() !== new Date(d.a.appointment_at).getTime() && !confirmPast(start, "Move it there")) return;
+      if (start.getTime() !== new Date(d.a.appointment_at).getTime() && !await confirmPast(start, "Move it there")) return;
       try {
         if (await saveTimes(d.a, start, minutes, provider)) {
           toast(d.mode === "resize" ? `Now ${minutes} min` : `Moved to ${start.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} ${hhmm(start)}`);
@@ -456,7 +497,7 @@ export function AppointmentCalendar() {
               const patients = dayItems.filter(a => !a.block).length;
               const bookable = canWrite; // past days too: staff confirm when saving
               const bookDay = () => book(d, isToday ? Math.max((9 - START_H) * 60, Math.ceil(((today.getHours() - START_H) * 60 + today.getMinutes() + 1) / 30) * 30) : (9 - START_H) * 60, doctor);
-              const gutter = i % 7 === 0 ? [<div key={`w${ymd(d)}`} style={{ height: monthRowH }} className={`pt-2.5 text-center text-[11px] font-medium text-muted ${i >= 7 ? "border-t border-line" : ""}`}>W{isoWeek(d)}</div>] : [];
+              const gutter = i % 7 === 0 ? [<div key={`w${ymd(d)}`} style={{ height: monthRowH }} className={`pt-2.5 text-center text-xs font-medium text-muted ${i >= 7 ? "border-t border-line" : ""}`}>W{isoWeek(d)}</div>] : [];
               return [...gutter, (
                 <div
                   key={ymd(d)}
@@ -474,7 +515,7 @@ export function AppointmentCalendar() {
                       {d.getDate()}
                     </button>
                     <span className="flex items-center gap-1">
-                      {patients > 0 && <span className="rounded-full bg-brand-soft px-1.5 text-[11px] font-semibold text-brand">{patients}</span>}
+                      {patients > 0 && <span className="rounded-full bg-brand-soft px-1.5 text-xs font-semibold text-brand">{patients}</span>}
                     </span>
                   </div>
                   <div className="min-h-0 flex-1 space-y-0.5 px-1.5 pb-1.5 pt-1">
@@ -486,7 +527,7 @@ export function AppointmentCalendar() {
                       </button>
                     ))}
                     {dayItems.length > visible.length && (
-                      <button type="button" onClick={e => { e.stopPropagation(); setCrowd(dayItems); }} className="rounded-md px-1.5 text-xs font-semibold text-brand hover:bg-brand-soft">Show {dayItems.length - visible.length} more</button>
+                      <button type="button" onClick={e => { e.stopPropagation(); setCrowd(dayItems); }} aria-label={`Show ${dayItems.length - visible.length} more appointments`} title={`Show all ${dayItems.length} appointments on this day`} className="whitespace-nowrap rounded-md px-1.5 text-xs font-semibold text-brand hover:bg-brand-soft">+{dayItems.length - visible.length} more</button>
                     )}
                   </div>
                 </div>
@@ -495,34 +536,36 @@ export function AppointmentCalendar() {
           </div>
         </div>
       ) : (
+        <div className="relative">
         <div ref={gridRef} style={gridOffset ? { height: `max(320px, calc(100dvh - ${gridOffset}px))` } : undefined} className="overflow-auto rounded-xl border border-line bg-white">
-          <div style={{ minWidth: 56 + columns.length * (view === "day" ? 200 : 110) }}>
+          {/* U-07: 90 px per day lets the whole week fit from about 1100 px with the patient list open. */}
+          <div style={{ minWidth: 56 + columns.length * (view === "day" ? 200 : 90) }}>
             <div className="sticky top-0 z-30 flex border-b border-line bg-white" style={{ height: GRID_HEAD_H }}>
               <div className="w-14 shrink-0" />
               {columns.map(c => {
                 const isToday = ready && sameDay(c.date, today);
                 const count = c.items.filter(a => a.status !== "CANCELLED" && !a.block).length;
                 return view === "week" ? (
-                  <button key={c.key} type="button" title="Open this day" onClick={() => { setAnchor(c.date); setView("day"); }}
+                  <button key={c.key} type="button" data-col={ready ? c.date.toLocaleDateString(undefined, { weekday: "short" }) : ""} title="Open this day" onClick={() => { setAnchor(c.date); setView("day"); }}
                     className={`flex flex-1 items-center justify-center gap-1.5 border-l border-line text-xs uppercase tracking-wide hover:bg-hover ${isToday ? "bg-subtle font-bold text-ink" : "font-medium text-muted"}`}>
                     <span>{ready ? c.date.toLocaleDateString(undefined, { weekday: "short" }) : " "}</span>
                     <span className={isToday ? "rounded-md bg-brand px-1.5 py-0.5 text-white" : "text-ink-2"}>{ready ? c.date.getDate() : ""}</span>
-                    {count > 0 && <span className="rounded-full bg-white px-1.5 text-[11px] font-semibold text-brand shadow-xs">{count}</span>}
+                    {count > 0 && <span className="rounded-full bg-white px-1.5 text-xs font-semibold text-brand shadow-xs">{count}</span>}
                   </button>
                 ) : (
-                  <div key={c.key} className="flex flex-1 items-center justify-center gap-2 border-l border-line px-2 text-xs font-medium uppercase tracking-wide text-ink-2">
+                  <div key={c.key} data-col={c.label} className="flex flex-1 items-center justify-center gap-2 border-l border-line px-2 text-xs font-medium uppercase tracking-wide text-ink-2">
                     <span className="truncate">{ready ? c.label : " "}</span>
-                    {count > 0 && <span className="rounded-full bg-brand-soft px-1.5 text-[11px] font-semibold text-brand">{count}</span>}
+                    {count > 0 && <span className="rounded-full bg-brand-soft px-1.5 text-xs font-semibold text-brand">{count}</span>}
                   </div>
                 );
               })}
             </div>
             <div className="flex">
               <div className="relative w-14 shrink-0">
-                {Array.from({ length: END_H - START_H }, (_, i) => <div key={i} style={{ height: hourH }} className="relative pr-2 text-right text-[11px] font-medium text-muted">{i ? <span className="absolute -top-2 right-2">{String(START_H + i).padStart(2, "0")}:00</span> : <span className="absolute top-1 right-2">{String(START_H).padStart(2, "0")}:00</span>}</div>)}
+                {Array.from({ length: END_H - START_H }, (_, i) => <div key={i} style={{ height: hourH }} className="relative pr-2 text-right text-xs font-medium text-muted">{i ? <span className="absolute -top-2 right-2">{String(START_H + i).padStart(2, "0")}:00</span> : <span className="absolute top-1 right-2">{String(START_H).padStart(2, "0")}:00</span>}</div>)}
                 {/* The time now, beside the red line in today's column. */}
                 {ready && columns.some(c => sameDay(c.date, today)) && today.getHours() >= START_H && today.getHours() < END_H && (
-                  <span className="pointer-events-none absolute right-1 z-10 -translate-y-1/2 rounded-md bg-danger px-1 py-px text-[10px] font-semibold text-white" style={{ top: ((today.getHours() * 60 + today.getMinutes() - START_H * 60) / 60) * hourH }}>{hhmm(today)}</span>
+                  <span className="pointer-events-none absolute right-1 z-10 -translate-y-1/2 rounded-md bg-danger px-1 py-px text-xs font-semibold text-white" style={{ top: ((today.getHours() * 60 + today.getMinutes() - START_H * 60) / 60) * hourH }}>{hhmm(today)}</span>
                 )}
               </div>
               {columns.map(c => (
@@ -573,7 +616,7 @@ export function AppointmentCalendar() {
                               {h >= 44 ? (
                                 <>
                                   {/* Time band on top, then the name and details on the lighter body. */}
-                                  <span className={`block shrink-0 truncate px-2 py-0.5 text-[11px] font-semibold ${card.head} `}>{range}</span>
+                                  <span className={`block shrink-0 truncate px-2 py-0.5 text-xs font-semibold ${card.head} `}>{range}</span>
                                   <span className="block min-h-0 px-2 pt-1">
                                     <b className="block truncate">{a.name}</b>
                                     {sub && <span className="block truncate opacity-75">{sub}</span>}
@@ -590,7 +633,7 @@ export function AppointmentCalendar() {
                                 return g ? (
                                   <button type="button" title={`Show the ${g.all.length} appointments at this time`}
                                     onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setCrowd(g.all); }}
-                                    className="absolute bottom-1.5 right-1.5 z-10 rounded-md bg-white px-1.5 py-px text-[11px] font-semibold text-brand shadow-xs ring-1 ring-brand/30 hover:bg-brand-soft">Show {g.hidden} more</button>
+                                    className="absolute bottom-1.5 right-1.5 z-10 whitespace-nowrap rounded-md bg-white px-1.5 py-px text-xs font-semibold text-brand shadow-xs ring-1 ring-brand/30 hover:bg-brand-soft" aria-label={`Show ${g.hidden} more appointments at this time`}>+{g.hidden} more</button>
                                 ) : null;
                               })()}
                               {canDrag && (
@@ -617,6 +660,19 @@ export function AppointmentCalendar() {
               ))}
             </div>
           </div>
+        </div>
+        {/* Days (or doctors) outside the window: a fade and a button at that edge that scrolls to them. */}
+        {(["l", "r"] as const).map(side => hiddenCols[side] && (
+          <div key={side} className={`pointer-events-none absolute z-40 flex items-center ${side === "l" ? "left-14 bg-gradient-to-r pl-1" : "right-px bg-gradient-to-l pr-1"} from-white via-white/80 to-transparent`}
+            style={{ top: 1, height: GRID_HEAD_H - 1, minWidth: 72, maxWidth: 200, justifyContent: side === "l" ? "flex-start" : "flex-end" }}>
+            <button type="button" onClick={() => scrollCols(side)}
+              aria-label={`Show ${hiddenCols[side]}${side === "r" ? " and the days after" : " and the days before"}`}
+              title={hiddenCols[side] ?? undefined}
+              className="pointer-events-auto ml-4 flex min-w-0 max-w-[180px] items-center gap-0.5 whitespace-nowrap rounded-lg border border-line-strong bg-white px-1.5 py-1 text-xs font-semibold text-brand shadow-xs hover:bg-brand-soft">
+              {side === "l" && <ChevronLeft size={14} className="shrink-0" aria-hidden />}<span className="truncate">{hiddenCols[side]}</span>{side === "r" && <ChevronRight size={14} className="shrink-0" aria-hidden />}
+            </button>
+          </div>
+        ))}
         </div>
       )}
 
@@ -645,7 +701,7 @@ function LengthSelect({ value, onChange }: { value: string; onChange: (v: string
   return <Select value={value} onChange={e => onChange(e.target.value)}>{opts.map(m => <option key={m} value={m}>{m < 60 || m % 60 ? `${m} min` : `${m / 60} h`}{m > 60 && m % 60 ? ` (${Math.floor(m / 60)} h ${m % 60})` : ""}</option>)}</Select>;
 }
 
-/** The room for an appointment: this location's rooms in use (Treatment Master > Rooms), or none. */
+/** The room for an appointment: this location's rooms in use (Treatment master > Rooms), or none. */
 function RoomSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const { data: rooms } = useFetch<TreatmentRoom[]>("/api/rooms");
   return (
@@ -721,15 +777,15 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
     }
   }
 
-  function saveEdit() {
+  async function saveEdit() {
     if (!f.date || !f.time) return toast("Choose a date and time");
     const at = new Date(`${f.date}T${f.time}`);
     const changed = at.getTime() !== new Date(appt!.appointment_at).getTime();
-    if (changed && !confirmPast(at, "Move it there")) return;
+    if (changed && !await confirmPast(at, "Move it there")) return;
     const when = at.toISOString();
     if (block) return put({ startsAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, kind: f.type, title: f.title, allowPast: changed && isPast(at) }, "Changes saved");
     const newStatus = f.status && f.status !== appt!.status ? f.status : undefined;
-    if (newStatus && !window.confirm(`Change ${appt!.name} from ${statusLabel(appt!.status)} to ${statusLabel(newStatus)}?`)) return;
+    if (newStatus && !await askConfirm(`Change ${appt!.name} from ${statusLabel(appt!.status)} to ${statusLabel(newStatus)}?`)) return;
     put({ appointmentAt: when, durationMinutes: Number(f.minutes), providerUser: f.provider || null, type: f.type || undefined, reason: f.reason, status: newStatus, roomId: f.room || null, allowPast: changed && isPast(at) }, "Changes saved");
   }
 
@@ -746,12 +802,12 @@ function DetailsModal({ appt, onClose, onChanged, docs }: { appt: CalAppt | null
       footer={
         // Cancel and delete on their own at the left; the next steps of the visit on the right, Complete last as the main action.
         <div className="flex w-full flex-wrap items-center gap-2 [&_button]:whitespace-nowrap">
-          {!block && canWrite && <Button variant="danger" onClick={() => { if (window.confirm(`Cancel the appointment for ${appt.name}?`)) put({ status: "CANCELLED" }, "Appointment cancelled"); }}>Cancel appointment</Button>}
+          {!block && canWrite && <Button variant="danger" onClick={async () => { if (await askConfirm(`Cancel the appointment for ${appt.name}?`, { title: "Cancel appointment", confirmLabel: "Cancel appointment", danger: true })) put({ status: "CANCELLED" }, "Appointment cancelled"); }}>Cancel appointment</Button>}
           {canDelete && !deleting && <Button variant="danger" onClick={() => setDeleting(true)}>Delete</Button>}
           <span className="flex-1" />
           {!block && can("patients.view") && <Button onClick={openPatient}>Open patient</Button>}
           {canEdit && !editing && <Button onClick={() => setEditing(true)}>{canWrite ? "Edit / move" : "Edit"}</Button>}
-          {!block && canWrite && <Button onClick={() => { if (window.confirm(`Record ${appt.name} as not attended?`)) put({ status: "NO_SHOW" }, "Recorded as no-show"); }}>No-show</Button>}
+          {!block && canWrite && <Button onClick={async () => { if (await askConfirm(`Record ${appt.name} as not attended?`, { confirmLabel: "No-show", danger: true })) put({ status: "NO_SHOW" }, "Recorded as no-show"); }}>No-show</Button>}
           {!block && canWrite && <Button onClick={() => put({ status: "CHECKED_IN" }, "Checked in: waiting")}>Check in</Button>}
           {!block && writer && appt.status === "CHECKED_IN" && <Button onClick={() => put({ status: "IN_CONSULTATION" }, "Called in")}>Call in</Button>}
           {!block && (canWrite || (writer && (appt.status === "CHECKED_IN" || appt.status === "IN_CONSULTATION"))) && <Button variant="primary" onClick={() => put({ status: "COMPLETED" }, "Marked as completed")}>Complete</Button>}
@@ -869,7 +925,7 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
     const found = await api<(PatientSummary & { reasons: string[] })[]>(`/api/patients/possible-duplicates?${params}`);
     if (found.length) {
       const list = found.slice(0, 3).map(p => `• ${p.name} (${p.uhid}): ${p.reasons.join(", ")}`).join("\n");
-      if (!window.confirm(`This patient may already be registered:\n\n${list}\n\nRegister a new patient anyway? Choose Cancel to search for the existing one.`)) return null;
+      if (!await askConfirm(`This patient may already be registered:\n\n${list}\n\nRegister a new patient anyway? Choose Cancel to search for the existing one.`)) return null;
     }
     const p = await api<Patient>("/api/patients", { body: { name, phone, ageYears: n.age.trim() === "" ? null : Number(n.age), address: n.place.trim() } });
     return { id: p.patient_id, name: p.name, uhid: p.uhid };
@@ -888,7 +944,7 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
     }
     if (!f.date || !f.time) return toast("Choose a date and time");
     const when = new Date(`${f.date}T${f.time}`);
-    if (!confirmPast(when)) return;
+    if (!await confirmPast(when)) return;
     const allowPast = isPast(when);
     const count = Number(f.count);
     if (f.every && (!Number.isInteger(count) || count < 2 || count > 60)) return toast("Repeat between 2 and 60 times");

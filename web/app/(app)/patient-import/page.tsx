@@ -9,6 +9,7 @@ import { errMsg } from "@/lib/format";
 import { excelDate, readTable } from "@/lib/spreadsheet";
 import { useToast } from "@/lib/toast";
 import { Button, Card, Empty, PageHead, Pill, Select } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 type Field = "uhid" | "name" | "first" | "last" | "dob" | "sex" | "phone" | "email" | "address" | "nationality" | "blood" | "insurance" | "emergency" | "referral" | "physician" | "allergies" | "registeredAt";
 
@@ -132,7 +133,7 @@ function ImportCard() {
 
   async function run(dryRun: boolean) {
     if (map.name === undefined && map.first === undefined && map.last === undefined) return toast("Choose the column with the patient's name");
-    if (!dryRun && !window.confirm(`Import ${check?.summary.ready ?? 0} patients into the EPR? Rows with a problem are left out.`)) return;
+    if (!dryRun && !await askConfirm(`Import ${check?.summary.ready ?? 0} patients into the EPR? Rows with a problem are left out.`)) return;
     setBusy(true);
     try {
       const r = await api<Result>("/api/patients/import", { body: { rows: rowsToSend(), dryRun, skipDuplicates } });

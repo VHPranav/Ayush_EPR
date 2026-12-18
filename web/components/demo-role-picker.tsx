@@ -31,7 +31,7 @@ export default function DemoRolePicker() {
             <Avatar name={u.name} size={30} />
             <span className="min-w-0">
               <span className="block truncate text-[13px] font-semibold text-ink">{roleLabel(u.roles[0])}</span>
-              <span className="block truncate text-[11px] text-muted">{busy === u.username ? "Signing in…" : u.blurb}</span>
+              <span className="block truncate text-xs text-muted">{busy === u.username ? "Signing in…" : u.blurb}</span>
             </span>
           </button>
         ))}

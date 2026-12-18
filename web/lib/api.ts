@@ -6,8 +6,15 @@ const USER_KEY = "AYUSH_USER";
 export const PATIENT_KEY = "AYUSH_PATIENT";
 /** Ids of the open patient tabs (see lib/patient.tsx). */
 export const PATIENT_TABS_KEY = "AYUSH_PATIENT_TABS";
+/** The patient last closed in this browser tab ({ id, name, uhid }), offered again on a page that needs a patient. */
+export const LAST_CLOSED_KEY = "AYUSH_LAST_CLOSED";
 /** Set when a session ends on its own (expiry, deactivation): holds the page the user was on, so login can explain and return there. */
 export const EXPIRED_KEY = "AYUSH_EXPIRED";
+/** Set when a page is opened in a tab that is not signed in (a typed URL, a link, a new tab): login returns there. */
+export const RETURN_KEY = "AYUSH_RETURN";
+/** A page inside the EPR that login may send the user back to (not login itself, not another site). */
+export const safeReturn = (p: string | null | undefined) =>
+  !!p && p.startsWith("/") && !p.startsWith("//") && !p.startsWith("/\\") && p !== "/" && !/^\/login(\/|\?|$)/.test(p);
 
 export class ApiError extends Error {
   constructor(message: string, public status: number, public data?: unknown) {
@@ -54,6 +61,8 @@ export const session = {
 export const UNAUTHORIZED_EVENT = "ayush:unauthorized";
 /** Fired with the 403 body when a record from another location needs a reason before it opens. */
 export const CROSS_LOCATION_EVENT = "ayush:cross-location";
+/** Sent after any change saved through api() (not a read): lets the visit bar look again at where the visit stands. */
+export const DATA_CHANGED_EVENT = "ayush:data-changed";
 
 function authHeaders(): Record<string, string> {
   const t = session.getToken();
@@ -84,12 +93,15 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
       throw e;
     }
   }
+  const method = opts.method ?? (opts.body !== undefined ? "POST" : "GET");
   const r = await fetch(path, {
-    method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
+    method,
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
-  return parse<T>(r);
+  const out = await parse<T>(r);
+  if (method !== "GET" && !path.startsWith("/api/auth/") && !path.startsWith("/api/audit/")) window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
+  return out;
 }
 
 export async function upload<T = unknown>(path: string, form: FormData): Promise<T> {

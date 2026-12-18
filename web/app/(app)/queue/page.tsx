@@ -1,15 +1,15 @@
 "use client";
 // Reception waiting queue: today's appointments at this location as Expected → Waiting → In consultation → Finished.
 // Reception checks patients in; the doctor (or reception) calls them in and completes the visit. Refreshes itself.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MonitorPlay, RefreshCw, ShieldAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
-import { patientHome } from "@/lib/permissions";
-import { clock, minutesSince, useNow, useQueue } from "@/lib/queue";
+import { BOOK_VISIT_HREF, patientHome } from "@/lib/permissions";
+import { clock, groupQueue, minutesSince, useNow, useQueue } from "@/lib/queue";
 import { useToast } from "@/lib/toast";
 import type { InvoiceRow, Patient, Prescription, QueueEntry } from "@/lib/types";
 import { useFetch } from "@/lib/use-fetch";
@@ -48,7 +48,7 @@ function NextSteps({ visit, onClose, onOpen }: { visit: QueueEntry | null; onClo
     const next = ((p.appointments ?? []) as { status: string; appointment_at: string }[]).filter(a => a.status === "SCHEDULED" && new Date(a.appointment_at).getTime() > (now ?? 0));
     steps.push(next.length
       ? { text: `Next appointment ${new Date(next[next.length - 1].appointment_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}`, done: true }
-      : { text: "No next appointment booked", done: false, action: ["Book", "/appointments"] });
+      : { text: "No next appointment booked", done: false, action: ["Book", BOOK_VISIT_HREF] });
   }
   return (
     <Modal open={!!visit} onClose={onClose} title={`Visit completed: ${visit?.name ?? ""}`} description="Still to do for this patient before they leave."
@@ -74,7 +74,25 @@ export default function QueuePage() {
   const { user, can } = useAuth();
   const { open } = usePatient();
   const canWrite = can("appointments.write");
-  const { data, error, loading, reload, groups } = useQueue();
+  const { data, error, loading, reload } = useQueue();
+  // Optimistic moves: a card goes to its new lane as soon as the button is pressed. While the request runs the move
+  // always shows; once it succeeds it shows until the next queue load (which has the real times), and on an error
+  // it is dropped so the card goes back.
+  const [moves, setMoves] = useState<Record<string, { fields: Partial<QueueEntry>; until: object | null }>>({});
+  // The card just moved: brought into view in its new lane and outlined for a moment.
+  const [flash, setFlash] = useState<string | null>(null);
+  useEffect(() => {
+    if (!flash) return;
+    const raf = requestAnimationFrame(() => document.querySelector(`[data-appt="${flash}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    const t = setTimeout(() => setFlash(f => (f === flash ? null : f)), 3000);
+    return () => { cancelAnimationFrame(raf); clearTimeout(t); };
+  }, [flash]);
+  const dataRef = useRef(data);
+  useEffect(() => { dataRef.current = data; }, [data]);
+  const groups = useMemo(() => groupQueue((data?.appointments ?? []).map(a => {
+    const m = moves[a.appointment_id];
+    return m && (m.until === null || m.until === data) ? { ...a, ...m.fields } : a;
+  })), [data, moves]);
   const now = useNow();
   const [doctor, setDoctor] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -106,13 +124,22 @@ export default function QueuePage() {
   }
 
   async function setStatus(a: QueueEntry, status: string, message: string) {
-    setBusy(a.appointment_id);
+    const id = a.appointment_id, at = new Date().toISOString();
+    const fields: Partial<QueueEntry> = { status,
+      ...(status === "CHECKED_IN" && a.status !== "IN_CONSULTATION" ? { checked_in_at: at } : {}),
+      ...(status === "IN_CONSULTATION" ? { consultation_started_at: at } : {}),
+      ...(status === "COMPLETED" || status === "NO_SHOW" ? { completed_at: at } : {}) };
+    setBusy(id);
+    setMoves(m => ({ ...m, [id]: { fields, until: null } }));
+    if (status === "SCHEDULED" || status === "CHECKED_IN" || status === "IN_CONSULTATION") setFlash(id);
     try {
-      await api(`/api/appointments/${a.appointment_id}`, { method: "PUT", body: { status } });
+      await api(`/api/appointments/${id}`, { method: "PUT", body: { status } });
+      setMoves(m => (m[id] ? { ...m, [id]: { ...m[id], until: dataRef.current ?? {} } } : m));
       toast(message);
       reload();
       return true;
     } catch (e) {
+      setMoves(m => { const { [id]: _drop, ...rest } = m; void _drop; return rest; });
       toast(errMsg(e));
       return false;
     } finally {
@@ -156,7 +183,7 @@ export default function QueuePage() {
     const off = busy === a.appointment_id;
     if (lane === "expected") return <>
       <Button variant="primary" disabled={off} onClick={() => checkIn(a)}>Check in</Button>
-      <Button disabled={off} onClick={() => window.confirm(`Record ${a.name} as not attended?`) && setStatus(a, "NO_SHOW", "Recorded as no-show")}>No-show</Button>
+      <Button disabled={off} onClick={async () => { if (await askConfirm(`Record ${a.name} as not attended?`, { confirmLabel: "No-show", danger: true })) setStatus(a, "NO_SHOW", "Recorded as no-show"); }}>No-show</Button>
     </>;
     if (lane === "waiting") return <>
       <Button variant="primary" disabled={off} onClick={() => callIn(a)}>Call in</Button>
@@ -172,7 +199,7 @@ export default function QueuePage() {
     const late = lane === "expected" ? minutesSince(a.appointment_at, now) : null;
     const waited = lane === "waiting" ? minutesSince(a.checked_in_at, now) : lane === "consulting" ? minutesSince(a.consultation_started_at, now) : null;
     return (
-      <li key={a.appointment_id} className="rounded-xl border border-line bg-white p-3.5">
+      <li key={a.appointment_id} data-appt={a.appointment_id} className={`scroll-mt-14 scroll-mb-3 rounded-xl border bg-white p-3.5 transition-shadow ${flash === a.appointment_id ? "border-brand ring-2 ring-brand/40" : "border-line"}`}>
         <div className="flex items-start gap-3">
           <Avatar name={a.name} size={36} />
           <div className="min-w-0 flex-1">
@@ -195,7 +222,7 @@ export default function QueuePage() {
 
   const lane = (key: Lane, title: string, empty: string) => (
     <section className="flex min-w-0 flex-col rounded-2xl bg-subtle p-3">
-      <div className="mb-2 flex items-center justify-between px-1.5">
+      <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 flex items-center justify-between rounded-t-2xl bg-subtle px-4.5 pb-2 pt-3">
         <h2 className="m-0 text-base font-semibold text-ink">{title}</h2>
         <span className="rounded-md bg-white px-2 py-0.5 text-sm font-semibold text-ink-2">{lanes[key].length}</span>
       </div>

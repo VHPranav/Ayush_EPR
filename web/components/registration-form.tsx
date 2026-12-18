@@ -30,7 +30,7 @@ const REFERRAL_SOURCES = [
 
 const blank = {
   first: "", middle: "", last: "",
-  dob: "",
+  dob: "", age: "",
   sex: "Female", phoneCode: DEFAULT_COUNTRY_CODE, phone: "", email: "",
   blood: "", nationality: "",
   referral: "", insurance: "Self-pay",
@@ -64,12 +64,18 @@ function dobProblem(text: string): string | null {
   return null;
 }
 
-type FormErrors = Partial<Record<"first" | "last" | "dob" | "phone" | "email" | "emergencyPhone", string>>;
+type FormErrors = Partial<Record<"first" | "last" | "dob" | "age" | "phone" | "email" | "emergencyPhone", string>>;
 // Fields in screen order: the first one with an error gets the focus.
-const ORDER: (keyof FormErrors)[] = ["first", "last", "dob", "phone", "email", "emergencyPhone"];
+const ORDER: (keyof FormErrors)[] = ["first", "last", "dob", "age", "phone", "email", "emergencyPhone"];
 const FOCUS: Record<keyof FormErrors, string> = {
-  first: "given-name", last: "family-name", dob: "bday", phone: "tel", email: "email", emergencyPhone: "emergency-phone",
+  first: "given-name", last: "family-name", dob: "bday", age: "age-years", phone: "tel", email: "email", emergencyPhone: "emergency-phone",
 };
+
+/** An age typed when the date of birth is not known (J-11): a whole number of years, 0 to 130 (the server's rule). */
+function ageProblem(text: string): string | null {
+  if (!text.trim()) return null;
+  return /^\d{1,3}$/.test(text.trim()) && Number(text) <= 130 ? null : "Age in whole years, 0 to 130";
+}
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -80,6 +86,7 @@ function formErrors(f: typeof blank): FormErrors {
   if (!f.last.trim()) e.last = "Enter the last name";
   const dobIssue = dobProblem(f.dob);
   if (dobIssue) e.dob = dobIssue;
+  if (!f.dob) { const a = ageProblem(f.age); if (a) e.age = a; }
   if (f.phone.trim()) {
     const p = phoneError(joinPhone(f.phoneCode, f.phone), "Phone");
     if (p) e.phone = cap(p.replace(/^Phone: /, ""));
@@ -112,6 +119,8 @@ export function RegistrationForm({ onSaved, submitLabel = "Save & generate UHID"
   const errorCount = Object.values(errors).filter(Boolean).length;
   // Age shown next to the label once a valid date of birth is typed.
   const dobAge = buildDob(f.dob) && !dobProblem(f.dob) ? ageOf(buildDob(f.dob)) : null;
+  // Neither a date of birth nor an age: saved anyway, but the header will show no age, so say so before saving.
+  const noAge = !f.dob.trim() && !f.age.trim();
 
   async function save() {
     if (saving) return;
@@ -142,7 +151,7 @@ export function RegistrationForm({ onSaved, submitLabel = "Save & generate UHID"
       const p = await api<Patient>("/api/patients", {
         body: {
           name: [f.first, f.middle, f.last].filter(Boolean).join(" "),
-          dob, sex: f.sex, phone, email: f.email,
+          dob, ageYears: !dob && f.age.trim() ? Number(f.age) : undefined, sex: f.sex, phone, email: f.email,
           nationality: f.nationality, blood: f.blood,
           insurance: f.insurance, emergency, referral: f.referral,
           physician: f.physician, address: f.address,
@@ -172,9 +181,22 @@ export function RegistrationForm({ onSaved, submitLabel = "Save & generate UHID"
       <TextField label="First name *" name="given-name" autoComplete="given-name" value={f.first} onChange={set("first")} placeholder="Given name" error={errors.first} />
       <TextField label="Middle name" name="additional-name" autoComplete="additional-name" value={f.middle} onChange={set("middle")} placeholder="Optional" />
       <TextField label="Last name *" name="family-name" autoComplete="family-name" value={f.last}  onChange={set("last")}  placeholder="Family / surname" error={errors.last} />
-      {/* DOB typed as DD.MM.YYYY (dots added while typing), with the age once complete. */}
-      <TextField label={dobAge !== null ? `Date of birth · age ${dobAge}` : "Date of birth"} name="bday" autoComplete="bday" inputMode="numeric"
-        placeholder="DD.MM.YYYY" maxLength={10} value={f.dob} onChange={v => set("dob")(maskDob(v))} error={errors.dob} />
+      {/* DOB typed as DD.MM.YYYY (dots added while typing), with the age once complete; when the date is not known,
+          an age in years instead (saved as an estimated date of birth, shown as "about N"). */}
+      <Field label={dobAge !== null ? `Date of birth · age ${dobAge}` : f.age.trim() && !ageProblem(f.age) ? `Age · about ${Number(f.age)}` : "Date of birth, or age"} error={errors.dob || errors.age}>
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <Input name="bday" autoComplete="bday" inputMode="numeric" aria-label="Date of birth" placeholder="DD.MM.YYYY" maxLength={10}
+              value={f.dob} onChange={e => set("dob")(maskDob(e.target.value))} invalid={!!errors.dob} />
+          </div>
+          <span className="text-xs text-muted">or</span>
+          <div className="w-20 shrink-0">
+            <Input name="age-years" inputMode="numeric" aria-label="Age in years, if the date of birth is not known" title="Age in years, if the date of birth is not known"
+              placeholder="Age" maxLength={3} value={f.dob ? "" : f.age} disabled={!!f.dob} onChange={e => set("age")(e.target.value.replace(/\D/g, ""))}
+              invalid={!!errors.age} />
+          </div>
+        </div>
+      </Field>
     </Grid>
 
     {/* Sex / Phone / Email / Blood group */}
@@ -231,6 +253,11 @@ export function RegistrationForm({ onSaved, submitLabel = "Save & generate UHID"
       <div role="alert" className="mt-2 rounded-xl bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
         <b>Not saved:</b> {saveError}
       </div>
+    )}
+    {noAge && (
+      <p className="mt-2 rounded-xl border border-warn bg-warn-soft px-3.5 py-2 text-sm text-ink-2">
+        No date of birth or age: the patient&apos;s age will not show in the header. Add it now, or ask at the next visit.
+      </p>
     )}
     <div className="mt-2 flex flex-wrap items-center gap-3">
       <Button variant="primary" type="submit" disabled={saving}>{saving ? "Saving…" : submitLabel}</Button>

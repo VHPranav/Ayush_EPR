@@ -13,6 +13,7 @@ import { usePatientData } from "@/lib/use-patient-data";
 import type { Discharge, Patient, PrescriptionSettings, ProgrammeEnrolment } from "@/lib/types";
 import { medicineSentence, treatmentSentence, type Lang } from "@/lib/prescription-text";
 import { AreaField, Button, Card, DataList, Field, Input, PageHead, RequirePatient, Select, TextField, ViewOnly } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const blank = {
   admissionSummary: "", diagnoses: "", procedures: "", medicines: "", treatmentCourse: "",
@@ -49,7 +50,7 @@ const CHECK_PAGE: Record<string, string> = { exam: "/exam", prescription: "/pres
 export default function DischargePage() {
   return (
     <>
-      <PageHead title="Discharge Summary & Clinical Letters" subtitle="Versioned clinical discharge documentation stored centrally." />
+      <PageHead title="Discharge" subtitle="Discharge summary and clinical letters. Each saved version is kept." />
       <RequirePatient><DischargeForm /><Letters /></RequirePatient>
     </>
   );
@@ -185,10 +186,10 @@ function Letters() {
   const [dirty, setDirty] = useState(false);
   const templates = tpl?.templates ?? [];
 
-  function use(id: string, l: Lang) {
+  async function use(id: string, l: Lang) {
     const t = templates.find(x => x.id === id);
     if (!t || !patient) { setTemplateId(id); setLang(l); return; }
-    if (dirty && !window.confirm("Replace the subject and text with the template? Your changes are lost.")) return;
+    if (dirty && !await askConfirm("Replace the subject and text with the template? Your changes are lost.")) return;
     const text = l === "me" && t.me.body.trim() ? t.me : t.en;
     const values = {
       patient_name: patient.name, uhid: patient.uhid, sex: patient.sex ?? "", date: today(),

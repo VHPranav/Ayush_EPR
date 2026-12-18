@@ -10,7 +10,7 @@ export const PLAN_STATUSES = ["Active", "On hold", "Completed"] as const;
 /** One therapy in a part of the plan. */
 export interface PlanItem { name: string; frequency: string; duration: string; notes: string }
 
-/** The therapy parts of the plan; `categories` are the Treatment Master categories offered in that part. */
+/** The therapy parts of the plan; `categories` are the Treatment master categories offered in that part. */
 export const PLAN_PARTS = [
   { key: "panchakarma", label: "Panchakarma", categories: ["panchakarma"] },
   { key: "yoga", label: "Yoga", categories: ["yoga"] },

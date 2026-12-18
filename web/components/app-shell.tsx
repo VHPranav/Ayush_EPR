@@ -1,24 +1,25 @@
 "use client";
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   BookOpenText, MapPin, CalendarDays, CalendarRange, ClipboardList, DoorOpen, FileCheck2, FileSpreadsheet, FileText, FlaskConical, PillBottle, FolderOpen, History, LayoutDashboard, Leaf, ListChecks,
   LogOut, MessageSquareText, NotebookPen, Package, PanelLeftOpen, Pill, Pin, PinOff, Receipt, ShieldCheck, Stethoscope, Tablet, UserPlus, UsersRound, Wallet, TrendingUp, ChartColumn, ShieldAlert, Activity, HeartPulse, Flower2, Settings, type LucideIcon,
-  GitMerge, Armchair, Lock,
+  GitMerge, Armchair, Lock, ChevronDown,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { PatientProvider, usePatient } from "@/lib/patient";
 import type { Perm } from "@/lib/types";
-import { patientPanelPref, sidebarPref } from "@/lib/ui-prefs";
+import { navGroupsPref, patientPanelPref, sidebarPref } from "@/lib/ui-prefs";
 import { tabletLock } from "@/lib/tablet-lock";
 import { roleLabel } from "@/lib/roles";
-import { DEMO } from "@/lib/api";
+import { DEMO, RETURN_KEY, safeReturn } from "@/lib/api";
 import { useErrorReporter } from "@/lib/error-reporter";
 import { GlobalSearch } from "./global-search";
 import { CrossLocationGate } from "./cross-location-gate";
 import { StaffUnlock } from "./staff-unlock";
+import { VisitBar } from "./visit-bar";
 import { isPatientRoute, PatientCard, PatientHead, PatientsPanel, PatientTabs } from "./patient-workspace";
 import { Avatar, Button, Card, Empty } from "./ui";
 
@@ -32,14 +33,11 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { href: "/reception", label: "Patients", icon: UserPlus, perm: "patients.view" },
       // Opens full screen, without this sidebar, so the tablet can be handed to the patient.
       { href: "/intake", label: "Intake form (tablet)", icon: Tablet, perm: "intake.write" },
-      { href: "/record-management", label: "Record management", icon: FileCheck2, perm: "patients.view" },
+      { href: "/record-management", label: "Visits & corrections", icon: FileCheck2, perm: "patients.view" },
       { href: "/patient-merge", label: "Duplicate patients", icon: GitMerge, perm: "patients.merge" },
       { href: "/queue", label: "Waiting room", icon: Armchair, perm: "appointments.read" },
       { href: "/appointments", label: "Appointments", icon: CalendarDays, perm: "appointments.read" },
       { href: "/therapy-schedule", label: "Room schedule", icon: DoorOpen, perm: "appointments.read" },
-      { href: "/billing?view=all", label: "Billing", icon: Receipt, perm: "billing.read" },
-      { href: "/finance", label: "Finance", icon: Wallet, perm: "billing.read" },
-      { href: "/reports", label: "Reports", icon: ChartColumn, perm: "reports.read" },
       { href: "/documents", label: "Documents", icon: FolderOpen, perm: "documents.read" },
     ],
   },
@@ -55,7 +53,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
       { href: "/prescription", label: "Prescription", icon: FileText, perm: "prescriptions.read" },
       { href: "/timeline", label: "Timeline", icon: History, perm: "clinical.read" },
       { href: "/clinical-history", label: "Clinical history summary", icon: HeartPulse, perm: "clinical.read" },
-      { href: "/clinical", label: "Clinical Modules", icon: ClipboardList, perm: "clinical.read" },
+      { href: "/clinical", label: "Clinical modules", icon: ClipboardList, perm: "clinical.read" },
       { href: "/sessions", label: "Treatments", icon: Leaf, perm: "clinical.read" },
       { href: "/progress", label: "Progress & reviews", icon: TrendingUp, perm: "clinical.read" },
       { href: "/safety", label: "Red flags & privacy", icon: ShieldAlert, perm: "patients.view" },
@@ -67,10 +65,18 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     items: [
       { href: "/dispensing", label: "Dispensing", icon: Pill, perm: "pharmacy.write" },
       { href: "/pharmacy", label: "Pharmacy", icon: Package, perm: "pharmacy.read" },
-      { href: "/treatment-master", label: "Treatment Master", icon: ListChecks, perm: "treatments.read" },
+      { href: "/treatment-master", label: "Treatment master", icon: ListChecks, perm: "treatments.read" },
       { href: "/programmes", label: "Retreats & programmes", icon: CalendarRange, perm: "treatments.read" },
       { href: "/medicines", label: "Medicines", icon: PillBottle, perm: "products.read" },
       { href: "/products", label: "Herbal products", icon: FlaskConical, perm: "products.read" },
+    ],
+  },
+  {
+    section: "Finance",
+    items: [
+      { href: "/billing?view=all", label: "Billing", icon: Receipt, perm: "billing.read" },
+      { href: "/finance", label: "Finance", icon: Wallet, perm: "billing.read" },
+      { href: "/reports", label: "Reports", icon: ChartColumn, perm: "reports.read" },
     ],
   },
   {
@@ -114,6 +120,19 @@ function Sidebar() {
   const hoverTo = (v: boolean) => { clearTimeout(timer.current); timer.current = setTimeout(() => setHover(v), v ? 120 : 180); };
   useEffect(() => () => clearTimeout(timer.current), []);
   const collapsed = !pinned && !hover;
+  // Groups closed by the user. Only the labelled sidebar closes them: the icon rail and phones show every item.
+  const closedRaw = useSyncExternalStore(navGroupsPref.subscribe, navGroupsPref.get, navGroupsPref.getServer);
+  // Keep the current page's menu item in view (a page opened by link or typed address may sit below the fold), also
+  // when the rail opens with group names or a group closes. Only the menu scrolls, and only when the item is outside it.
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current, item = nav?.querySelector<HTMLElement>('a[aria-current="page"]');
+    if (!nav || !item) return;
+    const box = nav.getBoundingClientRect(), r = item.getBoundingClientRect(), pad = 12;
+    if (r.top < box.top) nav.scrollTop -= box.top - r.top + pad;
+    else if (r.bottom > box.bottom) nav.scrollTop += r.bottom - box.bottom + pad;
+  }, [pathname, can, collapsed, closedRaw]);
+  const closedGroups = useMemo(() => { try { return new Set<string>(JSON.parse(closedRaw)); } catch { return new Set<string>(); } }, [closedRaw]);
   // Phones always show the icon rail; opening only applies from md up.
   const label = collapsed ? "hidden" : "hidden md:inline";
 
@@ -148,12 +167,31 @@ function Sidebar() {
         )}
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3.5 pb-3 [scrollbar-width:none]" aria-label="Main">
-        {visibleNav(can).map((g, gi) => (
+      <nav ref={navRef} className="flex-1 overflow-y-auto px-3.5 pb-3 [scrollbar-width:none]" aria-label="Main">
+        {visibleNav(can).map((g, gi) => {
+          // The group holding the open page never closes, so the current page is always visible in the menu.
+          const closed = !!g.section && closedGroups.has(g.section) && !g.items.some(i => pathname === i.href.split("?")[0]);
+          return (
           <div key={gi} className="mb-2">
-            {g.section && <div className={`px-3 pb-1.5 pt-4 text-xs font-medium uppercase tracking-wider text-muted ${collapsed ? "hidden" : "hidden md:block"}`}>{g.section}</div>}
+            {g.section && (
+              <button
+                type="button"
+                onClick={() => navGroupsPref.toggle(g.section!)}
+                aria-expanded={!closed}
+                aria-controls={`nav-group-${gi}`}
+                title={closed ? `Show ${g.section}` : `Hide ${g.section}`}
+                className={`w-full items-center justify-between rounded-lg px-3 pb-1.5 pt-4 text-xs font-medium uppercase tracking-wider text-muted hover:text-ink ${collapsed ? "hidden" : "hidden md:flex"}`}
+              >
+                <span>{g.section}</span>
+                <span className="flex items-center gap-1 normal-case tracking-normal">
+                  {closed && <span className="rounded-md bg-subtle px-1.5 text-xs">{g.items.length}</span>}
+                  <ChevronDown size={14} aria-hidden className={`transition-transform ${closed ? "-rotate-90" : ""}`} />
+                </span>
+              </button>
+            )}
             {!g.section && gi > 0 && <div className="my-2 border-t border-line" />}
             {g.section && <div className={`mx-3 my-2 border-t border-line ${collapsed ? "block" : "block md:hidden"}`} />}
+            <div id={`nav-group-${gi}`} className={closed && !collapsed ? "md:hidden" : undefined}>
             {g.items.map(n => {
               const active = pathname === n.href.split("?")[0];
               const Icon = n.icon;
@@ -162,6 +200,8 @@ function Sidebar() {
                   key={n.href}
                   href={n.href}
                   title={n.label}
+                  // In the icon rail the visible label is hidden, so the link carries its name itself (U-14).
+                  aria-label={n.label}
                   aria-current={active ? "page" : undefined}
                   className={`my-0.5 flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${collapsed ? "justify-center" : "justify-center md:justify-start"} ${active ? "bg-brand text-white shadow-xs" : "text-ink-2 hover:bg-hover hover:text-ink"}`}
                 >
@@ -170,14 +210,16 @@ function Sidebar() {
                 </Link>
               );
             })}
+            </div>
           </div>
-        ))}
+          );
+        })}
       </nav>
 
       <div className="border-t border-line px-3.5 py-3">
         <button
           type="button"
-          title="Log out"
+          title="Log out" aria-label="Log out"
           onClick={async () => { await logout(); router.replace("/login"); }}
           className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger ${collapsed ? "justify-center" : "justify-center md:justify-start"}`}
         >
@@ -256,6 +298,22 @@ function PatientPageBoundary({ children }: { children: ReactNode }) {
   return <div key={patient?.patient_id ?? "no-patient"}>{children}</div>;
 }
 
+/**
+ * U-12, one layout rule: pages that work on one patient (the patient tabs, plus Appointments and Clinical notes) show the
+ * patient list, the patient header and the patient's details column; clinic-wide pages (Dashboard, Finance, Reports,
+ * Pharmacy, admin …) do not. Billing is both: with ?view=all it is the clinic's list of every invoice, so it is treated
+ * as clinic-wide. useSearchParams needs a Suspense boundary, hence this small wrapper.
+ */
+function PatientChrome({ children }: { children: ReactNode }) {
+  return <Suspense fallback={null}><PatientChromeGate>{children}</PatientChromeGate></Suspense>;
+}
+function PatientChromeGate({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const view = useSearchParams().get("view");
+  const clinicList = pathname === "/billing" && view === "all";
+  return clinicList ? null : <>{children}</>;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const { user, ready, can } = useAuth();
   useErrorReporter();
@@ -276,42 +334,66 @@ export function AppShell({ children }: { children: ReactNode }) {
     }, 50);
   };
 
+  // Whether this tab has been signed in: a page opened in a tab that never was (typed URL, link, new tab) is kept so
+  // login can return to it; after signing out it is not (the next person starts on their dashboard).
+  const hadUser = useRef(false);
   useEffect(() => {
+    if (ready && user && !user.chooseLocation) hadUser.current = true;
     // Signed out, or signed in but the location is still to be chosen (the sign-in page asks).
-    if (ready && (!user || user.chooseLocation)) router.replace("/login");
+    if (ready && (!user || user.chooseLocation)) {
+      if (!hadUser.current) {
+        const here = window.location.pathname + window.location.search;
+        try { if (safeReturn(here)) sessionStorage.setItem(RETURN_KEY, here); } catch {}
+      }
+      router.replace("/login");
+    }
   }, [ready, user, router]);
 
   // Until sessionStorage has been read (server render + hydration) render the full shell so page
   // segments are part of the prerendered tree; once we know the user is signed out, render nothing
   // while the redirect to /login happens.
-  if (ready && (!user || user.chooseLocation)) return null;
+  if (ready && (!user || user.chooseLocation)) {
+    return <div role="status" className="flex h-screen items-center justify-center bg-panel text-sm text-muted">Sign in to open this page…</div>;
+  }
   // The intake tablet is with a patient: no EPR page (typed URL, reload, new tab) until the staff password.
   if (ready && user && tabletLocked) return <TabletLockScreen username={user.username} onForm={() => router.push("/intake")} />;
 
   return (
     <PatientProvider>
+      {/* U-14: the first Tab on every page; jumps past the menu, top bar and patient list to the page itself. */}
+      <a href="#main" onClick={e => {
+        e.preventDefault();
+        const main = document.getElementById("main");
+        // Land on the page heading when there is one, so a screen reader starts there.
+        const target = main?.querySelector<HTMLElement>("h1") ?? main;
+        if (!target) return;
+        if (target !== main) target.tabIndex = -1;
+        target.focus();
+      }} className="fixed left-3 top-3 z-[60] -translate-y-24 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-pop transition-transform focus:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring">
+        Skip to main content
+      </a>
       {/* Full-bleed app frame: fills the whole window, no outer margin. */}
       <div className="relative flex h-screen w-full overflow-hidden bg-white">
         <Sidebar />
         {/* The patient list runs the full height, beside the sidebar; the top bar and the page sit to its right.
             Only on patient pages (exam, doctor, prescription, appointments, billing, ...), not on the dashboard,
             pharmacy or admin pages. */}
-        {showPanel && <PatientsPanel searchRef={panelSearch} />}
+        {showPanel && <PatientChrome><PatientsPanel searchRef={panelSearch} /></PatientChrome>}
         <div className="flex min-w-0 flex-1 flex-col bg-panel">
           <TopBar bare={pathname === "/appointments"} panelHidden={panelHidden && onPatientPage} onShowPanel={() => patientPanelPref.set(false)} tabs={<PatientTabs onAdd={findPatient} />} />
           <div className="flex min-h-0 flex-1">
-            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-2 pb-3 md:px-3">
+            <main id="main" tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-pb-24 px-2 pb-3 outline-none md:px-3">
               {/* Patient pages: module tabs and the page, with the patient's details in a column on the right (wide screens). */}
               <div className="flex w-full gap-3">
                 <div className="min-w-0 flex-1">
-                  {isPatientRoute(pathname) ? <PatientHead /> : null}
+                  {isPatientRoute(pathname) && <PatientChrome><PatientHead /><VisitBar /></PatientChrome>}
                   {/* Once the user is known, a page they lack permission for is not rendered at all (so it makes no API calls). */}
                   {ready && user && ROUTE_PERMS.get(pathname) && !can(ROUTE_PERMS.get(pathname)!) ? <NoAccess /> : <PatientPageBoundary>{children}</PatientPageBoundary>}
                 </div>
               </div>
             </main>
             {/* The patient's details sit flush against the right edge, full height. */}
-            {isPatientRoute(pathname) && <PatientCard />}
+            {isPatientRoute(pathname) && <PatientChrome><PatientCard /></PatientChrome>}
           </div>
           <CrossLocationGate />
         </div>

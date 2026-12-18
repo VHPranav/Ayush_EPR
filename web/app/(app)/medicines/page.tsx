@@ -10,6 +10,7 @@ import { useFetch } from "@/lib/use-fetch";
 import { FORMS } from "@/lib/prescription-text";
 import type { Medicine } from "@/lib/types";
 import { AreaField, Button, Card, Empty, Field, Grid, Input, PageHead, Pill, Select, Table, Td, TextField } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 interface HerbalProductLite { id: string; code: string; name: string; product_type: string; ingredients: string }
 
@@ -63,7 +64,7 @@ export default function MedicinesPage() {
   }
 
   async function setActive(m: Medicine, active: boolean) {
-    if (!active && !window.confirm(`Archive "${m.name}"? It is no longer offered for new stock or prescriptions; existing ones keep it.`)) return;
+    if (!active && !await askConfirm(`Archive "${m.name}"? It is no longer offered for new stock or prescriptions; existing ones keep it.`, { danger: true })) return;
     try {
       await api(`/api/medicines/${m.medicine_id}`, { method: "PATCH", body: { active } });
       toast(active ? "Medicine restored" : "Medicine archived");
@@ -74,7 +75,7 @@ export default function MedicinesPage() {
   }
 
   async function importAll() {
-    if (!window.confirm("Add a medicine for every name in stock and every herbal product not in the list yet? Check the new entries afterwards and fill in strength and ingredients.")) return;
+    if (!await askConfirm("Add a medicine for every name in stock and every herbal product not in the list yet? Check the new entries afterwards and fill in strength and ingredients.")) return;
     setBusy(true);
     try {
       const r = await api<{ added: number; linkedBatches: number }>("/api/medicines/import", { body: {} });

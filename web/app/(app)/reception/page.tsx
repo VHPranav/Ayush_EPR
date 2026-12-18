@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { afterRegister, patientHome } from "@/lib/permissions";
+import { afterRegister, BOOK_VISIT_HREF, patientHome } from "@/lib/permissions";
 import { errMsg, fmtDate } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
@@ -85,7 +85,7 @@ export default function ReceptionPage() {
                 <Td>
                   <span className="flex justify-end gap-1.5">
                     <Button variant="primary" onClick={() => openPatient(p.patient_id, patientHome(can))}>Open</Button>
-                    {can("appointments.write") && <Button onClick={() => openPatient(p.patient_id, "/appointments")}>Book visit</Button>}
+                    {can("appointments.write") && <Button onClick={() => openPatient(p.patient_id, BOOK_VISIT_HREF)}>Book visit</Button>}
                   </span>
                 </Td>
               </tr>

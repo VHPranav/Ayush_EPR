@@ -17,6 +17,7 @@ import { useDraft } from "@/lib/use-draft";
 import { DiscardDraftButton, DraftBanner, DraftStatus } from "@/components/draft-status";
 import type { ClinicalRecord } from "@/lib/types";
 import { Button, Card, Empty, Field, Input, PageHead, Pill, RequirePatient, Select, Textarea, ViewOnly } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const TYPES = ["Consultation", "Follow-up", "Weekly update", "Therapy", "Other"] as const;
 const CONTACTS = ["In clinic", "Phone", "Viber / WhatsApp", "Email", "Video call"] as const;
@@ -143,7 +144,7 @@ function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone:
     onRestore: d => { if (d.note) { setN({ ...blank(), ...d.note }); setDirty(true); } },
   });
   async function discardDraft() {
-    if (!window.confirm("Discard your unsigned draft of this note?")) return;
+    if (!await askConfirm("Discard your unsigned draft of this note?", { danger: true })) return;
     try {
       await draft.discard();
       setN(blank(n.type));
@@ -179,7 +180,7 @@ function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone:
             await api(url, { body });
           } catch (e) {
             // Double-booked: ask, as the calendar does.
-            if (!(e instanceof ApiError && e.status === 409 && window.confirm(e.message))) throw e;
+            if (!(e instanceof ApiError && e.status === 409 && await askConfirm(e.message))) throw e;
             await api(url, { body: { ...body, confirmClash: true } });
           }
           booked = ` · follow-up booked for ${fmtDate(n.followUp)} ${time} (${minutes} min)`;
@@ -247,7 +248,7 @@ function NoteForm({ editing, onDone }: { editing: ClinicalRecord | null; onDone:
         <div className="w-44"><Field label="Next follow-up"><Input type="date" value={n.followUp} min={new Date().toISOString().slice(0, 10)} onChange={e => set("followUp", e.target.value)} /></Field></div>
         {!editing && canBook && n.followUp && (
           <>
-            <div className="w-32"><Field label="Time"><Input type="time" value={time} onChange={e => setTime(e.target.value)} /></Field></div>
+            <div className="w-40"><Field label="Time"><Input type="time" value={time} onChange={e => setTime(e.target.value)} /></Field></div>
             <div className="w-32"><Field label="Length"><Select value={minutes} onChange={e => setMinutes(e.target.value)}>{[15, 30, 45, 60, 75, 90, 120].map(m => <option key={m} value={m}>{m} min</option>)}</Select></Field></div>
             {!!providers?.length && (
               <div className="w-56"><Field label="With"><Select value={provider} onChange={e => setWithWhom(e.target.value)}><option value="">Any available</option>{providers.map(p => <option key={p.user_id} value={p.user_id}>{p.display_name}</option>)}</Select></Field></div>

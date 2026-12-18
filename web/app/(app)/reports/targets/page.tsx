@@ -97,7 +97,7 @@ export default function KpiTargetsPage() {
 
           <Card title="Meaningful change per outcome scale" aside={<span className="text-xs text-muted">Leave empty to count any change</span>}>
             <p className="mt-0 text-sm text-ink-2">A patient counts as improved (or worse) only when their score changed by at least this much. For example, Pain 2 means a drop from 6 to 5 counts as unchanged, from 6 to 4 as improved.</p>
-            {!data.scales.length ? <Empty>No outcome scales. Add them in Treatment Master.</Empty> : (
+            {!data.scales.length ? <Empty>No outcome scales. Add them in Treatment master.</Empty> : (
               <Table head={["Scale", "Range", "Better when", "Meaningful change"]}>
                 {data.scales.map(s => (
                   <tr key={s.scale_id}>

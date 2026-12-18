@@ -10,6 +10,7 @@ import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { AreaField, Button, Card, Empty, Field, PageHead, Pill, RequirePatient, Select, TextField } from "@/components/ui";
+import { askConfirm } from "@/components/confirm-dialog";
 
 interface Alert {
   alert_id: string; severity: "CRITICAL" | "WARNING"; category: string; title: string; details: string | null; active: boolean; created_at: string;
@@ -224,7 +225,7 @@ function PortalCard() {
     try { await navigator.clipboard.writeText(made.url); toast("Link copied"); } catch { toast("Select the link and copy it"); }
   }
   async function revoke(l: PortalLink) {
-    if (!window.confirm("Stop this link working? The patient will need a new one.")) return;
+    if (!await askConfirm("Stop this link working? The patient will need a new one.", { danger: true })) return;
     try {
       await api(`/api/portal-links/${l.link_id}`, { method: "DELETE" });
       toast("Link revoked");

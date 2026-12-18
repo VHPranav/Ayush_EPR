@@ -96,7 +96,7 @@ function Daily() {
                 <Td>{r.receipt_number}{KIND_PILL[r.kind] && <> <Pill tone={KIND_PILL[r.kind]![0]}>{KIND_PILL[r.kind]![1]}</Pill></>}</Td>
                 <Td>{r.invoice_number ?? "—"}</Td>
                 <Td>{r.patient_name} <span className="text-xs text-muted">{r.uhid}</span></Td>
-                <Td>{methodLabel(r.method)}{r.reference ? <span className="block text-xs text-muted">{r.reference}</span> : null}{r.reason ? <span className="block text-xs text-muted">{r.reason}</span> : null}</Td>
+                <Td>{methodLabel(r.method)}{r.reference ? <span className="block text-xs text-muted">Ref: {r.reference}</span> : null}{r.reason ? <span className="block text-xs text-muted">Reason: {r.reason}</span> : null}</Td>
                 <Td>{r.created_by_name ?? "—"}</Td>
                 <Td><span className={isOut(r.kind) ? "text-red-600" : r.method === "DEPOSIT" ? "text-muted" : "font-semibold text-ink"} title={r.method === "DEPOSIT" ? "Paid from a deposit already counted when it was received" : undefined}>{isOut(r.kind) ? "−" : ""}{r.method === "DEPOSIT" ? `(${money(r.amount)})` : money(r.amount)}</span></Td>
               </tr>
@@ -207,7 +207,7 @@ function Summary() {
   function print() {
     if (!data) return;
     const ok = printReport(`Financial summary · ${fmtDate(from)} – ${fmtDate(to)}`, user?.location?.name ?? "", [
-      { head: ["", "Amount"], rows: [["Invoiced (incl. PDV)", data.invoiced], ["Discounts given", data.discounts], ["PDV", data.tax], ["Received (incl. deposits)", data.received], ["Paid back (incl. deposit returns)", data.refunded], ["Net received", data.net],
+      { head: ["", "Amount"], rows: [["Invoiced (incl. VAT)", data.invoiced], ["Discounts given", data.discounts], ["VAT (PDV)", data.tax], ["Received (incl. deposits)", data.received], ["Paid back (incl. deposit returns)", data.refunded], ["Net received", data.net],
         ["Deposits received", data.deposits_received ?? 0], ["Deposits used on invoices", data.deposits_applied ?? 0], ["Deposits returned", data.deposits_returned ?? 0], ["Deposits held now (all dates)", data.deposits_held ?? 0],
         [`Still owed (${data.owed.invoices} open invoices)`, data.owed.owed]] },
       { heading: "By category", head: ["Category", "Quantity", "Amount"], rows: data.categories.map(c => [c.category, String(Number(c.quantity)), c.amount]) },
@@ -240,7 +240,7 @@ function Summary() {
         <>
           <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label="Invoiced" value={money(data.invoiced)} hint={`${data.invoices} invoice${data.invoices === 1 ? "" : "s"}${data.discounts > 0 ? ` · ${money(data.discounts)} discounts` : ""}`} />
-            <StatCard label="Received" value={money(data.received)} hint={[data.deposits_received ? `incl. ${money(data.deposits_received)} deposits` : "", data.tax > 0 ? `PDV invoiced ${money(data.tax)}` : ""].filter(Boolean).join(" · ") || "payments in the period"} />
+            <StatCard label="Received" value={money(data.received)} hint={[data.deposits_received ? `incl. ${money(data.deposits_received)} deposits` : "", data.tax > 0 ? `VAT (PDV) invoiced ${money(data.tax)}` : ""].filter(Boolean).join(" · ") || "payments in the period"} />
             <StatCard label="Paid back" value={money(data.refunded)} hint={`${data.refund_count} refund${data.refund_count === 1 ? "" : "s"} · net ${money(data.net)}`} />
             <StatCard label="Still owed" value={money(data.owed.owed)} hint={`${data.owed.invoices} open invoice${data.owed.invoices === 1 ? "" : "s"}, any date${data.deposits_held ? ` · ${money(data.deposits_held)} held as deposits` : ""}`} />
           </div>
