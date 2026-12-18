@@ -345,6 +345,12 @@ reason; **Print** it. Void invoices are left out.
   session), so they appear on the pain chart. Completed sessions with their type and fields also show in the **Patient
   record** and in **Clinical history summary** ("Treatment sessions").
 - **Retreats & programmes** (on Treatments): enrol the patient in a programme, which books all its sessions.
+  If a programme's room is taken at a session's time, another free room at the location is used (from the same
+  department when the room has one); these sessions are listed under "booked in another room". Sessions that got no room
+  or therapist are listed under "need attention" to fix on the Room schedule. Each line says whose session holds the room
+  or therapist: "by this patient's other session" or "by another patient" (with the therapy, never the other patient's
+  name). The same patient cannot be enrolled twice in the same programme on overlapping dates; cancel the first
+  enrolment, or choose dates after it.
   While it runs, the doctor presses **Doctor review**: the therapies still to come are listed; record the tolerance
   (good, fair, poor), the progress, and a decision — **Continue as planned**, **Modify the programme** (stop a therapy,
   replace it with another in the same slots, or add a therapy for chosen days; the programme can be extended by up to

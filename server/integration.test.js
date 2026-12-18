@@ -1173,6 +1173,33 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal(list.find(e => e.enrolment_id === p.programme_enrolment_id).prescription_id, rx.body.prescription_id);
       // Another patient's prescription cannot be used.
       assert.equal((await call('POST', `/api/patients/${b}/programmes`, { programmeId: pid, startDate: start, prescriptionId: rx.body.prescription_id })).status, 404);
+      // The same patient in the same programme on overlapping dates is refused; after it ends, or for another patient, it is fine.
+      const day = n => new Date(Date.parse(start) + n * 864e5).toISOString().slice(0, 10);
+      const twin = await call('POST', `/api/patients/${a}/programmes`, { programmeId: pid, startDate: day(1) });
+      assert.equal(twin.status, 409, JSON.stringify(twin.body));
+      assert.match(twin.body.error, /already enrolled in Rx 3-day programme from \d\d\.\d\d\.\d{4} to \d\d\.\d\d\.\d{4}/);
+      const later = await call('POST', `/api/patients/${a}/programmes`, { programmeId: pid, startDate: day(3) });
+      assert.equal(later.status, 201, JSON.stringify(later.body));
+      assert.equal((await call('POST', `/api/patients/${b}/programmes`, { programmeId: pid, startDate: start })).status, 201);
+      // A cancelled enrolment does not block enrolling again on those dates.
+      assert.equal((await call('PATCH', `/api/patient-programmes/${later.body.enrolment.enrolment_id}`, { status: 'CANCELLED' })).status, 200);
+      assert.equal((await call('POST', `/api/patients/${a}/programmes`, { programmeId: pid, startDate: day(4) })).status, 201);
+      // A room clash says whose session holds the room: this patient's own or another patient's (without a name).
+      const room = (await call('POST', '/api/rooms', { name: 'IT Retreat room ' + Date.now() })).body.room_id;
+      const roomProg = (name, therapy) => call('POST', '/api/programmes', { name, days: 1, items: [{ treatmentName: therapy, dayFrom: 1, dayTo: 1, startTime: '15:00', durationMinutes: 60, roomId: room }] }).then(r => r.body.programme_id);
+      const first = await call('POST', `/api/patients/${a}/programmes`, { programmeId: await roomProg('Rx room programme A', 'Rx Abhyanga'), startDate: day(20) });
+      assert.equal(first.body.conflicts.length, 0, JSON.stringify(first.body));
+      const withRoom = { body: { programme_id: await roomProg('Rx room programme B', 'Rx Shirodhara') } };
+      const mine = await call('POST', `/api/patients/${a}/programmes`, { programmeId: withRoom.body.programme_id, startDate: day(20) });
+      assert.match(mine.body.conflicts[0].problem, /already booked 15:00–16:00 by this patient's other session \(Rx Abhyanga\)/);
+      const theirs = await call('POST', `/api/patients/${b}/programmes`, { programmeId: withRoom.body.programme_id, startDate: day(20) });
+      assert.match(theirs.body.conflicts[0].problem, /already booked 15:00–16:00 by another patient \(Rx Abhyanga\)/);
+      // The planned room was taken, so another free room at the location was used: booked with a room, nothing to fix.
+      assert.match(theirs.body.conflicts[0].problem, /^.+ used instead: /);
+      assert.equal(theirs.body.conflicts[0].moved, true);
+      assert.equal(theirs.body.conflicts[0].gap, false);
+      const got = (await pool.query('SELECT room_id FROM treatment_sessions WHERE enrolment_id=$1', [theirs.body.enrolment.enrolment_id])).rows[0];
+      assert.ok(got.room_id && got.room_id !== room);
     });
     await t.test('medicine master: one active entry per name, formulation and strength; import from stock', async () => {
       assert.equal((await call('POST', '/api/medicines', { form: 'POWDER' })).status, 400);

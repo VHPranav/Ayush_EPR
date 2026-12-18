@@ -162,7 +162,7 @@ export function registerProgrammes({ app, pool, auth, audit }) {
     const booked = [];
     for (let i = 0; i < count; i++) {
       const startTime = times[i % perDay];
-      const slot = { sessionDate: addDays(b.startDate, Math.floor(i / perDay)), startTime, endTime: toTime(toMin(startTime) + minutes), status: 'PLANNED', locationId: req.auth.location_id };
+      const slot = { sessionDate: addDays(b.startDate, Math.floor(i / perDay)), startTime, endTime: toTime(toMin(startTime) + minutes), status: 'PLANNED', locationId: req.auth.location_id, patientId: line.patient_id };
       let roomId = b.roomId || null, tid = b.therapistId || null, problem = await checkBooking(c, { ...slot, roomId, therapistId: tid });
       const notes = [];
       if (problem && roomId && tid) {
@@ -290,6 +290,14 @@ export function registerProgrammes({ app, pool, auth, audit }) {
       if (!Number.isFinite(price) || price < 0) return res.status(400).json({ error: 'Price is not valid' });
     }
     const endDate = addDays(b.startDate, p.days - 1);
+    // The same patient in the same programme on overlapping dates is a duplicate (e.g. Enrol pressed twice): its
+    // sessions would only clash with the first enrolment's. One that was cancelled or stopped does not count.
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('programme-enrol:' || $1))", [req.params.id]);
+    const twin = (await c.query(
+      `SELECT to_char(start_date,'DD.MM.YYYY') AS s, to_char(end_date,'DD.MM.YYYY') AS e FROM patient_programmes
+        WHERE patient_id=$1 AND programme_id=$2 AND status IN ('ACTIVE','COMPLETED') AND start_date <= $4::date AND end_date >= $3::date
+        ORDER BY start_date LIMIT 1`, [req.params.id, p.programme_id, b.startDate, endDate])).rows[0];
+    if (twin) return res.status(409).json({ error: `The patient is already enrolled in ${p.name} from ${twin.s} to ${twin.e}. Cancel that enrolment first, or choose dates after it.` });
     const e = (await c.query(
       `INSERT INTO patient_programmes(patient_id,programme_id,name,start_date,end_date,price,notes,created_by,location_id,prescription_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        RETURNING *, to_char(start_date,'YYYY-MM-DD') AS start_date, to_char(end_date,'YYYY-MM-DD') AS end_date`,
@@ -299,26 +307,40 @@ export function registerProgrammes({ app, pool, auth, audit }) {
     const conflicts = [];
     let booked = 0;
     for (const it of p.items) {
+      // Rooms that can stand in when the planned room is taken: active rooms at this location, in the planned room's
+      // department when it has one, in the clinic's room order.
+      const spare = it.room_id ? (await c.query(
+        `SELECT r.room_id, r.name FROM treatment_rooms r, (SELECT department_id FROM treatment_rooms WHERE room_id=$1) planned
+          WHERE r.active AND r.location_id=$2 AND r.room_id<>$1 AND (planned.department_id IS NULL OR r.department_id=planned.department_id)
+          ORDER BY r.sort_order, r.name`, [it.room_id, req.auth.location_id])).rows : [];
       for (let day = it.day_from; day <= it.day_to; day++) {
-        const slot = { sessionDate: addDays(b.startDate, day - 1), startTime: it.start_time, endTime: toTime(toMin(it.start_time) + it.duration_minutes), status: 'PLANNED', locationId: req.auth.location_id };
-        // Try the planned room and therapist; drop whichever is not free.
-        let roomId = it.room_id, tid = therapistId, problem = await checkBooking(c, { ...slot, roomId, therapistId: tid });
+        const slot = { sessionDate: addDays(b.startDate, day - 1), startTime: it.start_time, endTime: toTime(toMin(it.start_time) + it.duration_minutes), status: 'PLANNED', locationId: req.auth.location_id, patientId: req.params.id };
+        const taken = (room, therapist) => checkBooking(c, { ...slot, roomId: room, therapistId: therapist });
+        // The planned room; when it is taken, the first spare room that is free; else no room.
+        let roomId = it.room_id, tid = therapistId, moved = false;
         const notes = [];
-        if (problem && roomId && tid) {
-          const roomOnly = await checkBooking(c, { ...slot, roomId, therapistId: null });
-          if (!roomOnly) { notes.push(problem); tid = null; problem = null; }
-          else if (!(await checkBooking(c, { ...slot, roomId: null, therapistId: tid }))) { notes.push(roomOnly); roomId = null; problem = null; }
+        const busy = roomId ? await taken(roomId, null) : null;
+        if (busy) {
+          let alt = null;
+          for (const r of spare) if (!(await taken(r.room_id, null))) { alt = r; break; }
+          roomId = alt ? alt.room_id : null;
+          moved = !!alt;
+          notes.push(alt ? `${alt.name} used instead: ${busy}` : busy);
         }
-        if (problem) { notes.push(problem); roomId = null; tid = null; }
+        // The therapist, in whichever room the session got.
+        const therapistBusy = tid ? await taken(roomId, tid) : null;
+        if (therapistBusy) { notes.push(therapistBusy); tid = null; }
+        // Needs attention when a planned room or therapist is missing; a session moved to another room does not.
+        const gap = (!!it.room_id && !roomId) || !!therapistBusy;
         await c.query(
           `INSERT INTO treatment_sessions(patient_id,session_date,start_time,end_time,practitioner_id,status,room_id,therapist_id,enrolment_id,treatment_name,location_id)
            VALUES($1,$2,$3,$4,$5,'PLANNED',$6,$7,$8,$9,$10)`,
           [req.params.id, slot.sessionDate, slot.startTime, slot.endTime, req.auth.user_id, roomId, tid, e.enrolment_id, it.treatment_name, req.auth.location_id]);
         booked++;
-        if (notes.length) conflicts.push({ date: slot.sessionDate, time: `${slot.startTime}–${slot.endTime}`, treatment: it.treatment_name, problem: notes.join('; ') });
+        if (notes.length) conflicts.push({ date: slot.sessionDate, time: `${slot.startTime}–${slot.endTime}`, treatment: it.treatment_name, problem: notes.join('; '), moved, gap });
       }
     }
-    await audit(req, 'ENROL_PROGRAMME', 'patient_programmes', e.enrolment_id, req.params.id, { programme: p.name, startDate: b.startDate, sessions: booked, conflicts: conflicts.length });
+    await audit(req, 'ENROL_PROGRAMME', 'patient_programmes', e.enrolment_id, req.params.id, { programme: p.name, startDate: b.startDate, sessions: booked, conflicts: conflicts.filter(x => x.gap).length, otherRoom: conflicts.filter(x => x.moved).length });
     res.status(201).json({ enrolment: e, booked, conflicts });
   }));
 

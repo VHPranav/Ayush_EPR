@@ -1770,7 +1770,7 @@ app.post('/api/patients/:id/treatment-sessions', auth, requirePerm('sessions.wri
   const future = futureSessionError(sessionDate, b.status || 'COMPLETED');
   if (future) return res.status(400).json({ error: future });
   // Room and therapist (optional): both must be free for the whole session.
-  const problem = await checkBooking(c, { sessionDate, startTime: b.startTime || null, endTime: b.endTime || null, roomId: b.roomId || null, therapistId: b.therapistId || null, status: b.status || 'COMPLETED', locationId: req.auth.location_id });
+  const problem = await checkBooking(c, { sessionDate, startTime: b.startTime || null, endTime: b.endTime || null, roomId: b.roomId || null, therapistId: b.therapistId || null, status: b.status || 'COMPLETED', locationId: req.auth.location_id, patientId: req.params.id });
   if (problem) return res.status(409).json({ error: problem });
   const r = await c.query(
     `INSERT INTO treatment_sessions(patient_id,prescription_treatment_id,session_date,start_time,end_time,practitioner_id,pre_assessment,procedure_notes,materials,tolerance,adverse_event,post_assessment,response,status,room_id,therapist_id,location_id,session_type,details) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,

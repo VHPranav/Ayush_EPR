@@ -271,7 +271,9 @@ function Sessions() {
   );
 }
 
-type Booking = { booked: number; conflicts: { date: string; time: string; treatment: string; problem: string }[] };
+/** A booked session that did not get its planned room or therapist. From a programme, `moved` means another free room
+ * was used instead and `gap` that a room or therapist is still missing (left out: missing). */
+type Booking = { booked: number; conflicts: { date: string; time: string; treatment: string; problem: string; moved?: boolean; gap?: boolean }[] };
 
 /** A treatment written in a prescription, with its sessions counted (GET /api/patients/:id/prescribed-treatments). */
 interface PrescribedLine {
@@ -383,12 +385,7 @@ function PrescribedCard({ patientId, canWrite, therapists, rooms, typeFor, nonce
           ))}
         </ul>
       )}
-      {result && result.conflicts.length > 0 && (
-        <div role="alert" className="mt-3 rounded-xl bg-warn-soft px-4 py-3 text-sm text-ink">
-          <b>{result.conflicts.length} of {result.booked} sessions need attention</b>: booked without the room or therapist that was not free. Fix them on the Room schedule.
-          <ul className="m-0 mt-1 list-disc pl-5">{result.conflicts.map((c, i) => <li key={i}>{fmtDate(c.date)} {c.time} · {c.treatment}: {c.problem}</li>)}</ul>
-        </div>
-      )}
+      {result && <BookingResult result={result} />}
     </Card>
   );
 }
@@ -414,6 +411,7 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
     if (!f.programmeId) return toast("Choose a programme");
     if (!f.startDate) return toast("Choose the start date");
     setBusy(true);
+    setResult(null);
     try {
       const r = await api<Booking>(`/api/patients/${patientId}/programmes`, { body: { ...f, therapistId: f.therapistId || null, prescriptionId: f.prescriptionId || null } });
       setResult(r);
@@ -540,14 +538,30 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
           <Button variant="primary" disabled={busy} onClick={enrol}>{busy ? "Booking…" : "Enrol and book sessions"}</Button>
         </>
       )}
-      {result && result.conflicts.length > 0 && (
-        <div role="alert" className="mt-3 rounded-xl bg-warn-soft px-4 py-3 text-sm text-ink">
-          <b>{result.conflicts.length} of {result.booked} sessions need attention</b>: booked without the room or therapist that was not free. Fix them on the Room schedule.
-          <ul className="m-0 mt-1 list-disc pl-5">{result.conflicts.map((c, i) => <li key={i}>{fmtDate(c.date)} {c.time} · {c.treatment}: {c.problem}</li>)}</ul>
-        </div>
-      )}
+      {result && <BookingResult result={result} />}
     </Card>
   );
+}
+
+/** After booking: sessions still missing a room or therapist (to fix), then sessions moved to another free room. */
+function BookingResult({ result }: { result: Booking }) {
+  const gaps = result.conflicts.filter(c => c.gap !== false);
+  const moved = result.conflicts.filter(c => c.moved && c.gap === false);
+  const line = (c: Booking["conflicts"][number], i: number) => <li key={i}>{fmtDate(c.date)} {c.time} · {c.treatment}: {c.problem}</li>;
+  return <>
+    {gaps.length > 0 && (
+      <div role="alert" className="mt-3 rounded-xl bg-warn-soft px-4 py-3 text-sm text-ink">
+        <b>{gaps.length} of {result.booked} sessions need attention</b>: booked without the room or therapist that was not free. Fix them on the Room schedule.
+        <ul className="m-0 mt-1 list-disc pl-5">{gaps.map(line)}</ul>
+      </div>
+    )}
+    {moved.length > 0 && (
+      <div role="status" className="mt-3 rounded-xl bg-brand-soft px-4 py-3 text-sm text-ink">
+        <b>{moved.length} of {result.booked} sessions booked in another room</b>: the programme&apos;s room was taken, so a free room was used. Check them on the Room schedule if needed.
+        <ul className="m-0 mt-1 list-disc pl-5">{moved.map(line)}</ul>
+      </div>
+    )}
+  </>;
 }
 
 const TOLERANCE = { GOOD: "Good", FAIR: "Fair", POOR: "Poor" } as const;

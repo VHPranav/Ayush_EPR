@@ -28,7 +28,7 @@ const THERAPIST_SQL = `SELECT DISTINCT u.user_id, u.display_name FROM users u JO
  * sessions at every location count. Returns an error message, or null when the booking is fine. Call inside the
  * saving transaction.
  */
-export async function checkBooking(c, { sessionDate, startTime, endTime, roomId, therapistId, status, excludeId, locationId }) {
+export async function checkBooking(c, { sessionDate, startTime, endTime, roomId, therapistId, status, excludeId, locationId, patientId }) {
   if (startTime && !TIME.test(startTime)) return 'Start time is not valid';
   if (endTime && !TIME.test(endTime)) return 'End time is not valid';
   if (startTime && endTime && endTime <= startTime) return 'The end time must be after the start time';
@@ -56,7 +56,7 @@ export async function checkBooking(c, { sessionDate, startTime, endTime, roomId,
     return `${block.room_id ? block.room : block.therapist} is not available ${when}${block.reason ? ` (${block.reason})` : ''}`;
   }
   const clash = (await c.query(
-    `SELECT ts.room_id, ts.therapist_id, to_char(ts.start_time,'HH24:MI') AS s, to_char(ts.end_time,'HH24:MI') AS e, r.name AS room, u.display_name AS therapist
+    `SELECT ts.room_id, ts.therapist_id, ts.patient_id, ts.treatment_name, to_char(ts.start_time,'HH24:MI') AS s, to_char(ts.end_time,'HH24:MI') AS e, r.name AS room, u.display_name AS therapist
        FROM treatment_sessions ts LEFT JOIN treatment_rooms r ON r.room_id=ts.room_id LEFT JOIN users u ON u.user_id=ts.therapist_id
       WHERE ts.session_date=$1 AND ts.status NOT IN ('CANCELLED','MISSED') AND ts.start_time < $3::time AND ts.end_time > $2::time
         AND (($4::uuid IS NOT NULL AND ts.room_id=$4) OR ($5::uuid IS NOT NULL AND ts.therapist_id=$5))
@@ -76,9 +76,12 @@ export async function checkBooking(c, { sessionDate, startTime, endTime, roomId,
     if (appt) return `${appt.room} is already booked ${appt.s}–${appt.e} (appointment)`;
   }
   if (!clash) return null;
+  // Say whose session it is: this patient's own (often a duplicate booking) or another patient's (no name is given).
+  const what = clash.treatment_name ? ` (${clash.treatment_name})` : '';
+  const whose = !patientId ? '' : clash.patient_id === patientId ? ` by this patient's other session${what}` : ` by another patient${what}`;
   return roomId && clash.room_id === roomId
-    ? `${clash.room} is already booked ${clash.s}–${clash.e}`
-    : `${clash.therapist} already has a session ${clash.s}–${clash.e}`;
+    ? `${clash.room} is already booked ${clash.s}–${clash.e}${whose}`
+    : `${clash.therapist} already has a session ${clash.s}–${clash.e}${whose ? whose.replace(' by ', ' with ') : ''}`;
 }
 
 /**
@@ -299,7 +302,7 @@ export function registerTherapyRooms({ app, pool, auth, audit }) {
       ? sessionDetails(has('sessionType') ? b.sessionType : cur.session_type, has('details') ? b.details : (has('sessionType') && b.sessionType !== cur.session_type ? null : cur.details))
       : { type: cur.session_type, details: cur.details };
     if (kind.error) return res.status(400).json({ error: kind.error });
-    const problem = await checkBooking(c, { ...next, excludeId: cur.id, locationId: cur.location_id });
+    const problem = await checkBooking(c, { ...next, excludeId: cur.id, locationId: cur.location_id, patientId: cur.patient_id });
     if (problem) return res.status(409).json({ error: problem });
     const r = (await c.query(
       `UPDATE treatment_sessions SET session_date=$1,start_time=$2,end_time=$3,room_id=$4,therapist_id=$5,status=$6,
