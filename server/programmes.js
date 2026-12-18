@@ -267,8 +267,8 @@ export function registerProgrammes({ app, pool, auth, audit }) {
   });
 
   // POST /api/patients/:id/programmes { programmeId, startDate, therapistId?, price?, notes? }
-  // Books every therapy of the programme. A room or therapist that is taken (or blocked) at that time is left empty on
-  // that session and reported back, so the booking never fails half-way and the gaps can be fixed on the schedule.
+  // Books every therapy of the programme. A planned room that is taken is swapped for a free room at the location. When
+  // no room is free, or the chosen therapist is busy, nothing is booked: the enrolment is refused with the first clash.
   app.post('/api/patients/:id/programmes', auth, requirePerm('sessions.write'), transactional(pool, async (req, res, c) => {
     const b = req.body || {};
     if (!isUuid(b.programmeId)) return res.status(400).json({ error: 'Choose a programme' });
@@ -339,6 +339,15 @@ export function registerProgrammes({ app, pool, auth, audit }) {
         booked++;
         if (notes.length) conflicts.push({ date: slot.sessionDate, time: `${slot.startTime}–${slot.endTime}`, treatment: it.treatment_name, problem: notes.join('; '), moved, gap });
       }
+    }
+    // A room or therapist that is not free: refuse the whole enrolment (the transaction is rolled back) with one message.
+    const gaps = conflicts.filter(x => x.gap);
+    if (gaps.length) {
+      const first = gaps[0];
+      const on = first.date.split('-').reverse().join('.');
+      const more = gaps.length > 1 ? ` (and ${gaps.length - 1} more session${gaps.length > 2 ? 's' : ''})` : '';
+      const why = first.problem.replace(/^.+? used instead: /, '');
+      return res.status(409).json({ error: `Already booked on ${on}: ${why}${more}. Nothing was booked: choose another start date, or another therapist, time or room.`, clashes: gaps.length });
     }
     await audit(req, 'ENROL_PROGRAMME', 'patient_programmes', e.enrolment_id, req.params.id, { programme: p.name, startDate: b.startDate, sessions: booked, conflicts: conflicts.filter(x => x.gap).length, otherRoom: conflicts.filter(x => x.moved).length });
     res.status(201).json({ enrolment: e, booked, conflicts });

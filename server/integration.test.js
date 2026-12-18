@@ -1200,6 +1200,15 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal(theirs.body.conflicts[0].gap, false);
       const got = (await pool.query('SELECT room_id FROM treatment_sessions WHERE enrolment_id=$1', [theirs.body.enrolment.enrolment_id])).rows[0];
       assert.ok(got.room_id && got.room_id !== room);
+      // No free room left (the planned room's department has no other room): the enrolment is refused, nothing booked.
+      const dept = (await call('POST', '/api/departments', { name: 'IT Solo dept ' + Date.now() })).body.department_id;
+      const solo = (await call('POST', '/api/rooms', { name: 'IT Solo room ' + Date.now(), departmentId: dept })).body.room_id;
+      const soloProg = (await call('POST', '/api/programmes', { name: 'Rx solo programme', days: 2, items: [{ treatmentName: 'Rx Nasyam', dayFrom: 1, dayTo: 2, startTime: '09:00', durationMinutes: 30, roomId: solo }] })).body.programme_id;
+      assert.equal((await call('POST', `/api/patients/${a}/programmes`, { programmeId: soloProg, startDate: day(30) })).status, 201);
+      const refused = await call('POST', `/api/patients/${b}/programmes`, { programmeId: soloProg, startDate: day(30) });
+      assert.equal(refused.status, 409, JSON.stringify(refused.body));
+      assert.match(refused.body.error, /^Already booked on \d\d\.\d\d\.\d{4}: .+ is already booked 09:00–09:30 by another patient \(Rx Nasyam\) \(and 1 more session\)\. Nothing was booked/);
+      assert.ok(!(await call('GET', `/api/patients/${b}/programmes`)).body.some(e => e.programme_id === soloProg));
     });
     await t.test('medicine master: one active entry per name, formulation and strength; import from stock', async () => {
       assert.equal((await call('POST', '/api/medicines', { form: 'POWDER' })).status, 400);

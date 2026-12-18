@@ -400,6 +400,8 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
   const toEnrol = prescriptions.filter(rx => rx.programme_id && rx.status !== "CANCELLED"
     && !(list ?? []).some(e => e.prescription_id === rx.prescription_id && e.status !== "CANCELLED"));
   const [result, setResult] = useState<Booking | null>(null);
+  // Why the last enrolment was refused (a room or therapist already booked): one line under the button.
+  const [refused, setRefused] = useState("");
   const [busy, setBusy] = useState(false);
   const chosen = programmes?.find(p => p.programme_id === f.programmeId);
   const { can } = useAuth();
@@ -412,6 +414,7 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
     if (!f.startDate) return toast("Choose the start date");
     setBusy(true);
     setResult(null);
+    setRefused("");
     try {
       const r = await api<Booking>(`/api/patients/${patientId}/programmes`, { body: { ...f, therapistId: f.therapistId || null, prescriptionId: f.prescriptionId || null } });
       setResult(r);
@@ -420,7 +423,9 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
       reload();
       onBooked();
     } catch (e) {
-      toast(errMsg(e));
+      const msg = errMsg(e);
+      if (/^Already booked/.test(msg)) setRefused(msg);
+      else toast(msg);
     } finally {
       setBusy(false);
     }
@@ -536,6 +541,7 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
           {f.prescriptionId && <p className="-mt-1 mb-1 text-sm text-ink-2">From the doctor&apos;s prescription {prescriptions.find(r => r.prescription_id === f.prescriptionId)?.prescription_no}.</p>}
           {chosen && <p className="-mt-1 mb-2 text-sm text-muted">{chosen.items.reduce((n, i) => n + i.day_to - i.day_from + 1, 0)} sessions will be booked: {chosen.items.map(i => i.treatment_name).filter((v, i, a) => a.indexOf(v) === i).join(", ")}.</p>}
           <Button variant="primary" disabled={busy} onClick={enrol}>{busy ? "Booking…" : "Enrol and book sessions"}</Button>
+          {refused && <p role="alert" className="m-0 mt-2 text-sm text-danger">{refused}</p>}
         </>
       )}
       {result && <BookingResult result={result} />}
@@ -543,7 +549,8 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
   );
 }
 
-/** After booking: sessions still missing a room or therapist (to fix), then sessions moved to another free room. */
+/** After booking: sessions still missing a room or therapist (to fix; prescribed treatments only, a programme with a
+ *  clash is refused), then how many sessions were moved to another free room. */
 function BookingResult({ result }: { result: Booking }) {
   const gaps = result.conflicts.filter(c => c.gap !== false);
   const moved = result.conflicts.filter(c => c.moved && c.gap === false);
@@ -557,8 +564,7 @@ function BookingResult({ result }: { result: Booking }) {
     )}
     {moved.length > 0 && (
       <div role="status" className="mt-3 rounded-xl bg-brand-soft px-4 py-3 text-sm text-ink">
-        <b>{moved.length} of {result.booked} sessions booked in another room</b>: the programme&apos;s room was taken, so a free room was used. Check them on the Room schedule if needed.
-        <ul className="m-0 mt-1 list-disc pl-5">{moved.map(line)}</ul>
+        <b>{moved.length} of {result.booked} sessions booked in another room</b>: the programme&apos;s room was already booked, so a free room was used.
       </div>
     )}
   </>;
