@@ -1,12 +1,12 @@
 "use client";
 // Tablet intake form (SAGLASNOST). Staff put one or more patients in the list (existing patients, or "new patient"
-// forms), then hand the tablet over. While a patient fills it in there is no navigation to the rest of the EPR: leaving
-// needs the staff password. When several patients are waiting, the thank-you screen opens the next form in the list
-// without the password; after the last one the tablet locks again.
+// forms), then hand the tablet over. The clinic asked for no staff password on the way back to the EPR (18 Dec 2026):
+// "Back to the EPR" goes straight back (with a question first while a form is half filled in). When several patients
+// are waiting, the thank-you screen opens the next form in the list.
 // On submit the server stores the answers on the patient record and files the signed PDF under Documents.
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Check, Lock, Plus, Search, UserPlus, X } from "lucide-react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, Check, Plus, Search, UserPlus, X } from "lucide-react";
 import { api, PATIENT_KEY } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { patientHome } from "@/lib/permissions";
@@ -15,13 +15,11 @@ import { errMsg, fmtDateEU } from "@/lib/format";
 import { amountValue, blankAnswers, INTAKE_STEPS, intakeProblem, joinPhone, MONTHS, parseAmount, PERIODS, splitPhone, T, visibleAnswers, type Amount, type IntakeAnswers, type IntakeField } from "@/lib/intake-form";
 import type { Patient, PatientSummary } from "@/lib/types";
 import { Button } from "@/components/ui";
-import { StaffUnlock } from "@/components/staff-unlock";
+import { askConfirm } from "@/components/confirm-dialog";
 import { CountryCodeSelect } from "@/components/country-code-select";
 import { SignaturePad, type SignaturePadHandle } from "@/components/signature-pad";
 
 type Stage = "setup" | "form" | "done";
-/** Who may still hold the tablet: leaving the form or the thank-you screen for the EPR needs the staff password. */
-type Unlock = null | "done" | "exit";
 /** One form to fill: an existing patient (with their details filled in) or a new patient. */
 interface Target { slot: number; patientId: string | null; label: string; prefill: IntakeAnswers }
 interface Result { patientId: string; uhid: string; fileName: string; newPatient: boolean }
@@ -54,15 +52,12 @@ function Intake() {
   const [answers, setAnswers] = useState<IntakeAnswers>(blankAnswers);
   const [result, setResult] = useState<Result | null>(null);
   const [saved, setSaved] = useState<Result[]>([]);
-  const [unlock, setUnlock] = useState<Unlock>(null);
-  // Locked while a form or the thank-you screen is showing; stays locked (other pages too) until the staff password.
-  const locked = useSyncExternalStore(tabletLock.subscribe, tabletLock.get, tabletLock.getServer);
   // Opened from a patient's record ("Intake form" button): that patient's form opens straight away, no patient list.
   const params = useSearchParams();
   const startFor = params.get("patient");
   const started = useRef(false);
   const target = stage === "form" ? queue[0] ?? null : null;
-  // Back to the EPR (after the staff password). After a saved form it opens that patient's chart, otherwise the dashboard.
+  // Back to the EPR. After a saved form it opens that patient's chart, otherwise the dashboard.
   const backToEpr = () => {
     if (result) {
       try { sessionStorage.setItem(PATIENT_KEY, result.patientId); } catch {}
@@ -83,6 +78,16 @@ function Intake() {
     if (ready && !user) router.replace("/login");
   }, [ready, user, router]);
 
+  // No tablet lock any more: clear one left on this browser by the earlier version, so no page asks for a password.
+  useEffect(() => { tabletLock.unlock(); }, []);
+
+  // "Back to the EPR" (no password). Half-way through a form it asks first, as the answers are not saved yet.
+  const exitToEpr = async () => {
+    if (stage === "form" && !await askConfirm("Leave the form and go back to the EPR? The answers on this form are not saved.", { title: "Leave the form", confirmLabel: "Leave the form", danger: true })) return;
+    if (stage === "form" && !result) router.push("/dashboard");
+    else backToEpr();
+  };
+
   useEffect(() => {
     if (!ready || !user || !startFor || started.current) return;
     started.current = true;
@@ -95,7 +100,6 @@ function Intake() {
   // While the tablet is with the patient, the browser Back button stays on this page.
   useEffect(() => {
     if (stage === "setup") return;
-    tabletLock.lock();
     const stay = () => window.history.pushState(null, "", window.location.href);
     stay();
     window.addEventListener("popstate", stay);
@@ -119,14 +123,7 @@ function Intake() {
 
   return (
     <Shell>
-      {stage === "setup" && locked && (
-        <TabletLocked
-          canNewForm={canNewForm}
-          onNewForm={nextNewPatient}
-          onUnlock={() => setUnlock("done")}
-        />
-      )}
-      {stage === "setup" && !locked && (
+      {stage === "setup" && (
         <StaffSetup
           canRegister={can("patients.register")}
           queue={queue}
@@ -147,7 +144,7 @@ function Intake() {
           position={batch.total > 1 ? [batch.done + 1, batch.total] : null}
           answers={answers}
           setAnswers={setAnswers}
-          onExit={() => setUnlock("exit")}
+          onExit={exitToEpr}
           onDone={r => {
             setResult(r);
             setSaved(s => [...s, r]);
@@ -170,14 +167,12 @@ function Intake() {
                 {T.nextForm[0]} / {T.nextForm[1]} · {batch.done + 1} {T.of[0]} {batch.total} <ArrowRight />
               </button>
               <div className="mt-10">
-                <Button onClick={() => setUnlock("exit")} className="px-5 py-3"><Lock size={16} /> Back to the EPR</Button>
+                <Button onClick={exitToEpr} className="px-5 py-3"><ArrowLeft size={16} /> Back to the EPR</Button>
               </div>
             </>
           ) : (
             <>
               <p className="mt-4 max-w-xl text-xl text-ink-2"><Bi t={canNewForm ? T.thanksNextOrStaff : T.thanksHint} /></p>
-              {/* A blank form for the next (new) patient opens without the password: it shows nobody's data. Going back
-                  to the EPR or choosing an existing patient needs the staff password, as the tablet may still be with a patient. */}
               {canNewForm && (
                 <button type="button" onClick={nextNewPatient}
                   className="mt-10 inline-flex h-16 items-center justify-center gap-3 rounded-2xl bg-brand px-8 text-lg font-semibold text-white shadow-card hover:bg-brand-hover">
@@ -185,35 +180,20 @@ function Intake() {
                 </button>
               )}
               <div className={`${canNewForm ? "mt-10" : "mt-16"} flex flex-wrap items-center justify-center gap-3`}>
-                <Button onClick={() => setUnlock("exit")} className="px-5 py-3"><Lock size={16} /> Back to the EPR</Button>
-                <Button onClick={() => setUnlock("done")} className="px-5 py-3"><Lock size={16} /> {canNewForm ? "Staff: choose a patient" : "Next form"}</Button>
+                <Button onClick={exitToEpr} className="px-5 py-3"><ArrowLeft size={16} /> Back to the EPR</Button>
+                <Button onClick={() => setStage("setup")} className="px-5 py-3">{canNewForm ? "Staff: choose a patient" : "Next form"}</Button>
               </div>
             </>
           )}
         </div>
       )}
 
-      <StaffUnlock
-        open={unlock !== null}
-        username={user.username}
-        purpose={unlock === "exit" ? "The tablet may still be with a patient. Enter your password to go back to the EPR." : "Unlock the tablet to fill in a form for the next patient."}
-        onClose={() => setUnlock(null)}
-        onUnlocked={() => {
-          const was = unlock;
-          setUnlock(null);
-          tabletLock.unlock();
-          if (was === "exit") {
-            if (stage === "form" && !result) router.push("/dashboard");
-            else backToEpr();
-          } else setStage("setup");
-        }}
-      >
-        {result && (
-          <p className="mb-3 rounded-xl bg-good-soft px-3.5 py-2.5 text-sm text-good">
-            Saved {result.newPatient ? "and registered " : ""}<b>{result.uhid}</b>: answers on the patient record, <b>{result.fileName}</b> in Documents.
-          </p>
-        )}
-      </StaffUnlock>
+      {/* The saved form's confirmation, now that no password dialog shows it. */}
+      {stage === "done" && result && (
+        <p className="fixed inset-x-0 bottom-4 mx-auto w-fit max-w-[90vw] rounded-xl bg-good-soft px-3.5 py-2.5 text-center text-sm text-good">
+          Saved {result.newPatient ? "and registered " : ""}<b>{result.uhid}</b>: answers on the patient record, <b>{result.fileName}</b> in Documents.
+        </p>
+      )}
 
       {/* After unlocking from the thank-you screen staff land back on setup; offer the record from there. */}
       {stage === "setup" && result && (
@@ -230,21 +210,6 @@ function Intake() {
         </div>
       )}
     </Shell>
-  );
-}
-
-/** The tablet was reloaded or a page was typed in while it was with a patient: nothing of the EPR until staff unlock. */
-function TabletLocked({ canNewForm, onNewForm, onUnlock }: { canNewForm: boolean; onNewForm: () => void; onUnlock: () => void }) {
-  return (
-    <div className="rounded-3xl bg-white p-8 text-center shadow-card">
-      <Lock size={28} className="mx-auto text-muted" />
-      <h1 className="mt-3 text-xl font-semibold">This tablet is in patient mode</h1>
-      <p className="mt-2 text-muted">Please hand the tablet back to the reception.</p>
-      <div className="mt-6 flex flex-wrap justify-center gap-3">
-        {canNewForm && <Button onClick={onNewForm} className="px-5 py-3"><UserPlus size={16} /> New patient form</Button>}
-        <Button variant="primary" onClick={onUnlock} className="px-5 py-3"><Lock size={16} /> Staff: unlock</Button>
-      </div>
-    </div>
   );
 }
 

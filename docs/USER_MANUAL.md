@@ -90,12 +90,11 @@ opens that patient's form straight away. The tablet never shows a list of patien
 intake screen, type at least 2 letters of the name, phone or UHID (phones show only their last 3 digits).
 The **Intake form (tablet)** opens full screen so the patient can fill in their own details and history. When several
 patients arrive together, use **Add to list** for each (new or existing patients), then **Hand over the tablet**: after
-one patient submits, the thank-you screen offers **Next patient's form** without the staff password. After the last form
-in the list (or a single form) it still offers **Next patient's form**, a blank form for a new patient, so the tablet can
-go straight to the next person. Going back to the EPR, or choosing an existing patient (**Staff: choose a patient**),
-needs the staff password. While a form is with the patient the whole EPR is locked on that browser: typing another
-address, reloading or opening a new tab shows only "This tablet is in patient mode" until a staff member presses
-**Staff: unlock** and enters their password. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
+one patient submits, the thank-you screen offers **Next patient's form**. After the last form in the list (or a single
+form) it still offers **Next patient's form**, a blank form for a new patient, so the tablet can go straight to the next
+person, and shows what was saved (patient number and the PDF in Documents). **Back to the EPR** and **Staff: choose a
+patient** need no password (the clinic's choice): take the tablet back from the patient before pressing them. On a form
+that is half filled in, **Back to the EPR** asks first ("Leave the form?"), as those answers are not saved. The answers appear at the top of the Doctor page, in the patient's **Recent history** and on the
 Timeline. When the patient has no initial exam yet, the **Initial exam** page opens already filled in from these answers
 (diagnosis, symptoms, history, allergies, habits, sleep, bowels, medicines and supplements), with a note saying so: check
 and change anything, then sign and save; nothing is recorded until then, and **Clear** empties the form. A form with no
