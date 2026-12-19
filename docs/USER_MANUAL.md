@@ -345,6 +345,11 @@ reason; **Print** it. Void invoices are left out.
   session), so they appear on the pain chart. Completed sessions with their type and fields also show in the **Patient
   record** and in **Clinical history summary** ("Treatment sessions").
 - **Retreats & programmes** (on Treatments): enrol the patient in a programme, which books all its sessions.
+  **Start time** (optional; the label shows the programme's own time) moves the day's plan: the first therapy starts
+  then and the others keep their gaps after it. As soon as a programme and start date are chosen, a line under the
+  form says whether it fits: green "Free", amber when some sessions will go to another room, or red "Already booked
+  on …" with what is booked (the button is then disabled). Change the date, time, therapist or room, or, if the
+  other booking should go, cancel it first (Room schedule, or that patient's Treatments) and the line turns green.
   If a programme's room is taken at a session's time, another free room at the location is used (from the same
   department when the room has one); a blue line says how many sessions were "booked in another room". When no room is
   free, or the chosen therapist is busy, nothing is booked: one red line under the button says what is already booked

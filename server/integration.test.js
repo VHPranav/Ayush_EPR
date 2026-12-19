@@ -1209,6 +1209,22 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal(refused.status, 409, JSON.stringify(refused.body));
       assert.match(refused.body.error, /^Already booked on \d\d\.\d\d\.\d{4}: .+ is already booked 09:00–09:30 by another patient \(Rx Nasyam\) \(and 1 more session\)\. Nothing was booked/);
       assert.ok(!(await call('GET', `/api/patients/${b}/programmes`)).body.some(e => e.programme_id === soloProg));
+      // A dry run answers the same way and keeps nothing; another start time moves the day's plan and fits.
+      const dry = await call('POST', `/api/patients/${b}/programmes/check`, { programmeId: soloProg, startDate: day(30) });
+      assert.equal(dry.status, 409);
+      assert.match(dry.body.error, /^Already booked on .+ Choose another start date, time, therapist or room/);
+      const dryLater = await call('POST', `/api/patients/${b}/programmes/check`, { programmeId: soloProg, startDate: day(30), startTime: '11:00' });
+      // The check validates like an enrolment (no programme: refused).
+      assert.equal(typeof (await call('POST', `/api/patients/${b}/programmes/check`, {})).body.error, 'string');
+      assert.equal(dryLater.status, 200, JSON.stringify(dryLater.body));
+      assert.equal(dryLater.body.dryRun, true);
+      assert.equal(dryLater.body.booked, 2);
+      assert.ok(!(await call('GET', `/api/patients/${b}/programmes`)).body.some(e => e.programme_id === soloProg));
+      assert.equal((await call('POST', `/api/patients/${b}/programmes`, { programmeId: soloProg, startDate: day(30), startTime: '23:50' })).status, 400);
+      const atEleven = await call('POST', `/api/patients/${b}/programmes`, { programmeId: soloProg, startDate: day(30), startTime: '11:00' });
+      assert.equal(atEleven.status, 201, JSON.stringify(atEleven.body));
+      const times = (await pool.query("SELECT to_char(start_time,'HH24:MI') AS s, to_char(end_time,'HH24:MI') AS e FROM treatment_sessions WHERE enrolment_id=$1", [atEleven.body.enrolment.enrolment_id])).rows;
+      assert.deepEqual(times.map(x => `${x.s}-${x.e}`), ['11:00-11:30', '11:00-11:30']);
     });
     await t.test('medicine master: one active entry per name, formulation and strength; import from stock', async () => {
       assert.equal((await call('POST', '/api/medicines', { form: 'POWDER' })).status, 400);

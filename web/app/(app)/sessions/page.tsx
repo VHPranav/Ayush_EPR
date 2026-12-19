@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDate, fmtDateTime, money } from "@/lib/format";
 import { usePatient } from "@/lib/patient";
@@ -67,8 +67,12 @@ function Sessions() {
   const [typeTouched, setTypeTouched] = useState(false);
   // Previous sessions shown: all, or one session type.
   const [listType, setListType] = useState("");
-  const typesInList = SESSION_TYPES.filter(t => (data ?? []).some(x => (x.session_type ?? "OTHER") === t.value));
-  const listed = data && listType ? data.filter(x => (x.session_type ?? "OTHER") === listType) : data;
+  // Cancelled sessions stay on record but are hidden unless asked for, so the list shows what is booked or given.
+  const [showCancelled, setShowCancelled] = useState(false);
+  const cancelledCount = (data ?? []).filter(x => x.status === "CANCELLED").length;
+  const visible = data && !showCancelled ? data.filter(x => x.status !== "CANCELLED") : data;
+  const typesInList = SESSION_TYPES.filter(t => (visible ?? []).some(x => (x.session_type ?? "OTHER") === t.value));
+  const listed = visible && listType ? visible.filter(x => (x.session_type ?? "OTHER") === listType) : visible;
   const chosenName = prescribed.find(t => t.row_id === f.prescriptionTreatmentId)?.treatment_name;
   const sessionType = f.sessionType || (typeTouched ? "" : guessSessionType(categoryOf(chosenName), roles));
   const fields = SESSION_FIELDS[sessionType as SessionType] ?? [];
@@ -158,6 +162,12 @@ function Sessions() {
       )}
 
       <Card title="Previous sessions" aside={can("appointments.read") ? <Link href="/therapy-schedule" className="text-sm font-medium text-brand hover:underline">Room schedule</Link> : undefined}>
+        {cancelledCount > 0 && (
+          <label className="mb-2 flex items-center gap-2 text-sm text-ink-2">
+            <input type="checkbox" checked={showCancelled} onChange={e => setShowCancelled(e.target.checked)} />
+            Show cancelled sessions ({cancelledCount})
+          </label>
+        )}
         {typesInList.length > 1 && (
           <div className="mb-2 flex flex-wrap gap-1.5" role="group" aria-label="Show sessions of type">
             {[{ value: "", label: "All" }, ...typesInList].map(t => (
@@ -395,37 +405,66 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
   const toast = useToast();
   const { data: list, reload } = useFetch<ProgrammeEnrolment[]>(`/api/patients/${patientId}/programmes?n=${nonce}`);
   const { data: programmes } = useFetch<Programme[]>(canWrite ? "/api/programmes" : null);
-  const [f, setF] = useState({ programmeId: "", startDate: "", therapistId: "", price: "", prescriptionId: "", notes: "" });
+  const [f, setF] = useState({ programmeId: "", startDate: "", startTime: "", therapistId: "", price: "", prescriptionId: "", notes: "" });
   // Programmes the doctor prescribed that the patient is not enrolled in yet.
   const toEnrol = prescriptions.filter(rx => rx.programme_id && rx.status !== "CANCELLED"
     && !(list ?? []).some(e => e.prescription_id === rx.prescription_id && e.status !== "CANCELLED"));
   const [result, setResult] = useState<Booking | null>(null);
   // Why the last enrolment was refused (a room or therapist already booked): one line under the button.
-  const [refused, setRefused] = useState("");
+  const [refusedFor, setRefused] = useState({ key: "", msg: "" });
   const [busy, setBusy] = useState(false);
   const chosen = programmes?.find(p => p.programme_id === f.programmeId);
+  // The programme's own first start time (the template's), used when no start time is given.
+  const templateTime = chosen?.items.length ? chosen.items.map(i => i.start_time.slice(0, 5)).sort()[0] : "";
+  // Availability, checked as soon as a programme and start date are chosen (a dry run of the enrolment: nothing is kept).
+  // Each answer carries the inputs it was for, so a stale one (the form changed since) is not shown. The enrolments'
+  // statuses are among them: cancelling one here (its row stays, as CANCELLED) checks again.
+  const checkKey = canWrite && f.programmeId && f.startDate ? [f.programmeId, f.startDate, f.startTime, f.therapistId, f.prescriptionId, nonce, (list ?? []).map(e => e.enrolment_id + e.status).join()].join("|") : "";
+  const [checked, setChecked] = useState<{ key: string; state: "free" | "moved" | "clash"; msg: string } | null>(null);
+  const refused = refusedFor.key === checkKey ? refusedFor.msg : "";
+  const check = checkKey && checked?.key === checkKey ? checked : null;
+  useEffect(() => {
+    if (!checkKey) return;
+    let live = true;
+    const t = setTimeout(async () => {
+      try {
+        const r = await api<Booking>(`/api/patients/${patientId}/programmes/check`, { body: { programmeId: f.programmeId, startDate: f.startDate, startTime: f.startTime || null, therapistId: f.therapistId || null, prescriptionId: f.prescriptionId || null } });
+        const moved = r.conflicts.filter(c => c.moved).length;
+        if (live) setChecked(moved ? { key: checkKey, state: "moved", msg: `Free, but ${moved} of ${r.booked} sessions will be in another room: the programme's room is already booked then.` } : { key: checkKey, state: "free", msg: `Free: all ${r.booked} sessions can be booked.` });
+      } catch (e) {
+        // A server without the check answers 404 (not "Programme not found"): say nothing, the button still checks.
+        if (e instanceof ApiError && e.status === 404 && !/programme/i.test(e.message)) return;
+        if (live) setChecked({ key: checkKey, state: "clash", msg: errMsg(e) });
+      }
+    }, 400);
+    return () => { live = false; clearTimeout(t); };
+    // checkKey holds every input the check depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkKey]);
   const { can } = useAuth();
   const canReview = can("prescriptions.write");
   // The programme whose doctor review panel is open.
   const [reviewing, setReviewing] = useState<string | null>(null);
+  // Cancelled enrolments stay on record but are hidden unless asked for.
+  const [showCancelledProg, setShowCancelledProg] = useState(false);
+  const cancelledProg = (list ?? []).filter(e => e.status === "CANCELLED").length;
+  const shownProg = (list ?? []).filter(e => showCancelledProg || e.status !== "CANCELLED");
 
   async function enrol() {
     if (!f.programmeId) return toast("Choose a programme");
     if (!f.startDate) return toast("Choose the start date");
     setBusy(true);
     setResult(null);
-    setRefused("");
+    setRefused({ key: "", msg: "" });
     try {
-      const r = await api<Booking>(`/api/patients/${patientId}/programmes`, { body: { ...f, therapistId: f.therapistId || null, prescriptionId: f.prescriptionId || null } });
+      const r = await api<Booking>(`/api/patients/${patientId}/programmes`, { body: { ...f, startTime: f.startTime || null, therapistId: f.therapistId || null, prescriptionId: f.prescriptionId || null } });
       setResult(r);
       toast(`Enrolled: ${r.booked} sessions booked`);
-      setF({ programmeId: "", startDate: "", therapistId: "", price: "", prescriptionId: "", notes: "" });
+      setF({ programmeId: "", startDate: "", startTime: "", therapistId: "", price: "", prescriptionId: "", notes: "" });
       reload();
       onBooked();
     } catch (e) {
-      const msg = errMsg(e);
-      if (/^Already booked/.test(msg)) setRefused(msg);
-      else toast(msg);
+      setRefused({ key: checkKey, msg: errMsg(e) });
     } finally {
       setBusy(false);
     }
@@ -470,9 +509,15 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
           </ul>
         </div>
       )}
-      {list && list.length > 0 && (
+      {cancelledProg > 0 && (
+        <label className="mb-2 flex items-center gap-2 text-sm text-ink-2">
+          <input type="checkbox" checked={showCancelledProg} onChange={e => setShowCancelledProg(e.target.checked)} />
+          Show cancelled programmes ({cancelledProg})
+        </label>
+      )}
+      {shownProg.length > 0 && (
         <ul className="m-0 mb-2 list-none divide-y divide-line p-0">
-          {list.map(e => {
+          {shownProg.map(e => {
             const done = e.completed + e.missed;
             const pct = e.total ? Math.round((e.completed / e.total) * 100) : 0;
             return (
@@ -522,7 +567,7 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
       )}
       {canWrite && (
         programmes && !programmes.length ? <p className="m-0 text-sm text-muted">No programmes yet: add them in Retreats &amp; programmes.</p> : <>
-          <Grid cols={4}>
+          <Grid cols={3}>
             <Field label="Enrol in programme">
               <Select aria-label="Programme" value={f.programmeId} onChange={e => setF(s => ({ ...s, programmeId: e.target.value, price: "", prescriptionId: "", notes: "" }))}>
                 <option value="">Choose…</option>
@@ -530,6 +575,7 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
               </Select>
             </Field>
             <TextField label="Start date" type="date" value={f.startDate} onChange={v => setF(s => ({ ...s, startDate: v }))} />
+            <TextField label={templateTime ? `Start time (programme: ${templateTime})` : "Start time"} type="time" value={f.startTime} onChange={v => setF(s => ({ ...s, startTime: v }))} />
             <Field label="Therapist (optional)">
               <Select aria-label="Programme therapist" value={f.therapistId} onChange={e => setF(s => ({ ...s, therapistId: e.target.value }))}>
                 <option value="">Not chosen</option>
@@ -539,8 +585,11 @@ function ProgrammesCard({ patientId, prescriptions, canWrite, therapists, nonce,
             <TextField label="Price" type="number" min={0} step="0.01" value={f.price} onChange={v => setF(s => ({ ...s, price: v }))} placeholder={chosen?.price != null ? String(chosen.price) : "Programme price"} />
           </Grid>
           {f.prescriptionId && <p className="-mt-1 mb-1 text-sm text-ink-2">From the doctor&apos;s prescription {prescriptions.find(r => r.prescription_id === f.prescriptionId)?.prescription_no}.</p>}
-          {chosen && <p className="-mt-1 mb-2 text-sm text-muted">{chosen.items.reduce((n, i) => n + i.day_to - i.day_from + 1, 0)} sessions will be booked: {chosen.items.map(i => i.treatment_name).filter((v, i, a) => a.indexOf(v) === i).join(", ")}.</p>}
-          <Button variant="primary" disabled={busy} onClick={enrol}>{busy ? "Booking…" : "Enrol and book sessions"}</Button>
+          {chosen && <p className="-mt-1 mb-2 text-sm text-muted">{chosen.items.reduce((n, i) => n + i.day_to - i.day_from + 1, 0)} sessions will be booked{chosen.items.length > 1 ? ` from ${f.startTime || templateTime} each day` : ` at ${f.startTime || templateTime}`}: {chosen.items.map(i => i.treatment_name).filter((v, i, a) => a.indexOf(v) === i).join(", ")}.</p>}
+          {check && !refused && (
+            <p role={check.state === "clash" ? "alert" : "status"} className={`m-0 mb-2 text-sm ${check.state === "clash" ? "text-danger" : check.state === "moved" ? "text-warn" : "text-good"}`}>{check.msg}</p>
+          )}
+          <Button variant="primary" disabled={busy || check?.state === "clash"} onClick={enrol}>{busy ? "Booking…" : "Enrol and book sessions"}</Button>
           {refused && <p role="alert" className="m-0 mt-2 text-sm text-danger">{refused}</p>}
         </>
       )}

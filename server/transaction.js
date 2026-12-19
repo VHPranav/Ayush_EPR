@@ -17,7 +17,8 @@ export const transactional = (pool, handler) => async (req, res, next) => {
     await handler(req, res, client);
     const file = req.sendAfterCommit;
     if (!hasResponse && file === undefined) throw new Error('Transactional route did not produce a response');
-    const rollback = res.statusCode >= 400 && !req.commitOnError;
+    // req.rollbackOnly: a dry run (e.g. "would this booking fit?") answers but keeps nothing.
+    const rollback = (res.statusCode >= 400 && !req.commitOnError) || !!req.rollbackOnly;
     await client.query(rollback ? 'ROLLBACK' : 'COMMIT');
     if (rollback) await req.onRollback?.();
     res.json = json;

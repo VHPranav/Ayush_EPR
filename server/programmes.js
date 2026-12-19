@@ -269,11 +269,16 @@ export function registerProgrammes({ app, pool, auth, audit }) {
   // POST /api/patients/:id/programmes { programmeId, startDate, therapistId?, price?, notes? }
   // Books every therapy of the programme. A planned room that is taken is swapped for a free room at the location. When
   // no room is free, or the chosen therapist is busy, nothing is booked: the enrolment is refused with the first clash.
-  app.post('/api/patients/:id/programmes', auth, requirePerm('sessions.write'), transactional(pool, async (req, res, c) => {
+  // POST .../programmes/check takes the same body and answers the same way, keeping nothing: the form's availability
+  // check. It has its own path so that an older server without it answers 404 instead of booking.
+  const enrol = transactional(pool, async (req, res, c) => {
     const b = req.body || {};
     if (!isUuid(b.programmeId)) return res.status(400).json({ error: 'Choose a programme' });
     if (!DATE.test(b.startDate || '')) return res.status(400).json({ error: 'Choose a start date' });
     if (b.therapistId && !isUuid(b.therapistId)) return res.status(400).json({ error: 'That therapist cannot be chosen' });
+    if (b.startTime && !TIME.test(b.startTime)) return res.status(400).json({ error: 'Start time is not valid' });
+    const dryRun = req.programmeCheck === true;
+    if (dryRun) req.rollbackOnly = true;
     if (b.prescriptionId) {
       // Enrolling from a doctor's prescription: it must be this patient's, and not already enrolled.
       if (!isUuid(b.prescriptionId)) return res.status(400).json({ error: 'That prescription cannot be used' });
@@ -304,6 +309,11 @@ export function registerProgrammes({ app, pool, auth, audit }) {
       [req.params.id, p.programme_id, p.name, b.startDate, endDate, price, text(b.notes), req.auth.user_id, req.auth.location_id, b.prescriptionId || null])).rows[0];
 
     const therapistId = b.therapistId || null;
+    // startTime moves the whole day's plan: the first therapy starts then, the others keep their gaps after it.
+    const earliest = Math.min(...p.items.map(it => toMin(it.start_time)));
+    const shift = b.startTime && p.items.length ? toMin(b.startTime) - earliest : 0;
+    if (p.items.some(it => toMin(it.start_time) + shift + it.duration_minutes > 24 * 60))
+      return res.status(400).json({ error: 'With this start time a therapy would end after midnight: choose an earlier time' });
     const conflicts = [];
     let booked = 0;
     for (const it of p.items) {
@@ -314,7 +324,8 @@ export function registerProgrammes({ app, pool, auth, audit }) {
           WHERE r.active AND r.location_id=$2 AND r.room_id<>$1 AND (planned.department_id IS NULL OR r.department_id=planned.department_id)
           ORDER BY r.sort_order, r.name`, [it.room_id, req.auth.location_id])).rows : [];
       for (let day = it.day_from; day <= it.day_to; day++) {
-        const slot = { sessionDate: addDays(b.startDate, day - 1), startTime: it.start_time, endTime: toTime(toMin(it.start_time) + it.duration_minutes), status: 'PLANNED', locationId: req.auth.location_id, patientId: req.params.id };
+        const startMin = toMin(it.start_time) + shift;
+        const slot = { sessionDate: addDays(b.startDate, day - 1), startTime: toTime(startMin), endTime: toTime(startMin + it.duration_minutes), status: 'PLANNED', locationId: req.auth.location_id, patientId: req.params.id };
         const taken = (room, therapist) => checkBooking(c, { ...slot, roomId: room, therapistId: therapist });
         // The planned room; when it is taken, the first spare room that is free; else no room.
         let roomId = it.room_id, tid = therapistId, moved = false;
@@ -347,11 +358,15 @@ export function registerProgrammes({ app, pool, auth, audit }) {
       const on = first.date.split('-').reverse().join('.');
       const more = gaps.length > 1 ? ` (and ${gaps.length - 1} more session${gaps.length > 2 ? 's' : ''})` : '';
       const why = first.problem.replace(/^.+? used instead: /, '');
-      return res.status(409).json({ error: `Already booked on ${on}: ${why}${more}. Nothing was booked: choose another start date, or another therapist, time or room.`, clashes: gaps.length });
+      const todo = 'choose another start date, time, therapist or room, or cancel the other booking (Room schedule) first';
+      return res.status(409).json({ error: `Already booked on ${on}: ${why}${more}. ${dryRun ? '' : 'Nothing was booked: '}${dryRun ? todo[0].toUpperCase() + todo.slice(1) : todo}.`, clashes: gaps.length });
     }
+    if (dryRun) return res.json({ dryRun: true, booked, conflicts });
     await audit(req, 'ENROL_PROGRAMME', 'patient_programmes', e.enrolment_id, req.params.id, { programme: p.name, startDate: b.startDate, sessions: booked, conflicts: conflicts.filter(x => x.gap).length, otherRoom: conflicts.filter(x => x.moved).length });
     res.status(201).json({ enrolment: e, booked, conflicts });
-  }));
+  });
+  app.post('/api/patients/:id/programmes/check', auth, requirePerm('sessions.write'), (req, res, next) => { req.programmeCheck = true; next(); }, enrol);
+  app.post('/api/patients/:id/programmes', auth, requirePerm('sessions.write'), enrol);
 
   // PATCH /api/patient-programmes/:id { status: 'COMPLETED' | 'CANCELLED', notes? }
   // Cancelling also cancels the sessions not yet given; completing leaves any still planned as they are.
