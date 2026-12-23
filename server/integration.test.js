@@ -461,6 +461,30 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const elixir = (await call('GET', `/api/patients/${rx.body.patient_id}/billable`)).body.medicines.find(m => m.name === 'Course elixir');
       assert.deepEqual([elixir?.quantity, elixir?.unit, elixir?.dispensed], [1680, 'ml', false]);
       assert.equal((await call('GET', '/api/billing/catalog')).body.medicines.find(m => m.name === 'Test medicine')?.unit, 'g');
+      // The selling price is per stock unit: used when the quantity is in that unit, else no price and a check.
+      for (const [medicineName, unit, salePrice] of [['Bill tablets', 'tablet', 0.12], ['Bill syrup', 'ml', 0.2], ['Bill capsules', 'capsules', 0.5], ['Bill no unit', '', 9], ['Bill churna', 'g', 0.3]])
+        assert.equal((await call('POST', '/api/pharmacy/stock', { medicineName, form: 'POWDER', quantity: 1000, unit, batchNo: medicineName, salePrice })).status, 201);
+      const line2 = (name, dose) => ({ name, form: 'POWDER', dose, frequency: 'Twice daily', timing: '2X', duration: '7 days' });
+      const mixed = await call('POST', `/api/patients/${rx.body.patient_id}/prescriptions`, { medicines: [
+        line2('Bill tablets', '30 ml'), line2('Bill syrup', '10 ml'), line2('Bill capsules', '2 capsules'), line2('Bill no unit', '5 gr')] });
+      assert.equal(mixed.status, 201, JSON.stringify(mixed.body));
+      const powder = await call('POST', `/api/patients/${rx.body.patient_id}/prescriptions`, { medicines: [line2('Bill churna', '6 ml')] });
+      assert.equal(powder.status, 201, JSON.stringify(powder.body));
+      const billLines = async () => Object.fromEntries((await call('GET', `/api/patients/${rx.body.patient_id}/billable`)).body.medicines
+        .map(m => [m.name, [m.quantity, m.unit, m.rate, m.check ? [m.check.unit, m.check.rate] : null]]));
+      const before = await billLines();
+      assert.deepEqual(before['Bill tablets'], [420, 'ml', null, ['tablet', 0.12]]);
+      assert.deepEqual(before['Bill syrup'], [140, 'ml', 0.2, null]);
+      assert.deepEqual(before['Bill capsules'], [28, 'kom', 0.5, null]);
+      assert.deepEqual(before['Bill no unit'], [70, 'gr', null, [null, 9]]);
+      assert.deepEqual(before['Bill churna'], [84, 'ml', null, ['g', 0.3]]);
+      // Handed over: the quantity is in the stock's unit, whatever the dose says, so the price fits.
+      const churna = (await pool.query("SELECT row_id FROM prescription_medicines WHERE prescription_id=$1 AND medicine_name='Bill churna'", [powder.body.prescription_id])).rows[0].row_id;
+      const churnaStock = (await pool.query("SELECT stock_id FROM pharmacy_stock WHERE medicine_name='Bill churna'")).rows[0].stock_id;
+      assert.equal((await call('POST', `/api/prescriptions/${powder.body.prescription_id}/review`, { decision: 'VALIDATED', selfReason: 'Test: one user' })).status, 200);
+      const handed = await call('POST', `/api/prescriptions/${powder.body.prescription_id}/dispense`, { items: [{ prescriptionMedicineId: churna, stockId: churnaStock, quantity: 100 }] });
+      assert.equal(handed.status, 200, JSON.stringify(handed.body));
+      assert.deepEqual((await billLines())['Bill churna'], [100, 'gr', 0.3, null]);
     });
     await t.test('dispensing accepts a batch whose formulation is written as its label (Herbal powder for POWDER)', async () => {
       const p = await call('POST', `/api/patients/${a}/prescriptions`, { medicines: [{ name: 'Label form medicine', form: 'POWDER', dose: '3 g', frequency: 'Once daily' }] });

@@ -1887,17 +1887,37 @@ function courseQuantity(dose, timing, duration) {
   if (!perDay || !d || !Number.isFinite(amount) || amount <= 0) return null;
   return Math.round(amount * perDay * Number(d[1]) * (d[2].startsWith('month') ? 30 : 1) * 100) / 100;
 }
-/** The invoice unit of a prescription line: the dose's own unit for millilitres and grams, else pieces. */
-function doseUnit(dose) {
-  const u = (/^\s*[\d.,/½]+\s*(.*)$/.exec(dose ?? '')?.[1] ?? '').trim().toLowerCase();
+/** What a unit counts: 'ml', 'gr', 'piece' (capsules, tablets, kom), else the word itself (drop, bottle…); '' when blank. */
+function unitKind(unit) {
+  const u = (unit ?? '').trim().toLowerCase().replace(/\.$/, '');
   if (/^(ml|millilitres?|milliliters?)$/.test(u)) return 'ml';
   if (/^(g|gr|gm|grams?|grama)$/.test(u)) return 'gr';
-  return 'kom';
+  if (/^(kom|komada?|pcs?|pieces?|caps?|capsules?|kapsul[aeu]|tabs?|tablets?|tablet[aeu])$/.test(u)) return 'piece';
+  return u.replace(/s$/, '');
+}
+/** What a dose is counted in ("30 ml" → ml); a bare number means pieces. */
+const doseKind = dose => unitKind(/^\s*[\d.,/½]+\s*(.*)$/.exec(dose ?? '')?.[1]) || 'piece';
+const invoiceUnitOf = kind => (kind === 'ml' || kind === 'gr' ? kind : 'kom');
+
+/** One medicine line for the invoice. The selling price is per stock unit, so it is only used when the quantity is in
+ *  that same unit; otherwise the line has no price and `check` says what the pharmacy sells it by. */
+function billableMedicine(m) {
+  const dispensed = Number(m.dispensed ?? 0) > 0;
+  const prices = m.prices ?? [];
+  const given = [...new Set((m.dispensed_units ?? []).map(unitKind))];
+  const kind = dispensed ? given[0] ?? '' : doseKind(m.dose);
+  const price = given.length > 1 ? undefined : prices.find(p => unitKind(p.unit) === kind);
+  return {
+    name: m.name, form: m.form, dose: m.dose, duration: m.duration, prescription_no: m.prescription_no,
+    rate: price?.rate ?? null, unit: invoiceUnitOf(kind || doseKind(m.dose)), dispensed,
+    quantity: m.earlier ? Number(m.dispensed_since) : dispensed ? Number(m.dispensed) : courseQuantity(m.dose, m.timing, m.duration) ?? 1,
+    ...(!price && prices.length ? { check: { unit: prices[0].unit, rate: prices[0].rate } } : {}),
+  };
 }
 
 // GET /api/patients/:id/billable: what to put on the next invoice, from the prescriptions written since the last
 // invoice. Herbal therapy: each prescribed medicine for its whole course (or what the pharmacy handed over, once
-// dispensed), in the dose's unit, at the pharmacy selling price. Treatments: each prescribed treatment for the
+// dispensed, in the stock's unit), at the pharmacy selling price when that is per the same unit. Treatments: each prescribed treatment for the
 // sessions prescribed, therapy sessions given without a prescription, and retreats at their package price.
 app.get('/api/patients/:id/billable', auth, requirePerm('billing.write'), async (req, res) => {
   const last = await pool.query(`SELECT max(created_at) AS at FROM billing_accounts WHERE patient_id=$1 AND status<>'VOID'`, [req.params.id]);
@@ -1908,7 +1928,10 @@ app.get('/api/patients/:id/billable', auth, requirePerm('billing.write'), async 
             (SELECT sum(di.quantity) FROM dispensing_items di WHERE di.prescription_medicine_id=pm.row_id) AS dispensed,
             r.prescribed_at<=$2 AS earlier,
             (SELECT sum(di.quantity) FROM dispensing_items di WHERE di.prescription_medicine_id=pm.row_id AND di.created_at>$2) AS dispensed_since,
-            (SELECT s2.sale_price FROM pharmacy_stock s2 WHERE lower(s2.medicine_name)=lower(pm.medicine_name) AND s2.sale_price IS NOT NULL ORDER BY (s2.location_id=$3) DESC, s2.updated_at DESC LIMIT 1) AS rate
+            (SELECT json_agg(DISTINCT COALESCE(s.unit,'')) FROM dispensing_items di JOIN pharmacy_stock s ON s.stock_id=di.stock_id
+              WHERE di.prescription_medicine_id=pm.row_id AND (r.prescribed_at>$2 OR di.created_at>$2)) AS dispensed_units,
+            (SELECT json_agg(json_build_object('unit', s2.unit, 'rate', s2.sale_price) ORDER BY (s2.location_id=$3) DESC, s2.updated_at DESC)
+               FROM pharmacy_stock s2 WHERE lower(s2.medicine_name)=lower(pm.medicine_name) AND s2.sale_price IS NOT NULL) AS prices
        FROM prescription_medicines pm JOIN prescriptions r ON r.prescription_id=pm.prescription_id
       WHERE r.patient_id=$1 AND r.status<>'CANCELLED'
         AND (r.prescribed_at>$2
@@ -1933,11 +1956,7 @@ app.get('/api/patients/:id/billable', auth, requirePerm('billing.write'), async 
      SELECT e.name, 1, 'Retreat / programme', e.price FROM patient_programmes e WHERE e.patient_id=$1 AND e.created_at>$2 AND e.status<>'CANCELLED'`, rx.slice(0, 2));
   res.json({
     since: last.rows[0].at,
-    medicines: meds.rows.map(m => ({
-      name: m.name, form: m.form, dose: m.dose, duration: m.duration, prescription_no: m.prescription_no, rate: m.rate, unit: doseUnit(m.dose),
-      dispensed: Number(m.dispensed ?? 0) > 0,
-      quantity: m.earlier ? Number(m.dispensed_since) : Number(m.dispensed ?? 0) > 0 ? Number(m.dispensed) : courseQuantity(m.dose, m.timing, m.duration) ?? 1,
-    })),
+    medicines: meds.rows.map(billableMedicine),
     sessions: [
       ...treatments.rows.map(t => ({
         name: t.name, category: t.category, rate: t.rate, prescription_no: t.prescription_no, frequency: t.frequency, duration: t.duration,

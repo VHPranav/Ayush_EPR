@@ -262,7 +262,9 @@ export interface BillingCatalog { treatments: CatalogItem[]; medicines: CatalogI
 /** What the next invoice is filled in from: the prescriptions written since the last invoice (see GET /billable). */
 export interface Billable {
   since: string | null;
-  medicines: (CatalogItem & { quantity: number | string; form?: string | null; dose?: string | null; duration?: string | null; prescription_no?: string; dispensed?: boolean })[];
+  medicines: (CatalogItem & { quantity: number | string; form?: string | null; dose?: string | null; duration?: string | null; prescription_no?: string; dispensed?: boolean;
+    /** The quantity is not in the unit the pharmacy prices it by, so there is no rate: what it is sold by, at what price. */
+    check?: { unit: string | null; rate: number | string } })[];
   sessions: (CatalogItem & { quantity: number | string; prescription_no?: string; frequency?: string | null; duration?: string | null })[];
 }
 export interface FollowUp { provider_user?: string | null; provider_name?: string | null; room_name?: string | null; appointment_id?: string; patient_id?: string; appointment_at: string; name: string; uhid: string; type: string | null; reason: string | null }

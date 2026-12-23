@@ -176,7 +176,10 @@ appointment details and the dashboard's upcoming appointments also show the room
 has a prescription not billed yet, opening Billing fills the new invoice in from it (**Add from this visit** adds
 only what is not on the form yet): **Herbal therapy** first, each medicine for its whole course (dose × times a day × days, e.g. 30 ml 4 times a
 day for 14 days = 1680 ml) in the dose's unit (ml, gr, or kom for capsules and tablets) at the pharmacy selling price,
-or for what the pharmacy handed over once it is dispensed; then **Treatments and other items**: each prescribed
+or for what the pharmacy handed over, in the stock's unit, once it is dispensed. The selling price is per stock unit:
+when the prescribed dose is in another unit (e.g. ml, but the stock is priced per tablet) or the stock has no unit, the
+line gets no price and an amber note says what the pharmacy sells it by. Correct the unit and quantity and enter the
+price. Then **Treatments and other items**: each prescribed
 treatment for the sessions prescribed (once daily for 3 days = 3), therapy sessions given without a prescription and
 retreats at their price. A medicine of an earlier prescription dispensed after the last invoice is added for what was
 handed over, unless an invoice after that prescription already has it. Check the lines before **Create invoice**. On screen every

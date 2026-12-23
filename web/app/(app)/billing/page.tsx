@@ -30,7 +30,9 @@ const REFUND_FIRST = "Void… (refund the payment first)";
 /** U-13: what an empty fiscal number means and what to do about it. */
 const NO_FISCAL = "No fiscal invoice yet. Once it is issued at the fiscal printer, add its codes with Fiscal codes in the ⋯ menu.";
 
-interface Row { description: string; category: string; unit: string; quantity: number; unitPrice: number; discountPct: number; vat: Vat }
+interface Row { description: string; category: string; unit: string; quantity: number; unitPrice: number; discountPct: number; vat: Vat;
+  /** Why the price was left out (the pharmacy sells it by another unit); cleared once a price is entered. */
+  check?: string }
 const BASE_CATEGORIES = ["Consultation", "Treatment", "Therapy", "Herbal therapy", "Pharmacy", "Other"];
 /** Herbal therapy lines (medicines) are listed in their own section of the invoice form, apart from treatments. */
 const isHerbal = (category: string) => category === "Herbal therapy" || category === "Pharmacy";
@@ -43,6 +45,19 @@ function invoiceUnit(stockUnit: string | null | undefined, fallback: string) {
   if (/^(g|gr|gm|gram|grams|grama)$/.test(u)) return "gr";
   if (/^(ml|millilitre|milliliter|millilitres|milliliters)$/.test(u)) return "ml";
   return "kom";
+}
+/** The note on a medicine line whose quantity is not in the unit the pharmacy prices it by. */
+function checkNote(m: Billable["medicines"][number]) {
+  if (!m.check) return undefined;
+  const from = `${m.dispensed ? "Handed over" : "Prescribed"} in ${invoiceUnit(m.unit, "kom")}${m.dose && !m.dispensed ? ` (dose ${m.dose})` : ""}`;
+  return m.check.unit?.trim()
+    ? `Check the quantity and price. ${from}, but the pharmacy price is ${money(m.check.rate)} per ${m.check.unit.trim()}.`
+    : `Check the quantity and price. ${from}, but the pharmacy price of ${money(m.check.rate)} has no unit in Pharmacy stock.`;
+}
+/** The ending of the "filled in" messages when some lines need a price. */
+function priceHint(rows: Row[]) {
+  const n = rows.filter(r => !r.unitPrice).length;
+  return n ? ` ${n} ha${n === 1 ? "s" : "ve"} no price: enter ${n === 1 ? "it" : "them"}.` : "";
 }
 const TONE = { OPEN: "amber", PAID: "green", VOID: "gray" } as const;
 const METHODS: [PayMethod, string][] = [["CASH", "Cash"], ["CARD", "Card"], ["BANK", "Bank transfer"], ["OTHER", "Other"]];
@@ -255,7 +270,7 @@ function Billing() {
 
   function setDescription(i: number, description: string) {
     const hit = known.get(description.trim().toLowerCase());
-    update(i, hit ? { ...hit, quantity: lines[i].quantity } : { description });
+    update(i, hit ? { ...hit, quantity: lines[i].quantity, check: undefined } : { description });
   }
 
   function quickAdd(key: string) {
@@ -267,7 +282,7 @@ function Billing() {
   // Pulls in what the prescriptions written since the last invoice ask for: herbal therapy (each medicine for its
   // course, or what was dispensed) and treatments (the sessions prescribed), plus sessions and retreats given.
   const linesOf = (b: Billable) => [
-    ...b.medicines.map(x => lineFor(x, "medicine", Number(x.quantity))),
+    ...b.medicines.map((x): Row => { const check = checkNote(x); return { ...lineFor(x, "medicine", Number(x.quantity)), ...(check ? { check } : {}) }; }),
     ...b.sessions.map(x => lineFor(x, "treatment", Number(x.quantity))),
   ];
   async function addFromVisit() {
@@ -280,8 +295,7 @@ function Billing() {
       const added = found.filter(l => !there.has(l.description.trim().toLowerCase()));
       if (!added.length) return toast("Everything from this visit is already on the invoice");
       setRows(rs => [...rs, ...added]);
-      const unpriced = added.filter(l => !l.unitPrice).length;
-      toast(`Added ${added.length} item${added.length === 1 ? "" : "s"}` + (unpriced ? `. ${unpriced} ha${unpriced === 1 ? "s" : "ve"} no rate set: enter the price` : ""));
+      toast(`Added ${added.length} item${added.length === 1 ? "" : "s"}.${priceHint(added)}`);
     } catch (e) {
       toast(errMsg(e));
     }
@@ -300,7 +314,7 @@ function Billing() {
       if (gone || JSON.stringify(added) === JSON.stringify(before)) return;
       autoFilled.current = added;
       setRows(rs => (!rs.length || rs === before ? added : rs));
-      if (added.length) toast(`Filled in from the prescription: ${added.length} item${added.length === 1 ? "" : "s"}. Check them before creating the invoice.`);
+      if (added.length) toast(`Filled in from the prescription: ${added.length} item${added.length === 1 ? "" : "s"}. Check them before creating the invoice.${priceHint(added)}`);
     }).catch(() => {});
     return () => { gone = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when the page is opened, not on every edit
@@ -402,13 +416,14 @@ function Billing() {
               </Select>
               <Input aria-label="Unit" list="billing-units" value={r.unit} onChange={e => update(i, { unit: e.target.value })} />
               <Input type="number" min={0} step="0.5" aria-label="Quantity" value={r.quantity} onChange={e => update(i, { quantity: Number(e.target.value) })} />
-              <Input type="number" min={0} step="0.01" aria-label="Price excluding VAT" value={r.unitPrice} onChange={e => update(i, { unitPrice: Number(e.target.value) })} />
+              <Input type="number" min={0} step="0.01" aria-label="Price excluding VAT" value={r.unitPrice} onChange={e => update(i, { unitPrice: Number(e.target.value), check: undefined })} />
               <Input type="number" min={0} max={100} step="1" aria-label="Discount %" value={r.discountPct} onChange={e => update(i, { discountPct: Number(e.target.value) })} />
               <Select aria-label="VAT rate" value={r.vat} onChange={e => update(i, { vat: e.target.value as Vat })}>
                 {VATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </Select>
               <span className="self-center text-right text-sm font-semibold">{money(priced(r).total)}</span>
               {i < rows.length ? <Button variant="danger" onClick={() => setRows(rs => rs.filter((_, j) => j !== i))}>Remove</Button> : <span />}
+              {r.check && <p className="col-span-full m-0 rounded-lg bg-warn-soft px-3 py-1.5 text-xs font-medium text-warn">{r.check}</p>}
             </div>
               ); })}
             </div>
