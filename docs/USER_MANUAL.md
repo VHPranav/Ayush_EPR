@@ -172,7 +172,14 @@ and how many were seen today. The same steps are available from an appointment i
 its column in blue ("Appointment · consultation"); click one to open the patient's appointments. The calendar cards, the
 appointment details and the dashboard's upcoming appointments also show the room.
 
-**Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it. On screen every
+**Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it. When the patient
+has a prescription not billed yet, opening Billing fills the new invoice in from it (and **Add from this visit** adds
+it again): **Herbal therapy** first, each medicine for its whole course (dose × times a day × days, e.g. 30 ml 4 times a
+day for 14 days = 1680 ml) in the dose's unit (ml, gr, or kom for capsules and tablets) at the pharmacy selling price,
+or for what the pharmacy handed over once it is dispensed; then **Treatments and other items**: each prescribed
+treatment for the sessions prescribed (once daily for 3 days = 3), therapy sessions given without a prescription and
+retreats at their price. A medicine of an earlier prescription dispensed after the last invoice is added for what was
+handed over, unless an invoice after that prescription already has it. Check the lines before **Create invoice**. On screen every
 label is in English with the Montenegrin fiscal term next to it in grey (for example **Price excl. VAT** · Cijena bez
 PDV, **Total incl. VAT** · Ukupno sa PDV-om), so it matches the printed invoice, which stays in Montenegrin. With a patient
 open, Billing shows only that patient: **New invoice** first, then their invoices, deposit and refunds. The list of
@@ -456,8 +463,9 @@ Open the patient → More → **Red flags & privacy**.
 - **Stock and prescriptions use the list.** In **Pharmacy → Stock → Add stock**, **From the medicine list** fills the
   name, formulation, strength and unit and links the batch to the medicine; its ingredients show under the medicine
   in the stock list. On the **Prescription** page the medicine name suggestions come from the list (then from stock);
-  for a listed medicine the row shows its formulation, strength and ingredients, and choosing a name with only one
-  formulation sets it.
+  for a listed medicine the row shows its formulation, strength and ingredients. The suggestions are those listed
+  under the row's form (plus names with no form); picking one keeps the form the doctor chose, and a name listed under
+  another form is marked "listed as …". Changing the form sets its usual dose unit (elixir ml, powder gr).
 - **Dispensing**: only prescriptions with at least one medicine wait here. Each card shows **Waiting N days** from 3 days
   (red from 7). When another waiting prescription for the same patient was written within 2 hours, a yellow **Possible
   duplicate** box names it (number, minutes apart, prescriber): check with the prescriber before dispensing more than one.

@@ -257,9 +257,14 @@ export interface TreatmentMaster {
   offered_here?: boolean;
 }
 /** One pick-list entry for invoices: a treatment/consultation or a medicine, at its fixed rate. */
-export interface CatalogItem { name: string; category?: string | null; rate: number | string | null }
+export interface CatalogItem { name: string; category?: string | null; rate: number | string | null; /** Medicines: the pharmacy stock unit (g, ml, capsules…). */ unit?: string | null }
 export interface BillingCatalog { treatments: CatalogItem[]; medicines: CatalogItem[] }
-export interface Billable { since: string | null; medicines: (CatalogItem & { quantity: number | string })[]; sessions: (CatalogItem & { quantity: number | string })[] }
+/** What the next invoice is filled in from: the prescriptions written since the last invoice (see GET /billable). */
+export interface Billable {
+  since: string | null;
+  medicines: (CatalogItem & { quantity: number | string; form?: string | null; dose?: string | null; duration?: string | null; prescription_no?: string; dispensed?: boolean })[];
+  sessions: (CatalogItem & { quantity: number | string; prescription_no?: string; frequency?: string | null; duration?: string | null })[];
+}
 export interface FollowUp { provider_user?: string | null; provider_name?: string | null; room_name?: string | null; appointment_id?: string; patient_id?: string; appointment_at: string; name: string; uhid: string; type: string | null; reason: string | null }
 export interface InvoiceRow { id: string; invoice_number: string; account_date: string; status: string; total: number | string; payer_type: string | null; patient_id: string; name: string; uhid: string; fiscal_number?: string | null; buyer_name?: string | null; paid_net?: number | string }
 export type PayMethod = "CASH" | "CARD" | "BANK" | "OTHER";

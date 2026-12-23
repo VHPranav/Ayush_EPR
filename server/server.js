@@ -21,7 +21,7 @@ import { registerPrescriptionSettings } from './prescription-settings.js';
 import { registerShipping } from './shipping.js';
 import { registerPatientImport } from './patient-import.js';
 import { registerTherapyRooms, checkBooking, checkAppointmentRoom, isUuid, syncSessionPain } from './therapy-rooms.js';
-import { registerProgrammes } from './programmes.js';
+import { registerProgrammes, prescribedSessions } from './programmes.js';
 import { registerLocations, ensureSessionLocation, userLocations } from './locations.js';
 import { registerFinance, accountMoney, recordReceipt, METHODS } from './finance.js';
 const round2 = n => Math.round(n * 100) / 100;
@@ -1863,41 +1863,89 @@ app.post('/api/patients/:id/discharge', auth, requirePerm('discharge.write'), pa
 }));
 
 // Price list for the invoice pick-lists: treatments (consultations included) at their fixed rate, and medicines at their
-// selling price (one entry per medicine; the newest priced batch wins). Read-only, for whoever writes invoices.
+// selling price and stock unit (one entry per medicine; the newest priced batch wins). Read-only, for whoever writes invoices.
 app.get('/api/billing/catalog', auth, requirePerm('billing.write'), async (req, res) => {
   const t = await pool.query(
     `SELECT tm.name, tm.category, COALESCE(tlp.rate, tm.rate) AS rate FROM treatment_master tm
        LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$1
       WHERE tm.active AND NOT EXISTS (SELECT 1 FROM treatment_location_unavailable tu WHERE tu.treatment_id=tm.treatment_id AND tu.location_id=$1) ORDER BY tm.name`, [req.auth.location_id]);
   const m = await pool.query(
-    `SELECT DISTINCT ON (lower(medicine_name)) medicine_name AS name, sale_price AS rate FROM pharmacy_stock
+    `SELECT DISTINCT ON (lower(medicine_name)) medicine_name AS name, sale_price AS rate, unit FROM pharmacy_stock
      WHERE active AND location_id=$1 ORDER BY lower(medicine_name), (sale_price IS NULL), updated_at DESC`, [req.auth.location_id]);
   res.json({ treatments: t.rows, medicines: m.rows });
 });
 
 // What this patient received since their last invoice, so it can be added to a new invoice in one step:
 // medicines handed over at the pharmacy and completed therapy sessions, each with its current rate.
+// What a prescription line asks the patient to take in all (dose × times a day × days), as the Dispensing page
+// suggests it; null when it cannot be told (custom timing, no duration, a dose that is not a number).
+const DOSES_A_DAY = { '4X': 4, '3X': 3, '2X': 2, '1X_AM': 1, NIGHT: 1 };
+function courseQuantity(dose, timing, duration) {
+  const perDay = DOSES_A_DAY[timing ?? ''];
+  const d = /^(\d+) (day|days|month|months)$/.exec((duration ?? '').trim());
+  const amount = Number((/^\s*([\d.,]+)/.exec(dose ?? '')?.[1] ?? '').replace(',', '.'));
+  if (!perDay || !d || !Number.isFinite(amount) || amount <= 0) return null;
+  return Math.round(amount * perDay * Number(d[1]) * (d[2].startsWith('month') ? 30 : 1) * 100) / 100;
+}
+/** The invoice unit of a prescription line: the dose's own unit for millilitres and grams, else pieces. */
+function doseUnit(dose) {
+  const u = (/^\s*[\d.,/½]+\s*(.*)$/.exec(dose ?? '')?.[1] ?? '').trim().toLowerCase();
+  if (/^(ml|millilitres?|milliliters?)$/.test(u)) return 'ml';
+  if (/^(g|gr|gm|grams?|grama)$/.test(u)) return 'gr';
+  return 'kom';
+}
+
+// GET /api/patients/:id/billable: what to put on the next invoice, from the prescriptions written since the last
+// invoice. Herbal therapy: each prescribed medicine for its whole course (or what the pharmacy handed over, once
+// dispensed), in the dose's unit, at the pharmacy selling price. Treatments: each prescribed treatment for the
+// sessions prescribed, therapy sessions given without a prescription, and retreats at their package price.
 app.get('/api/patients/:id/billable', auth, requirePerm('billing.write'), async (req, res) => {
   const last = await pool.query(`SELECT max(created_at) AS at FROM billing_accounts WHERE patient_id=$1 AND status<>'VOID'`, [req.params.id]);
   const since = last.rows[0].at ?? new Date(0);
+  const rx = [req.params.id, since, req.auth.location_id];
   const meds = await pool.query(
-    `SELECT pm.medicine_name AS name, sum(di.quantity) AS quantity,
+    `SELECT pm.medicine_name AS name, pm.form, pm.dose, pm.timing, pm.duration, r.prescription_no,
+            (SELECT sum(di.quantity) FROM dispensing_items di WHERE di.prescription_medicine_id=pm.row_id) AS dispensed,
+            r.prescribed_at<=$2 AS earlier,
+            (SELECT sum(di.quantity) FROM dispensing_items di WHERE di.prescription_medicine_id=pm.row_id AND di.created_at>$2) AS dispensed_since,
             (SELECT s2.sale_price FROM pharmacy_stock s2 WHERE lower(s2.medicine_name)=lower(pm.medicine_name) AND s2.sale_price IS NOT NULL ORDER BY (s2.location_id=$3) DESC, s2.updated_at DESC LIMIT 1) AS rate
-     FROM dispensing_items di JOIN prescriptions r ON r.prescription_id=di.prescription_id
-     JOIN prescription_medicines pm ON pm.row_id=di.prescription_medicine_id
-     WHERE r.patient_id=$1 AND di.created_at>$2 GROUP BY pm.medicine_name ORDER BY pm.medicine_name`, [req.params.id, since, req.auth.location_id]);
-  const sessions = await pool.query(
-    `SELECT COALESCE(pt.treatment_name, 'Therapy session') AS name, count(*) AS quantity, tm.category, COALESCE(tlp.rate, tm.rate) AS rate
-     FROM treatment_sessions ts LEFT JOIN prescription_treatments pt ON pt.row_id=ts.prescription_treatment_id
-     LEFT JOIN treatment_master tm ON lower(tm.name)=lower(pt.treatment_name) AND tm.active
-     LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$3
-     WHERE ts.patient_id=$1 AND ts.created_at>$2 AND upper(COALESCE(ts.status,'COMPLETED'))='COMPLETED' AND ts.enrolment_id IS NULL
-     GROUP BY 1, tm.category, COALESCE(tlp.rate, tm.rate)
+       FROM prescription_medicines pm JOIN prescriptions r ON r.prescription_id=pm.prescription_id
+      WHERE r.patient_id=$1 AND r.status<>'CANCELLED'
+        AND (r.prescribed_at>$2
+             -- An earlier prescription handed over since the last invoice, when no invoice after it billed it yet.
+             OR (EXISTS (SELECT 1 FROM dispensing_items di WHERE di.prescription_medicine_id=pm.row_id AND di.created_at>$2)
+                 AND NOT EXISTS (SELECT 1 FROM billing_items bi JOIN billing_accounts ba ON ba.id=bi.account_id
+                                  WHERE ba.patient_id=$1 AND ba.status<>'VOID' AND ba.created_at>r.prescribed_at AND lower(bi.description)=lower(pm.medicine_name))))
+      ORDER BY r.prescribed_at, pm.sort_order`, rx);
+  const treatments = await pool.query(
+    `SELECT pt.treatment_name AS name, pt.frequency, pt.duration, r.prescription_no, tm.category, COALESCE(tlp.rate, tm.rate) AS rate,
+            (SELECT count(*) FROM treatment_sessions ts WHERE ts.prescription_treatment_id=pt.row_id AND upper(ts.status)<>'CANCELLED')::int AS booked
+       FROM prescription_treatments pt JOIN prescriptions r ON r.prescription_id=pt.prescription_id
+       LEFT JOIN treatment_master tm ON lower(tm.name)=lower(pt.treatment_name) AND tm.active
+       LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$3
+      WHERE r.patient_id=$1 AND r.prescribed_at>$2 AND r.status<>'CANCELLED' ORDER BY r.prescribed_at, pt.sort_order`, rx);
+  const other = await pool.query(
+    `SELECT 'Therapy session' AS name, count(*) AS quantity, NULL AS category, NULL::numeric AS rate
+       FROM treatment_sessions ts WHERE ts.patient_id=$1 AND ts.created_at>$2 AND upper(COALESCE(ts.status,'COMPLETED'))='COMPLETED'
+        AND ts.enrolment_id IS NULL AND ts.prescription_treatment_id IS NULL HAVING count(*) > 0
      UNION ALL
      -- A retreat or programme is billed once at its price (its sessions are not billed one by one).
-     SELECT e.name, 1, 'Retreat / programme', e.price FROM patient_programmes e WHERE e.patient_id=$1 AND e.created_at>$2 AND e.status<>'CANCELLED'
-     ORDER BY 1`, [req.params.id, since, req.auth.location_id]);
-  res.json({ since: last.rows[0].at, medicines: meds.rows, sessions: sessions.rows });
+     SELECT e.name, 1, 'Retreat / programme', e.price FROM patient_programmes e WHERE e.patient_id=$1 AND e.created_at>$2 AND e.status<>'CANCELLED'`, rx.slice(0, 2));
+  res.json({
+    since: last.rows[0].at,
+    medicines: meds.rows.map(m => ({
+      name: m.name, form: m.form, dose: m.dose, duration: m.duration, prescription_no: m.prescription_no, rate: m.rate, unit: doseUnit(m.dose),
+      dispensed: Number(m.dispensed ?? 0) > 0,
+      quantity: m.earlier ? Number(m.dispensed_since) : Number(m.dispensed ?? 0) > 0 ? Number(m.dispensed) : courseQuantity(m.dose, m.timing, m.duration) ?? 1,
+    })),
+    sessions: [
+      ...treatments.rows.map(t => ({
+        name: t.name, category: t.category, rate: t.rate, prescription_no: t.prescription_no, frequency: t.frequency, duration: t.duration,
+        quantity: prescribedSessions(t.frequency, t.duration) ?? (t.booked || 1),
+      })),
+      ...other.rows,
+    ],
+  });
 });
 
 // GET /api/patients/:id/visit-today?from=&to= (the browser's day): where today's visit stands, for the visit bar on

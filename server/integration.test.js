@@ -448,6 +448,19 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal(line.expiry_date, '2099-12-31');
       assert.ok(line.dispensed_by_name);
       assert.ok(!history.body.waiting.some(w => w.prescription_id === rx.body.prescription_id));
+      // Billing is filled in from the prescriptions: a dispensed medicine for what was handed over, in the dose's
+      // unit (grams here, not pieces); a prescribed treatment for its sessions (once daily × 3 days).
+      const billable = (await call('GET', `/api/patients/${rx.body.patient_id}/billable`)).body;
+      const billed = billable.medicines.find(m => m.name === 'Test medicine');
+      assert.equal(Number(billed?.quantity), 2.5, JSON.stringify(billable));
+      assert.equal(billed.unit, 'gr');
+      assert.equal(billable.sessions.find(x => x.name === 'Test therapy')?.quantity, 3, JSON.stringify(billable.sessions));
+      // Not dispensed yet: the whole course (30 ml × 4 a day × 14 days), in ml.
+      const course = await call('POST', `/api/patients/${rx.body.patient_id}/prescriptions`, { medicines: [{ name: 'Course elixir', form: 'ELIXIR', dose: '30 ml', frequency: '4 times a day', timing: '4X', duration: '14 days' }] });
+      assert.equal(course.status, 201, JSON.stringify(course.body));
+      const elixir = (await call('GET', `/api/patients/${rx.body.patient_id}/billable`)).body.medicines.find(m => m.name === 'Course elixir');
+      assert.deepEqual([elixir?.quantity, elixir?.unit, elixir?.dispensed], [1680, 'ml', false]);
+      assert.equal((await call('GET', '/api/billing/catalog')).body.medicines.find(m => m.name === 'Test medicine')?.unit, 'g');
     });
     await t.test('dispensing accepts a batch whose formulation is written as its label (Herbal powder for POWDER)', async () => {
       const p = await call('POST', `/api/patients/${a}/prescriptions`, { medicines: [{ name: 'Label form medicine', form: 'POWDER', dose: '3 g', frequency: 'Once daily' }] });

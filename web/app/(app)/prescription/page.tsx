@@ -30,6 +30,8 @@ interface TrRow { key: number; treatmentId: string; frequency: string; duration:
 interface MedRow { key: number; form: string; name: string; amount: string; unit: string; timing: string; customTiming: string; mix: string; instructions: string; duration: string }
 
 let keySeq = 0;
+/** The dose unit a new or re-formed therapy row starts with. */
+const unitFor = (form: string) => (form === "ELIXIR" ? "ml" : form === "POWDER" ? "gr" : form.includes("CAPSULE") ? "capsule" : form === "TABLET" ? "tablet" : form === "OIL" ? "drop" : "ml");
 
 export default function PrescriptionPage() {
   const { can } = useAuth();
@@ -55,6 +57,13 @@ function Prescription() {
   // The medicine list first, then names only found in stock.
   const { data: medicineList } = useFetch<Medicine[]>(canWrite ? "/api/medicines" : null);
   const stockNames = [...new Set([...(medicineList ?? []).map(m => m.name), ...(stockData ?? []).map(s => s.medicine_name)])];
+  /** The formulas offered for a form: those listed under it, then names with no form in the list (stock-only ones). */
+  const namesFor = (form: string) => {
+    if (form === "OTHER") return stockNames;
+    const formOfName = new Map<string, Set<string>>();
+    (medicineList ?? []).forEach(m => { if (m.form) formOfName.set(m.name.trim().toLowerCase(), (formOfName.get(m.name.trim().toLowerCase()) ?? new Set()).add(m.form)); });
+    return stockNames.filter(n => { const f = formOfName.get(n.trim().toLowerCase()); return !f || f.has(form); });
+  };
   /** The medicine list entry with this name (the one with the chosen formulation when there are several). */
   const listed = (name: string, form?: string) => {
     const same = (medicineList ?? []).filter(m => m.name.trim().toLowerCase() === name.trim().toLowerCase());
@@ -85,14 +94,13 @@ function Prescription() {
     setTreatments(r => [...r, { key: ++keySeq, treatmentId: master[0].treatment_id, frequency: "", duration: "" }]);
   };
   // Dose and timing start empty on purpose: a prescription must never carry a value the doctor did not pick.
-  const addMedicine = (form = "ELIXIR") => setMedicines(r => [...r, { key: ++keySeq, form, name: "", amount: "", unit: form === "ELIXIR" ? "ml" : form === "POWDER" ? "gr" : form.includes("CAPSULE") ? "capsule" : form === "TABLET" ? "tablet" : form === "OIL" ? "drop" : "ml", timing: "", customTiming: "", mix: "", instructions: "", duration: "" }]);
+  const addMedicine = (form = "ELIXIR") => setMedicines(r => [...r, { key: ++keySeq, form, name: "", amount: "", unit: unitFor(form), timing: "", customTiming: "", mix: "", instructions: "", duration: "" }]);
   const patchT = (key: number, p: Partial<TrRow>) => setTreatments(r => r.map(x => (x.key === key ? { ...x, ...p } : x)));
   const patchM = (key: number, p: Partial<MedRow>) => setMedicines(r => r.map(x => (x.key === key ? { ...x, ...p } : x)));
-  // Picking a name from the medicine list also takes its formulation when it has only one.
-  const setMedName = (key: number, name: string) => {
-    const same = (medicineList ?? []).filter(m => m.name.trim().toLowerCase() === name.trim().toLowerCase() && m.form);
-    patchM(key, { name, ...(same.length === 1 ? { form: same[0].form! } : {}) });
-  };
+  // The form the doctor chose stays as chosen when a formula is picked; a formula listed under another form is
+  // flagged under the row ("listed as …"). Changing the form sets its usual dose unit.
+  const setMedName = (key: number, name: string) => patchM(key, { name });
+  const setMedForm = (key: number, form: string) => patchM(key, { form, unit: unitFor(form) });
 
   const toLine = (m: MedRow) => ({
     name: m.name.trim(), form: m.form, dose: doseValue(m.amount, m.unit),
@@ -170,10 +178,10 @@ function Prescription() {
               <div key={m.key} className="rounded-xl bg-subtle p-4">
                 {/* Form and formula on the first row, so the formula box is wide; dose and timing below. */}
                 <div className="grid grid-cols-1 gap-2.5 md:grid-cols-[190px_1fr_auto]">
-                  <Select aria-label="Form" className={BOX} value={m.form} onChange={e => patchM(m.key, { form: e.target.value })}>
+                  <Select aria-label="Form" className={BOX} value={m.form} onChange={e => setMedForm(m.key, e.target.value)}>
                     {FORMS.map(x => <option key={x.key} value={x.key}>{x.short}</option>)}
                   </Select>
-                  <Input className={BOX} placeholder="Formula / name, e.g. 3(1) + 14(1) + 15(3)" aria-label="Formula or name" list="stock-medicines" value={m.name} onChange={e => setMedName(m.key, e.target.value)} />
+                  <Input className={BOX} placeholder="Formula / name, e.g. 3(1) + 14(1) + 15(3)" aria-label="Formula or name" list={`stock-medicines-${m.form}`} value={m.name} onChange={e => setMedName(m.key, e.target.value)} />
                   <Button variant="danger" className="h-12" onClick={() => setMedicines(r => r.filter(x => x.key !== m.key))}>Delete</Button>
                 </div>
                 <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-[150px_130px_1fr]">
@@ -206,7 +214,7 @@ function Prescription() {
             );
           })}
         </div>
-        <datalist id="stock-medicines">{stockNames.map(n => <option key={n} value={n} />)}</datalist>
+        {FORMS.map(f => <datalist key={f.key} id={`stock-medicines-${f.key}`}>{namesFor(f.key).map(n => <option key={n} value={n} />)}</datalist>)}
         <div className="mt-3 flex flex-wrap gap-2">
           {FORMS.filter(x => x.key !== "OTHER").map(x => <Button key={x.key} onClick={() => addMedicine(x.key)}>+ {x.short}</Button>)}
           <Button onClick={() => addMedicine("OTHER")}>+ Other</Button>

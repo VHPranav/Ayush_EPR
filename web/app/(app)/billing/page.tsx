@@ -2,7 +2,7 @@
 // Billing in the clinic's Montenegrin invoice layout. The EPR issues a numbered pre-invoice ("Predračun", PR n/year):
 // it is not registered for fiscalization, so the fiscal invoice is made in the clinic's fiscal software and its
 // number and IKOF / JIKR codes are recorded back on the EPR invoice ("Fiscal codes").
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
@@ -31,8 +31,19 @@ const REFUND_FIRST = "Void… (refund the payment first)";
 const NO_FISCAL = "No fiscal invoice yet. Once it is issued at the fiscal printer, add its codes with Fiscal codes in the ⋯ menu.";
 
 interface Row { description: string; category: string; unit: string; quantity: number; unitPrice: number; discountPct: number; vat: Vat }
-const BASE_CATEGORIES = ["Consultation", "Treatment", "Therapy", "Pharmacy", "Other"];
+const BASE_CATEGORIES = ["Consultation", "Treatment", "Therapy", "Herbal therapy", "Pharmacy", "Other"];
+/** Herbal therapy lines (medicines) are listed in their own section of the invoice form, apart from treatments. */
+const isHerbal = (category: string) => category === "Herbal therapy" || category === "Pharmacy";
 const UNITS = ["kom", "Sat", "usluga", "pak", "ml", "gr"];
+/** The invoice unit for a pharmacy stock unit: grams and millilitres as such, anything counted (capsules, tablets,
+ *  bottles…) as pieces (kom). The quantity and the selling price are both per stock unit, so they stay matched. */
+function invoiceUnit(stockUnit: string | null | undefined, fallback: string) {
+  const u = (stockUnit ?? "").trim().toLowerCase();
+  if (!u) return fallback;
+  if (/^(g|gr|gm|gram|grams|grama)$/.test(u)) return "gr";
+  if (/^(ml|millilitre|milliliter|millilitres|milliliters)$/.test(u)) return "ml";
+  return "kom";
+}
 const TONE = { OPEN: "amber", PAID: "green", VOID: "gray" } as const;
 const METHODS: [PayMethod, string][] = [["CASH", "Cash"], ["CARD", "Card"], ["BANK", "Bank transfer"], ["OTHER", "Other"]];
 const METHOD_LABEL = { ...Object.fromEntries(METHODS), DEPOSIT: "From deposit" } as Record<PayMethod | "DEPOSIT", string>;
@@ -194,7 +205,8 @@ function Billing() {
   const defaults = { unit: settings?.defaultUnit ?? "kom", vat: vatOf(settings?.defaultVat) };
   const newRow = (): Row => ({ description: "", category: "Treatment", unit: defaults.unit, quantity: 1, unitPrice: 0, discountPct: 0, vat: defaults.vat });
   const lineFor = (item: CatalogItem, kind: "treatment" | "medicine", quantity = 1): Row => ({
-    ...newRow(), description: item.name, category: kind === "medicine" ? "Pharmacy" : item.category || "Treatment", quantity, unitPrice: Number(item.rate ?? 0),
+    ...newRow(), description: item.name, category: kind === "medicine" ? "Herbal therapy" : item.category || "Treatment", quantity, unitPrice: Number(item.rate ?? 0),
+    unit: kind === "medicine" ? invoiceUnit(item.unit, defaults.unit) : defaults.unit,
   });
 
   const [rows, setRows] = useState<Row[]>([]);
@@ -222,6 +234,13 @@ function Billing() {
   const lines = [...rows, newRow()];
   const update = (i: number, patch: Partial<Row>) =>
     setRows(rs => (i >= rs.length ? [...rs, { ...newRow(), ...patch }] : rs.map((r, j) => (j === i ? { ...r, ...patch } : r))));
+  // The form lists herbal therapy first, then treatments and everything else, then the empty line for a new item.
+  const idx = rows.map((_, i) => i);
+  const sections = [
+    { title: "Herbal therapy", rows: idx.filter(i => isHerbal(rows[i].category)) },
+    { title: rows.some(r => isHerbal(r.category)) ? "Treatments and other items" : "", rows: idx.filter(i => !isHerbal(rows[i].category)) },
+    { title: "", rows: [rows.length] },
+  ];
   const filled = rows.filter(r => r.description.trim() || r.unitPrice > 0);
   const all = pricedAll(filled, { type: wholeType, value: Number(wholeValue) || 0 });
   const sums = all.lines.reduce((s, p) => ({ gross: s.gross + p.gross, discount: s.discount + p.discount, vat: s.vat + p.vat, total: s.total + p.total }), { gross: 0, discount: 0, vat: 0, total: 0 });
@@ -245,16 +264,17 @@ function Billing() {
     if (item) setRows(rs => [...rs, lineFor(item, kind as "treatment" | "medicine")]);
   }
 
-  // Pulls in what the patient received since their last invoice: dispensed medicines and completed therapy sessions.
+  // Pulls in what the prescriptions written since the last invoice ask for: herbal therapy (each medicine for its
+  // course, or what was dispensed) and treatments (the sessions prescribed), plus sessions and retreats given.
+  const linesOf = (b: Billable) => [
+    ...b.medicines.map(x => lineFor(x, "medicine", Number(x.quantity))),
+    ...b.sessions.map(x => lineFor(x, "treatment", Number(x.quantity))),
+  ];
   async function addFromVisit() {
     if (!patient) return;
     try {
-      const b = await api<Billable>(`/api/patients/${patient.patient_id}/billable`);
-      const added = [
-        ...b.sessions.map(x => lineFor(x, "treatment", Number(x.quantity))),
-        ...b.medicines.map(x => lineFor(x, "medicine", Number(x.quantity))),
-      ];
-      if (!added.length) return toast(b.since ? "Nothing new to bill since the last invoice" : "No dispensed medicines or therapy sessions to bill yet");
+      const added = linesOf(await api<Billable>(`/api/patients/${patient.patient_id}/billable`));
+      if (!added.length) return toast("Nothing prescribed or given since the last invoice");
       setRows(rs => [...rs, ...added]);
       const unpriced = added.filter(l => !l.unitPrice).length;
       toast(`Added ${added.length} item${added.length === 1 ? "" : "s"}` + (unpriced ? `. ${unpriced} ha${unpriced === 1 ? "s" : "ve"} no rate set: enter the price` : ""));
@@ -262,6 +282,22 @@ function Billing() {
       toast(errMsg(e));
     }
   }
+  // Opening Billing for a patient with a prescription not billed yet fills the new invoice in from it, once.
+  const autoFilled = useRef<string | null>(null);
+  useEffect(() => {
+    const id = patient?.patient_id;
+    if (!id || !can("billing.write") || autoFilled.current === id) return;
+    autoFilled.current = id;
+    let gone = false;
+    api<Billable>(`/api/patients/${id}/billable`).then(b => {
+      const added = linesOf(b);
+      if (gone || !added.length) return;
+      setRows(rs => (rs.length ? rs : added));
+      toast(`Filled in from the prescription: ${added.length} item${added.length === 1 ? "" : "s"}. Check them before creating the invoice.`);
+    }).catch(() => {});
+    return () => { gone = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per patient
+  }, [patient?.patient_id]);
 
   async function save() {
     if (!filled.length) return;
@@ -348,7 +384,10 @@ function Billing() {
           <div className="mb-2 hidden gap-2 text-xs font-medium text-ink-2 xl:grid xl:grid-cols-[2.4fr_1.1fr_0.8fr_0.8fr_1fr_0.8fr_1.3fr_1fr_auto]">
             <span><Bi en="Description" me="Naziv" /></span><span>Category</span><span><Bi en="Unit" me="JM" /></span><span><Bi en="Qty" me="Kol." /></span><span><Bi en="Price excl. VAT" me="Cijena bez PDV" /></span><span><Bi en="Discount %" me="Popust" /></span><span><Bi en="VAT" me="PDV" /></span><span className="text-right"><Bi en="Line total" me="Vrijednost" /></span><span />
           </div>
-          {lines.map((r, i) => (
+          {sections.map((sec, k) => sec.rows.length > 0 && (
+            <div key={k}>
+              {sec.title && <h3 className="mb-2 mt-4 text-sm font-semibold text-ink-2">{sec.title}</h3>}
+              {sec.rows.map(i => { const r = lines[i]; return (
             <div key={i} className="mb-2 grid grid-cols-2 gap-2 rounded-xl bg-subtle p-2 md:grid-cols-4 xl:grid-cols-[2.4fr_1.1fr_0.8fr_0.8fr_1fr_0.8fr_1.3fr_1fr_auto] xl:items-center xl:bg-transparent xl:p-0">
               <Input className="col-span-2 md:col-span-4 xl:col-span-1" placeholder="Pick or type an item" aria-label="Description" list="billing-items" value={r.description} onChange={e => setDescription(i, e.target.value)} />
               <Select aria-label="Category" value={r.category} onChange={e => update(i, { category: e.target.value })}>
@@ -363,6 +402,8 @@ function Billing() {
               </Select>
               <span className="self-center text-right text-sm font-semibold">{money(priced(r).total)}</span>
               {i < rows.length ? <Button variant="danger" onClick={() => setRows(rs => rs.filter((_, j) => j !== i))}>Remove</Button> : <span />}
+            </div>
+              ); })}
             </div>
           ))}
 
