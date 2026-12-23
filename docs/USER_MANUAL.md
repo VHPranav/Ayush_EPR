@@ -173,8 +173,8 @@ its column in blue ("Appointment · consultation"); click one to open the patien
 appointment details and the dashboard's upcoming appointments also show the room.
 
 **Billing** (open patient): add treatments, medicines and programmes to an invoice, then issue it. When the patient
-has a prescription not billed yet, opening Billing fills the new invoice in from it (and **Add from this visit** adds
-it again): **Herbal therapy** first, each medicine for its whole course (dose × times a day × days, e.g. 30 ml 4 times a
+has a prescription not billed yet, opening Billing fills the new invoice in from it (**Add from this visit** adds
+only what is not on the form yet): **Herbal therapy** first, each medicine for its whole course (dose × times a day × days, e.g. 30 ml 4 times a
 day for 14 days = 1680 ml) in the dose's unit (ml, gr, or kom for capsules and tablets) at the pharmacy selling price,
 or for what the pharmacy handed over once it is dispensed; then **Treatments and other items**: each prescribed
 treatment for the sessions prescribed (once daily for 3 days = 3), therapy sessions given without a prescription and

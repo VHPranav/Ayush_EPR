@@ -103,7 +103,7 @@ function BillingView() {
     return (
       <>
         <PageHead title="Billing" subtitle={`Invoices, payments and deposits for ${patient.name}.`} />
-        <Billing />
+        <Billing key={patient.patient_id} />
         <p className="m-0 mt-2 text-sm text-muted">Looking for another patient&apos;s invoice? <Link href={ALL_INVOICES} className="font-semibold text-brand hover:underline">All invoices in the clinic</Link></p>
       </>
     );
@@ -273,8 +273,12 @@ function Billing() {
   async function addFromVisit() {
     if (!patient) return;
     try {
-      const added = linesOf(await api<Billable>(`/api/patients/${patient.patient_id}/billable`));
-      if (!added.length) return toast("Nothing prescribed or given since the last invoice");
+      const found = linesOf(await api<Billable>(`/api/patients/${patient.patient_id}/billable`));
+      if (!found.length) return toast("Nothing prescribed or given since the last invoice");
+      // What is already on the form (it fills itself in when opened) is not added a second time.
+      const there = new Set(rows.map(r => r.description.trim().toLowerCase()));
+      const added = found.filter(l => !there.has(l.description.trim().toLowerCase()));
+      if (!added.length) return toast("Everything from this visit is already on the invoice");
       setRows(rs => [...rs, ...added]);
       const unpriced = added.filter(l => !l.unitPrice).length;
       toast(`Added ${added.length} item${added.length === 1 ? "" : "s"}` + (unpriced ? `. ${unpriced} ha${unpriced === 1 ? "s" : "ve"} no rate set: enter the price` : ""));
@@ -282,22 +286,25 @@ function Billing() {
       toast(errMsg(e));
     }
   }
-  // Opening Billing for a patient with a prescription not billed yet fills the new invoice in from it, once.
-  const autoFilled = useRef<string | null>(null);
+  // Opening Billing (also coming back to it, e.g. from Prescription) fills the new invoice in from what is not billed
+  // yet. Lines staff added or changed are never replaced: only an empty form, or one still as it was filled in here.
+  const autoFilled = useRef<Row[]>([]);
+  const canBill = can("billing.write");
+  const settingsReady = !!settings; // the lines take the clinic's default VAT
   useEffect(() => {
     const id = patient?.patient_id;
-    if (!id || !can("billing.write") || autoFilled.current === id) return;
-    autoFilled.current = id;
+    if (!id || !canBill || !settingsReady) return;
     let gone = false;
     api<Billable>(`/api/patients/${id}/billable`).then(b => {
-      const added = linesOf(b);
-      if (gone || !added.length) return;
-      setRows(rs => (rs.length ? rs : added));
-      toast(`Filled in from the prescription: ${added.length} item${added.length === 1 ? "" : "s"}. Check them before creating the invoice.`);
+      const added = linesOf(b), before = autoFilled.current;
+      if (gone || JSON.stringify(added) === JSON.stringify(before)) return;
+      autoFilled.current = added;
+      setRows(rs => (!rs.length || rs === before ? added : rs));
+      if (added.length) toast(`Filled in from the prescription: ${added.length} item${added.length === 1 ? "" : "s"}. Check them before creating the invoice.`);
     }).catch(() => {});
     return () => { gone = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per patient
-  }, [patient?.patient_id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the page is opened, not on every edit
+  }, [patient?.patient_id, canBill, settingsReady]);
 
   async function save() {
     if (!filled.length) return;
@@ -318,7 +325,7 @@ function Billing() {
       discountReason: sums.discount > 0 ? discountReason.trim() : undefined,
     };
     if (await post(body, "Invoice saved. Print it, enter it in the fiscal software, then record the fiscal codes.")) {
-      setRows([]); setPeriodFrom(""); setPeriodTo(""); setDueDate(""); setNotes(""); setWholeValue(""); setDiscountReason("");
+      setRows([]); autoFilled.current = []; setPeriodFrom(""); setPeriodTo(""); setDueDate(""); setNotes(""); setWholeValue(""); setDiscountReason("");
     }
   }
 
