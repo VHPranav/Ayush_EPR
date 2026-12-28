@@ -10,7 +10,7 @@ import { AreaField, Button, Card, Empty, Field, Grid, PageHead, Pill, RowMenu, S
 import { askConfirm } from "@/components/confirm-dialog";
 import { ScalesCard } from "@/components/scales-card";
 
-const blank = { name: "", category: "", frequency: "", duration: "", rate: "", localRate: "", instructions: "", departmentId: "" };
+const blank = { name: "", category: "", frequency: "", duration: "", rate: "", localRate: "", instructions: "", precautions: "", departmentId: "" };
 // Suggested categories; the invoice uses the category to group lines (consultations are entries here too).
 const CATEGORIES = ["Consultation", "Panchakarma", "Therapy", "Yoga", "Physiotherapy", "Diet", "Procedure", "Other"];
 
@@ -43,7 +43,7 @@ export default function TreatmentMasterPage() {
 
   function startEdit(x: TreatmentMaster) {
     setEditing(x.treatment_id);
-    setF({ name: x.name, category: x.category ?? "", frequency: x.default_frequency ?? "", duration: x.default_duration ?? "", rate: x.rate == null ? "" : String(x.rate), localRate: x.location_rate == null ? "" : String(x.location_rate), instructions: x.instructions ?? "", departmentId: x.department_id ?? "" });
+    setF({ name: x.name, category: x.category ?? "", frequency: x.default_frequency ?? "", duration: x.default_duration ?? "", rate: x.rate == null ? "" : String(x.rate), localRate: x.location_rate == null ? "" : String(x.location_rate), instructions: x.instructions ?? "", precautions: x.precautions ?? "", departmentId: x.department_id ?? "" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -101,6 +101,7 @@ export default function TreatmentMasterPage() {
           {here && <TextField label={`Price at ${here.name} (empty: standard rate)`} type="number" min={0} step="0.01" value={f.localRate} onChange={set("localRate")} />}
         </div>
         <AreaField label="Description/instructions" value={f.instructions} onChange={set("instructions")} />
+        <AreaField label="Safety note / precautions" value={f.precautions} onChange={set("precautions")} />
         <div className="flex gap-2">
           <Button variant="primary" onClick={save}>{editing ? "Update treatment" : "Add treatment"}</Button>
           {editing && <Button onClick={() => { setEditing(null); setF(blank); }}>Cancel</Button>}
@@ -112,7 +113,7 @@ export default function TreatmentMasterPage() {
           <Table head={["Name", "Category", ...(hasDepartments ? ["Department"] : []), "Frequency", "Duration", "Rate", ...(here ? [`At ${here.name}`] : []), ...(canEdit ? [""] : [])]}>
             {list.map(x => (
               <tr key={x.treatment_id}>
-                <Td>{x.name}</Td><Td>{x.category || "—"}</Td>{hasDepartments && <Td>{x.department_name || "—"}</Td>}<Td>{x.default_frequency || "—"}</Td><Td>{x.default_duration || "—"}</Td><Td>{x.location_rate != null ? <>{money(Number(x.location_rate))} <span className="block text-xs text-muted">here · standard {x.rate == null ? "—" : money(Number(x.rate))}</span></> : x.rate == null ? "—" : money(Number(x.rate))}</Td>
+                <Td>{x.name}{x.precautions && <span className="block text-xs text-muted">Safety: {x.precautions}</span>}</Td><Td>{x.category || "—"}</Td>{hasDepartments && <Td>{x.department_name || "—"}</Td>}<Td>{x.default_frequency || "—"}</Td><Td>{x.default_duration || "—"}</Td><Td>{x.location_rate != null ? <>{money(Number(x.location_rate))} <span className="block text-xs text-muted">here · standard {x.rate == null ? "—" : money(Number(x.rate))}</span></> : x.rate == null ? "—" : money(Number(x.rate))}</Td>
                 {here && <Td>{x.offered_here === false ? <Pill tone="gray">Not offered</Pill> : <Pill>Offered</Pill>}</Td>}
                 {canEdit && <Td><span className="flex gap-1.5"><Button onClick={() => startEdit(x)}>Edit</Button><RowMenu label={`More actions for ${x.name}`} items={[
                   { label: x.offered_here === false ? "Offer here" : "Not offered here", onClick: () => setOffered(x, x.offered_here === false), hidden: !here },

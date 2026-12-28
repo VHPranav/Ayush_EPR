@@ -1329,7 +1329,12 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal((await pool.query('SELECT active FROM pharmacy_stock WHERE stock_id=$1', [stock.stock_id])).rows[0].active, true);
       assert.equal((await call('POST', `/api/pharmacy/stock/${stock.stock_id}/restore`)).status, 404);
 
-      const tr = (await call('POST', '/api/treatment-master', { name: 'Undo therapy', rate: 10 })).body;
+      const tr = (await call('POST', '/api/treatment-master', { name: 'Undo therapy', rate: 10, practitioner: 'Therapist', precautions: 'Check the skin first' })).body;
+      // An edit that leaves out the safety note and practitioner keeps them; an empty value clears them.
+      const kept = (await call('PUT', `/api/treatment-master/${tr.treatment_id}`, { name: 'Undo therapy', rate: 12 })).body;
+      assert.deepEqual([kept.precautions, kept.practitioner, Number(kept.rate)], ['Check the skin first', 'Therapist', 12]);
+      const changed = (await call('PUT', `/api/treatment-master/${tr.treatment_id}`, { name: 'Undo therapy', rate: 12, precautions: '' })).body;
+      assert.deepEqual([changed.precautions, changed.practitioner], [null, 'Therapist']);
       assert.equal((await call('DELETE', `/api/treatment-master/${tr.treatment_id}`)).status, 200);
       assert.equal((await call('POST', `/api/treatment-master/${tr.treatment_id}/restore`)).status, 200);
       assert.equal((await pool.query('SELECT active FROM treatment_master WHERE treatment_id=$1', [tr.treatment_id])).rows[0].active, true);

@@ -249,6 +249,8 @@ export interface StockItem {
 export interface TreatmentMaster {
   treatment_id: string; name: string; category: string | null;
   default_frequency: string | null; default_duration: string | null; instructions?: string | null;
+  /** The safety note. */
+  precautions?: string | null;
   rate?: number | string | null;
   /** This location's own price, when it has one. */
   location_rate?: number | string | null;

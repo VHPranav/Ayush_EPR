@@ -1009,9 +1009,10 @@ app.put('/api/treatment-master/:id', auth, requirePerm('treatments.write'), tran
   // departmentId left out keeps the current department (older clients do not send it).
   const keepDepartment = b.departmentId === undefined;
   const departmentId = keepDepartment ? null : await departmentFrom(c, b.departmentId);
+  // Practitioner and precautions (the safety note) are also kept when the request leaves them out.
   const { rows } = await c.query(
-    'UPDATE treatment_master SET name=$1,category=$2,default_frequency=$3,default_duration=$4,practitioner=$5,instructions=$6,precautions=$7,rate=$8,department_id=CASE WHEN $10 THEN department_id ELSE $11::uuid END WHERE treatment_id=$9 RETURNING *',
-    [b.name, b.category || null, b.frequency || null, b.duration || null, b.practitioner || null, b.instructions || null, b.precautions || null, missing(b.rate) ? null : Number(b.rate), req.params.id, keepDepartment, departmentId]
+    'UPDATE treatment_master SET name=$1,category=$2,default_frequency=$3,default_duration=$4,practitioner=CASE WHEN $12 THEN practitioner ELSE $5 END,instructions=$6,precautions=CASE WHEN $13 THEN precautions ELSE $7 END,rate=$8,department_id=CASE WHEN $10 THEN department_id ELSE $11::uuid END WHERE treatment_id=$9 RETURNING *',
+    [b.name, b.category || null, b.frequency || null, b.duration || null, b.practitioner || null, b.instructions || null, b.precautions || null, missing(b.rate) ? null : Number(b.rate), req.params.id, keepDepartment, departmentId, b.practitioner === undefined, b.precautions === undefined]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Treatment not found' });
   await audit(req, 'UPDATE_TREATMENT', 'treatment_master', rows[0].treatment_id);

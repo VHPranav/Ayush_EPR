@@ -623,6 +623,8 @@ the checks or from an import show up here.
   closed department can no longer be chosen; reopen it if needed.
 - **Users**: tick where each person **works at** and the **departments** they belong to. The calendar, the "With" list
   and the therapist list only show staff who work at the location you are signed in to.
+- **Treatment master, safety note**: each treatment has a *Safety note / precautions* field, shown under its name in
+  the list. Changing the price or anything else keeps the note.
 - **Treatment master**: give each service and each treatment room a department. With more than one location, each
   service shows whether it is **Offered** at your location; in the row's **⋯** menu press **Not offered here** to hide it there (it disappears
   from the invoice, prescription and programme pick lists at that location only) and **Offer here** to bring it back.
