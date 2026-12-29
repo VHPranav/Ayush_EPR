@@ -96,6 +96,8 @@ const visibleNav = (can: (p: Perm) => boolean) =>
   NAV.map(g => ({ ...g, items: g.items.filter(i => !i.perm || can(i.perm)) })).filter(g => g.items.length);
 
 const ROUTE_PERMS = new Map(NAV.flatMap(g => g.items).map(i => [i.href, i.perm] as const));
+// The patient's Dispensing tab is not in the sidebar (Dispensing there is the whole clinic's list).
+ROUTE_PERMS.set("/dispense", "pharmacy.write");
 
 function NoAccess() {
   return (

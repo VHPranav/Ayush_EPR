@@ -12,6 +12,7 @@ import { useToast } from "@/lib/toast";
 import { usePatientData } from "@/lib/use-patient-data";
 import type { Billable, BillingAccount, BillingCatalog, BillingItem, CatalogItem, InvoiceParty, InvoiceRow, InvoiceSettings, InvoiceSummary, PatientDeposits, PayMethod, Receipt } from "@/lib/types";
 import { RefundRequests } from "@/components/refund-requests";
+import { HerbalPricesCard } from "@/components/herbal-prices-card";
 import { InvoiceSettingsCard, VATS, vatOf, type Vat } from "@/components/invoice-settings-card";
 import { useFetch } from "@/lib/use-fetch";
 import { usePatient } from "@/lib/patient";
@@ -36,13 +37,14 @@ interface Row { description: string; category: string; unit: string; quantity: n
 const BASE_CATEGORIES = ["Consultation", "Treatment", "Therapy", "Herbal therapy", "Pharmacy", "Other"];
 /** Herbal therapy lines (medicines) are listed in their own section of the invoice form, apart from treatments. */
 const isHerbal = (category: string) => category === "Herbal therapy" || category === "Pharmacy";
-const UNITS = ["kom", "Sat", "usluga", "pak", "ml", "gr"];
+const UNITS = ["kom", "Sat", "usluga", "pak", "l", "ml", "gr"];
 /** The invoice unit for a pharmacy stock unit: grams and millilitres as such, anything counted (capsules, tablets,
  *  bottles…) as pieces (kom). The quantity and the selling price are both per stock unit, so they stay matched. */
 function invoiceUnit(stockUnit: string | null | undefined, fallback: string) {
   const u = (stockUnit ?? "").trim().toLowerCase();
   if (!u) return fallback;
   if (/^(g|gr|gm|gram|grams|grama)$/.test(u)) return "gr";
+  if (/^(l|lit|litres?|liters?|litara?)$/.test(u)) return "l";
   if (/^(ml|millilitre|milliliter|millilitres|milliliters)$/.test(u)) return "ml";
   return "kom";
 }
@@ -127,6 +129,7 @@ function BillingView() {
     <>
       <PageHead title="Billing" subtitle="Every invoice in the clinic. To create an invoice, open the patient and go to their Billing tab." />
       <Overview />
+      <HerbalPricesCard />
       <InvoiceSettingsCard />
     </>
   );
@@ -397,25 +400,25 @@ function Billing() {
                 </optgroup>
               )}
             </Select>
-            <span className="text-xs text-muted">Rates come from Treatment master and the Pharmacy selling price.</span>
+            <span className="text-xs text-muted">Rates come from Treatment master, the Pharmacy selling price and, for mixed formulas, the herbal price of the type (elixir per litre, powder per gram).</span>
           </div>
           <datalist id="billing-items">{[...known.values()].map(r => <option key={r.description} value={r.description} />)}</datalist>
           <datalist id="billing-units">{UNITS.map(u => <option key={u} value={u} />)}</datalist>
 
-          <div className="mb-2 hidden gap-2 text-xs font-medium text-ink-2 xl:grid xl:grid-cols-[2.4fr_1.1fr_0.8fr_0.8fr_1fr_0.8fr_1.3fr_1fr_auto]">
+          <div className="mb-2 hidden gap-2 text-xs font-medium text-ink-2 xl:grid xl:grid-cols-[2.2fr_1.1fr_0.7fr_1fr_1fr_0.7fr_1.2fr_1fr_auto]">
             <span><Bi en="Description" me="Naziv" /></span><span>Category</span><span><Bi en="Unit" me="JM" /></span><span><Bi en="Qty" me="Kol." /></span><span><Bi en="Price excl. VAT" me="Cijena bez PDV" /></span><span><Bi en="Discount %" me="Popust" /></span><span><Bi en="VAT" me="PDV" /></span><span className="text-right"><Bi en="Line total" me="Vrijednost" /></span><span />
           </div>
           {sections.map((sec, k) => sec.rows.length > 0 && (
             <div key={k}>
               {sec.title && <h3 className="mb-2 mt-4 text-sm font-semibold text-ink-2">{sec.title}</h3>}
               {sec.rows.map(i => { const r = lines[i]; return (
-            <div key={i} className="mb-2 grid grid-cols-2 gap-2 rounded-xl bg-subtle p-2 md:grid-cols-4 xl:grid-cols-[2.4fr_1.1fr_0.8fr_0.8fr_1fr_0.8fr_1.3fr_1fr_auto] xl:items-center xl:bg-transparent xl:p-0">
+            <div key={i} className="mb-2 grid grid-cols-2 gap-2 rounded-xl bg-subtle p-2 md:grid-cols-4 xl:grid-cols-[2.2fr_1.1fr_0.7fr_1fr_1fr_0.7fr_1.2fr_1fr_auto] xl:items-center xl:bg-transparent xl:p-0 xl:[&_input]:!px-2 xl:[&_select]:!px-2">
               <Input className="col-span-2 md:col-span-4 xl:col-span-1" placeholder="Pick or type an item" aria-label="Description" list="billing-items" value={r.description} onChange={e => setDescription(i, e.target.value)} />
               <Select aria-label="Category" value={r.category} onChange={e => update(i, { category: e.target.value })}>
                 {(categories.includes(r.category) ? categories : [r.category, ...categories]).map(c => <option key={c} value={c}>{c}</option>)}
               </Select>
               <Input aria-label="Unit" list="billing-units" value={r.unit} onChange={e => update(i, { unit: e.target.value })} />
-              <Input type="number" min={0} step="0.5" aria-label="Quantity" value={r.quantity} onChange={e => update(i, { quantity: Number(e.target.value) })} />
+              <Input type="number" min={0} step="any" aria-label="Quantity" value={r.quantity} onChange={e => update(i, { quantity: Number(e.target.value) })} />
               <Input type="number" min={0} step="0.01" aria-label="Price excluding VAT" value={r.unitPrice} onChange={e => update(i, { unitPrice: Number(e.target.value), check: undefined })} />
               <Input type="number" min={0} max={100} step="1" aria-label="Discount %" value={r.discountPct} onChange={e => update(i, { discountPct: Number(e.target.value) })} />
               <Select aria-label="VAT rate" value={r.vat} onChange={e => update(i, { vat: e.target.value as Vat })}>

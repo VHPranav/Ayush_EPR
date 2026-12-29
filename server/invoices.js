@@ -27,6 +27,11 @@ export const DEFAULT_INVOICE_SETTINGS = {
 };
 export const VAT_RATES = [0, 7, 15, 21];
 
+/** What each herbal type is priced by on an invoice: per litre, per gram or per piece. */
+export const HERBAL_PRICE_UNITS = { ELIXIR: 'l', POWDER: 'gr', CAPSULE: 'kom', TABLET: 'kom', OIL_CAPSULE: 'kom', OIL: 'l' };
+/** The clinic's prices per type (its own, given on 29 Dec 2026) until they are changed; null = no price for the type. */
+const DEFAULT_HERBAL_PRICES = { ELIXIR: 25, POWDER: 0.65, CAPSULE: null, TABLET: null, OIL_CAPSULE: null, OIL: null };
+
 const SELLER_KEYS = Object.keys(DEFAULT_INVOICE_SETTINGS.seller);
 const BUYER_KEYS = ['name', 'address', 'city', 'country', 'pib', 'pdv'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -58,6 +63,21 @@ export async function invoiceSettings(db, locationId = null) {
   const own = locationId ? r.rows.find(x => x.key === `invoice:${locationId}`)?.value : null;
   const saved = own ?? r.rows.find(x => x.key === 'invoice')?.value ?? {};
   return { ...DEFAULT_INVOICE_SETTINGS, ...saved, seller: { ...DEFAULT_INVOICE_SETTINGS.seller, ...(saved.seller ?? {}) }, ownForLocation: !!own };
+}
+
+/** Selling price per herbal type, for formulas mixed for one patient, which have no price of their own in the pharmacy. */
+export async function herbalPrices(db) {
+  const saved = (await db.query("SELECT value FROM app_settings WHERE key='herbal_prices'")).rows[0]?.value ?? {};
+  return { ...DEFAULT_HERBAL_PRICES, ...saved };
+}
+
+/** A prescribed amount (kind: 'ml', 'gr' or 'piece') at the price of its type; null when the type has no price or is
+ *  priced by something else (e.g. an elixir dosed in drops). Elixirs and oils are invoiced in litres. */
+export function herbalTypeLine(prices, form, kind, quantity) {
+  const unit = HERBAL_PRICE_UNITS[form], rate = prices[form];
+  if (!unit || rate === null || rate === undefined || !(quantity > 0)) return null;
+  if (kind !== { l: 'ml', gr: 'gr', kom: 'piece' }[unit]) return null;
+  return { unit, rate, quantity: unit === 'l' ? Math.round(quantity) / 1000 : quantity };
 }
 
 /** The invoice series of a location: its own prefix, "PR" at the main location, "PR-<code>" elsewhere. */
@@ -165,6 +185,26 @@ export function registerInvoices({ app, pool, auth, audit }) {
       ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [key, JSON.stringify(value), req.auth.user_id]);
     await audit(req, 'UPDATE_INVOICE_SETTINGS', 'app_settings', key);
     res.json(value);
+  }));
+
+  // Prices per herbal type (elixir per litre, powder per gram…), used to fill in invoices.
+  app.get('/api/settings/herbal-prices', auth, requirePerm('billing.read'), async (_req, res) => {
+    res.json({ prices: await herbalPrices(pool), units: HERBAL_PRICE_UNITS });
+  });
+  app.put('/api/settings/herbal-prices', auth, requirePerm('users.manage'), transactional(pool, async (req, res, c) => {
+    const given = req.body?.prices;
+    if (!given || typeof given !== 'object') fail(400, 'Prices are required');
+    const before = await herbalPrices(c);
+    const value = Object.fromEntries(Object.keys(HERBAL_PRICE_UNITS).map(k => {
+      const v = given[k] === undefined ? before[k] : given[k];
+      if (v === null || v === '') return [k, null];
+      if (!finiteNumber(v) || Number(v) < 0 || Number(v) > 100000) fail(400, 'Each price is a number, 0 or more; leave it empty for no price');
+      return [k, round2(Number(v))];
+    }));
+    await c.query(`INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES('herbal_prices',$1,$2,now())
+      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [JSON.stringify(value), req.auth.user_id]);
+    await audit(req, 'UPDATE_HERBAL_PRICES', 'app_settings', 'herbal_prices', null, { before, after: value });
+    res.json({ prices: value, units: HERBAL_PRICE_UNITS });
   }));
 
   app.post('/api/patients/:id/billing', auth, requirePerm('billing.write'), transactional(pool, async (req, res, c) => {

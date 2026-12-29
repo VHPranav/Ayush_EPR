@@ -16,7 +16,7 @@ import { registerIntake } from './intake.js';
 import { phoneError } from './phone.js';
 import { registerWafloAdmin } from './waflo-admin.js';
 import { registerWaflo } from './waflo.js';
-import { registerInvoices } from './invoices.js';
+import { herbalPrices, herbalTypeLine, registerInvoices } from './invoices.js';
 import { registerPrescriptionSettings } from './prescription-settings.js';
 import { registerShipping } from './shipping.js';
 import { registerPatientImport } from './patient-import.js';
@@ -811,7 +811,9 @@ app.post('/api/pharmacy/stock/:id/restore', auth, requirePerm('pharmacy.write'),
 }));
 
 // Prescriptions waiting to be dispensed, newest first, with each patient's active allergies for the safety check.
-app.get('/api/pharmacy/queue', auth, requirePerm('pharmacy.write'), async (_req, res) => {
+app.get('/api/pharmacy/queue', auth, requirePerm('pharmacy.write'), async (req, res) => {
+  // ?patientId= : only that patient's (the Dispensing tab of the patient).
+  const patientId = req.query.patientId ? String(req.query.patientId) : null;
   const rx = await pool.query(
     `SELECT r.prescription_id, r.prescription_no, r.prescribed_at, r.notes, p.patient_id, p.name, p.uhid,
             r.review_status, r.review_note, r.reviewed_at, (SELECT display_name FROM users WHERE user_id=r.reviewed_by) AS reviewed_by_name,
@@ -821,7 +823,8 @@ app.get('/api/pharmacy/queue', auth, requirePerm('pharmacy.write'), async (_req,
      WHERE r.status='ISSUED'
        -- T-12: a prescription with treatments only has nothing to dispense (its sessions are booked on Treatments).
        AND EXISTS (SELECT 1 FROM prescription_medicines m WHERE m.prescription_id=r.prescription_id)
-     ORDER BY r.prescribed_at DESC LIMIT 100`);
+       AND ($1::text IS NULL OR r.patient_id::text=$1)
+     ORDER BY r.prescribed_at DESC LIMIT 100`, [patientId]);
   if (!rx.rows.length) return res.json([]);
   const ids = rx.rows.map(r => r.prescription_id);
   const meds = await pool.query('SELECT * FROM prescription_medicines WHERE prescription_id = ANY($1) ORDER BY sort_order', [ids]);
@@ -1901,17 +1904,20 @@ const doseKind = dose => unitKind(/^\s*[\d.,/½]+\s*(.*)$/.exec(dose ?? '')?.[1]
 const invoiceUnitOf = kind => (kind === 'ml' || kind === 'gr' ? kind : 'kom');
 
 /** One medicine line for the invoice. The selling price is per stock unit, so it is only used when the quantity is in
- *  that same unit; otherwise the line has no price and `check` says what the pharmacy sells it by. */
-function billableMedicine(m) {
+ *  that same unit; otherwise the line has no price and `check` says what the pharmacy sells it by. A medicine without a
+ *  price of its own (a formula mixed for this patient) takes the price of its type: elixir per litre, powder per gram. */
+function billableMedicine(m, typePrices) {
   const dispensed = Number(m.dispensed ?? 0) > 0;
   const prices = m.prices ?? [];
   const given = [...new Set((m.dispensed_units ?? []).map(unitKind))];
   const kind = dispensed ? given[0] ?? '' : doseKind(m.dose);
   const price = given.length > 1 ? undefined : prices.find(p => unitKind(p.unit) === kind);
+  const amount = m.earlier ? Number(m.dispensed_since) : dispensed ? Number(m.dispensed) : courseQuantity(m.dose, m.timing, m.duration);
+  const byType = prices.length || given.length > 1 ? null : herbalTypeLine(typePrices, m.form, kind || doseKind(m.dose), amount);
   return {
     name: m.name, form: m.form, dose: m.dose, duration: m.duration, prescription_no: m.prescription_no,
-    rate: price?.rate ?? null, unit: invoiceUnitOf(kind || doseKind(m.dose)), dispensed,
-    quantity: m.earlier ? Number(m.dispensed_since) : dispensed ? Number(m.dispensed) : courseQuantity(m.dose, m.timing, m.duration) ?? 1,
+    rate: byType?.rate ?? price?.rate ?? null, unit: byType?.unit ?? invoiceUnitOf(kind || doseKind(m.dose)), dispensed,
+    quantity: byType?.quantity ?? amount ?? 1,
     ...(!price && prices.length ? { check: { unit: prices[0].unit, rate: prices[0].rate } } : {}),
   };
 }
@@ -1955,9 +1961,10 @@ app.get('/api/patients/:id/billable', auth, requirePerm('billing.write'), async 
      UNION ALL
      -- A retreat or programme is billed once at its price (its sessions are not billed one by one).
      SELECT e.name, 1, 'Retreat / programme', e.price FROM patient_programmes e WHERE e.patient_id=$1 AND e.created_at>$2 AND e.status<>'CANCELLED'`, rx.slice(0, 2));
+  const typePrices = await herbalPrices(pool);
   res.json({
     since: last.rows[0].at,
-    medicines: meds.rows.map(billableMedicine),
+    medicines: meds.rows.map(m => billableMedicine(m, typePrices)),
     sessions: [
       ...treatments.rows.map(t => ({
         name: t.name, category: t.category, rate: t.rate, prescription_no: t.prescription_no, frequency: t.frequency, duration: t.duration,

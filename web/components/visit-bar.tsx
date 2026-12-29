@@ -49,7 +49,7 @@ export function visitSteps(v: VisitToday, can: (p: Perm) => boolean): Step[] | n
   if (v.prescriptions) {
     const rx = v.prescriptions;
     steps.push({ key: "rx", label: "Prescription", state: rx.total > 0 ? "done" : "optional", href: "/prescription", optional: true });
-    steps.push({ key: "dispense", label: "Dispense", href: can("pharmacy.write") ? "/dispensing" : "/prescription",
+    steps.push({ key: "dispense", label: "Dispense", href: can("pharmacy.write") ? "/dispense" : "/prescription",
       state: rx.with_meds === 0 ? "none" : rx.dispensed >= rx.with_meds ? "done" : "todo",
       detail: rx.with_meds > 1 ? `${rx.dispensed}/${rx.with_meds}` : undefined });
   }

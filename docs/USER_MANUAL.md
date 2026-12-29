@@ -45,8 +45,8 @@ in the audit log under your name, so never share your login.
   **⚠ N red flags** chip (opens Red flags & privacy) and the page tabs on one line (scroll them sideways; the open page
   stays in view, **More** stays on the right). Scroll back to the top to see the full header and its banners again.
   When you press Tab or a save points you to a missing field, the field is never hidden under the header or the save bar.
-- Patient pages: Record, Initial exam, Doctor, Prescription, Treatments, Billing, Documents, Clinical history summary and, under **More**,
-  Ayurveda assessment, Treatment plan, Progress & reviews, Red flags & privacy, Clinical modules, Timeline, Discharge, Visits & corrections.
+- Patient pages: Record, Initial exam, Doctor, Prescription, Treatments, Dispensing, Billing, Discharge, Documents, Clinical history summary and, under **More**,
+  Ayurveda assessment, Treatment plan, Progress & reviews, Red flags & privacy, Clinical modules, Timeline, Visits & corrections.
   Each page's heading is the same as its tab and menu name (only **Record** is short for **Patient record**).
 - **Which pages show the patient:** pages about one patient (the tabs above, Appointments and Clinical notes) show the
   patient list on the left, the patient header and the patient's details on the right. Pages about the whole clinic
@@ -179,7 +179,10 @@ day for 14 days = 1680 ml) in the dose's unit (ml, gr, or kom for capsules and t
 or for what the pharmacy handed over, in the stock's unit, once it is dispensed. The selling price is per stock unit:
 when the prescribed dose is in another unit (e.g. ml, but the stock is priced per tablet) or the stock has no unit, the
 line gets no price and an amber note says what the pharmacy sells it by. Correct the unit and quantity and enter the
-price. Then **Treatments and other items**: each prescribed
+price. A formula mixed for one patient has no pharmacy price, so it takes the **price of its type**: herbal elixir 25 €
+per litre (3600 ml shows as 3.6 l × 25.00) and herbal powder 0.65 € per gram. A Super Administrator changes these, and
+adds prices for capsules, tablets and oils, under **Billing** in the menu > **Herbal prices by type**. A type without a
+price, or a prescription without a number of days, still comes with price 0: enter it. Then **Treatments and other items**: each prescribed
 treatment for the sessions prescribed (once daily for 3 days = 3), therapy sessions given without a prescription and
 retreats at their price. A medicine of an earlier prescription dispensed after the last invoice is added for what was
 handed over, unless an invoice after that prescription already has it. Check the lines before **Create invoice**. On screen every
@@ -469,6 +472,9 @@ Open the patient → More → **Red flags & privacy**.
   for a listed medicine the row shows its formulation, strength and ingredients. The suggestions are those listed
   under the row's form (plus names with no form); picking one keeps the form the doctor chose, and a name listed under
   another form is marked "listed as …". Changing the form sets its usual dose unit (elixir ml, powder gr).
+- **Dispensing** is in two places: the sidebar page lists the whole clinic's waiting prescriptions; the patient's
+  **Dispensing** tab (between Treatments and Billing, for users who may dispense) shows only that patient's, with what
+  was already handed out below.
 - **Dispensing**: only prescriptions with at least one medicine wait here. Each card shows **Waiting N days** from 3 days
   (red from 7). When another waiting prescription for the same patient was written within 2 hours, a yellow **Possible
   duplicate** box names it (number, minutes apart, prescriber): check with the prescriber before dispensing more than one.

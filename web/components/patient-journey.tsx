@@ -48,7 +48,7 @@ export function PatientJourney({ patient, sessions }: { patient: Patient; sessio
     { label: "Prescription", state: yes(rxs.length > 0), href: "/prescription" },
     { label: "Plan", state: yes(sections.has("TREATMENT_PLAN")), href: "/treatment-plan" },
     { label: "Sessions", state: sessions === null ? "none" : progress(given.length, live.length), detail: live.length ? `${given.length}/${live.length}` : undefined, href: "/sessions" },
-    { label: "Dispensed", state: progress(dispensed.length, withMeds.length), detail: withMeds.length > 1 ? `${dispensed.length}/${withMeds.length}` : undefined, href: "/prescription" },
+    { label: "Dispensed", state: progress(dispensed.length, withMeds.length), detail: withMeds.length > 1 ? `${dispensed.length}/${withMeds.length}` : undefined, href: can("pharmacy.write") ? "/dispense" : "/prescription" },
     ...(can("billing.read") ? [{ label: "Paid", state: bills.data ? progress(paid.length, invoices.length) : "none" as State, detail: invoices.length > 1 ? `${paid.length}/${invoices.length}` : undefined, href: "/billing" }] : []),
     { label: "Discharge", state: yes((patient.discharges?.length ?? 0) > 0), href: "/discharge" },
   ];

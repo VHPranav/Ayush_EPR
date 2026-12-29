@@ -3,7 +3,7 @@
 import { requirePerm } from './permissions.js';
 import { transactional } from './transaction.js';
 import { prescriptionSettings } from './prescription-settings.js';
-import { invoiceSettings } from './invoices.js';
+import { herbalPrices, invoiceSettings } from './invoices.js';
 import { reviewWeeks } from './reviews.js';
 import { kpiSettings } from './reports.js';
 import { letterTemplates } from './clinical-documents.js';
@@ -76,6 +76,13 @@ export async function settingsOverview(db, permissions) {
     const r = await one('SELECT count(*) FILTER (WHERE active)::int AS n, count(*) FILTER (WHERE active AND rate IS NOT NULL)::int AS priced, count(DISTINCT category) FILTER (WHERE active)::int AS cats FROM treatment_master');
     return { group: 'Services and prices', id: 'treatments', title: 'Treatments and prices', href: '/treatment-master',
       summary: `${r.n} active treatments in ${r.cats} categories · ${r.priced} with a price`, where: 'Treatment Master' };
+  });
+  await add('users.manage', async () => {
+    const p = await herbalPrices(db);
+    const n = Object.values(p).filter(v => v !== null).length;
+    return { group: 'Services and prices', id: 'herbal-prices', title: 'Herbal prices by type', href: '/billing?view=all',
+      summary: [p.ELIXIR === null ? '' : `elixir ${p.ELIXIR} per litre`, p.POWDER === null ? '' : `powder ${p.POWDER} per gram`, `${n} of ${Object.keys(p).length} types priced`].filter(Boolean).join(' · '),
+      where: 'Billing > Herbal prices by type', ...(await changed('herbal_prices')) };
   });
   await add('treatments.read', async () => {
     const r = await one('SELECT count(*) FILTER (WHERE active)::int AS n FROM treatment_rooms');

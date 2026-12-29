@@ -7,7 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpenText, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, FileCheck2, FileText, FolderOpen, History, Layers, Leaf, MessageSquareText, MoreHorizontal,
-  NotebookPen, PanelLeftClose, Plus, Receipt, Search, Stethoscope, UserPlus, X, TrendingUp, ShieldAlert, HeartPulse, Flower2, ListChecks, Tablet, type LucideIcon,
+  NotebookPen, PanelLeftClose, Pill, Plus, Receipt, Search, Stethoscope, UserPlus, X, TrendingUp, ShieldAlert, HeartPulse, Flower2, ListChecks, Tablet, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { errMsg, fmtDateEU } from "@/lib/format";
@@ -25,7 +25,7 @@ import { ageOf, Avatar, Button, Modal } from "./ui";
  * The patient pages shown as tabs, in the order of a visit. The permission is the one the sidebar uses for the same
  * page. Appointments and Clinical notes are not tabs: the patient's details have buttons for them.
  */
-// `more`: pages outside the clinic's usual visit (exam, doctor, prescription, therapy, billing, documents) sit
+// `more`: pages outside the clinic's usual visit (exam, doctor, prescription, therapy, dispensing, billing, discharge, documents) sit
 // in the "More" menu instead of a tab. They stay in the sidebar too.
 const MODULES: { href: string; label: string; icon: LucideIcon; perm: Perm; more?: boolean }[] = [
   { href: "/record", label: "Record", icon: BookOpenText, perm: "clinical.read" },
@@ -35,14 +35,15 @@ const MODULES: { href: string; label: string; icon: LucideIcon; perm: Perm; more
   { href: "/treatment-plan", label: "Treatment plan", icon: ListChecks, perm: "clinical.read", more: true },
   { href: "/prescription", label: "Prescription", icon: FileText, perm: "prescriptions.read" },
   { href: "/sessions", label: "Treatments", icon: Leaf, perm: "clinical.read" },
+  { href: "/dispense", label: "Dispensing", icon: Pill, perm: "pharmacy.write" },
   { href: "/progress", label: "Progress & reviews", icon: TrendingUp, perm: "clinical.read", more: true },
   { href: "/safety", label: "Red flags & privacy", icon: ShieldAlert, perm: "patients.view", more: true },
   { href: "/billing", label: "Billing", icon: Receipt, perm: "billing.read" },
+  { href: "/discharge", label: "Discharge", icon: FileCheck2, perm: "clinical.read" },
   { href: "/documents", label: "Documents", icon: FolderOpen, perm: "documents.read" },
   { href: "/clinical-history", label: "Clinical history summary", icon: HeartPulse, perm: "clinical.read" },
   { href: "/clinical", label: "Clinical modules", icon: ClipboardList, perm: "clinical.read", more: true },
   { href: "/timeline", label: "Timeline", icon: History, perm: "clinical.read", more: true },
-  { href: "/discharge", label: "Discharge", icon: FileCheck2, perm: "clinical.read", more: true },
   { href: "/record-management", label: "Visits & corrections", icon: Layers, perm: "patients.view", more: true },
 ];
 const MODULE_PATHS = new Set(["/appointments", "/notes", ...MODULES.map(m => m.href)]);

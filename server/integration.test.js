@@ -419,6 +419,10 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       // The dispensing queue is newest first.
       const queue = (await call('GET', '/api/pharmacy/queue')).body;
       assert.ok(queue.every((x, i) => !i || queue[i - 1].prescribed_at >= x.prescribed_at));
+      // The patient's Dispensing tab asks for one patient only.
+      const own = (await call('GET', `/api/pharmacy/queue?patientId=${rx.body.patient_id}`)).body;
+      assert.ok(own.some(x => x.prescription_id === rx.body.prescription_id) && own.every(x => x.patient_id === rx.body.patient_id));
+      assert.deepEqual((await call('GET', '/api/pharmacy/queue?patientId=no-such-patient')).body, []);
       // T-12: a prescription with treatments only has nothing to dispense, so it waits neither at the pharmacy nor on
       // the prescriber's list; one with a medicine does.
       const treatOnly = await call('POST', `/api/patients/${rx.body.patient_id}/prescriptions`, { treatments: [{ name: 'Test therapy', frequency: 'Once daily', duration: '3 days' }] });
@@ -459,7 +463,30 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const course = await call('POST', `/api/patients/${rx.body.patient_id}/prescriptions`, { medicines: [{ name: 'Course elixir', form: 'ELIXIR', dose: '30 ml', frequency: '4 times a day', timing: '4X', duration: '14 days' }] });
       assert.equal(course.status, 201, JSON.stringify(course.body));
       const elixir = (await call('GET', `/api/patients/${rx.body.patient_id}/billable`)).body.medicines.find(m => m.name === 'Course elixir');
-      assert.deepEqual([elixir?.quantity, elixir?.unit, elixir?.dispensed], [1680, 'ml', false]);
+      // It has no price of its own, so it takes the price of its type: elixir per litre (1680 ml = 1.68 l).
+      assert.deepEqual([elixir?.quantity, elixir?.unit, elixir?.rate, elixir?.dispensed], [1.68, 'l', 25, false]);
+      {
+        const p = (await call('POST', '/api/patients', { name: 'Formula Prices' })).body.patient_id;
+        const med = (name, form, dose, extra = {}) => ({ name, form, dose, frequency: '4 times a day', timing: '4X', duration: '30 days', ...extra });
+        assert.equal((await call('POST', `/api/patients/${p}/prescriptions`, { medicines: [med('3(1) + 27P(3) + 33', 'ELIXIR', '30 ml'), med('SD + Chandra(2) + DWNT', 'POWDER', '1 gr'),
+          med('Formula caps', 'CAPSULE', '1 capsule'), med('Formula drops', 'ELIXIR', '5 drops'), med('Formula no length', 'POWDER', '1 gr', { duration: '' })] })).status, 201);
+        const lines = async () => Object.fromEntries((await call('GET', `/api/patients/${p}/billable`)).body.medicines.map(m => [m.name, [m.quantity, m.unit, m.rate]]));
+        const l = await lines();
+        assert.deepEqual(l['3(1) + 27P(3) + 33'], [3.6, 'l', 25]);
+        assert.deepEqual(l['SD + Chandra(2) + DWNT'], [120, 'gr', 0.65]);
+        assert.deepEqual(l['Formula caps'], [120, 'kom', null]);
+        assert.equal(l['Formula drops'][2], null); // priced per litre, not per drop
+        assert.equal(l['Formula no length'][2], null); // the amount is not known, so no price is guessed
+        assert.equal((await call('PUT', '/api/settings/herbal-prices', { prices: { ELIXIR: -1 } })).status, 400);
+        assert.equal((await call('PUT', '/api/settings/herbal-prices', { prices: { ELIXIR: 30, CAPSULE: 0.4 } })).status, 200);
+        const changed = await lines();
+        assert.deepEqual([changed['3(1) + 27P(3) + 33'][2], changed['Formula caps'][2], changed['SD + Chandra(2) + DWNT'][2]], [30, 0.4, 0.65]);
+        assert.equal((await call('PUT', '/api/settings/herbal-prices', { prices: { ELIXIR: 25, CAPSULE: null } })).status, 200);
+        const inv = await call('POST', `/api/patients/${p}/billing`, { items: [{ description: 'Elixir', unit: 'l', quantity: 3.6, unitPrice: 25 }, { description: 'Powder', unit: 'gr', quantity: 120, unitPrice: 0.65 }, { description: 'Small', unit: 'l', quantity: 0.105, unitPrice: 25 }] });
+        assert.equal(inv.status, 201, JSON.stringify(inv.body));
+        assert.equal(Number(inv.body.total), 170.63); // 90 + 78 + 2.63
+        assert.equal(Number((await pool.query("SELECT quantity FROM billing_items WHERE account_id=$1 AND description='Small'", [inv.body.id])).rows[0].quantity), 0.105);
+      }
       assert.equal((await call('GET', '/api/billing/catalog')).body.medicines.find(m => m.name === 'Test medicine')?.unit, 'g');
       // The selling price is per stock unit: used when the quantity is in that unit, else no price and a check.
       for (const [medicineName, unit, salePrice] of [['Bill tablets', 'tablet', 0.12], ['Bill syrup', 'ml', 0.2], ['Bill capsules', 'capsules', 0.5], ['Bill no unit', '', 9], ['Bill churna', 'g', 0.3]])
