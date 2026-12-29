@@ -893,6 +893,8 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
   const { can } = useAuth();
   const toast = useToast();
   const { patient } = usePatient();
+  // Only who is open matters here: a refreshed chart must not restart a booking being filled in.
+  const openId = patient?.patient_id, openName = patient?.name ?? "", openUhid = patient?.uhid ?? "";
   const [picked, setPicked] = useState<{ id: string; name: string; uhid: string } | null>(null);
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
@@ -907,13 +909,13 @@ function BookingModal({ slot, onClose, onSaved, docs }: { slot: Slot | null; onC
     if (!slot) return;
     const t = setTimeout(() => {
       setF({ date: slot.date, time: slot.time, minutes: "30", type: "CONSULTATION", provider: slot.provider, reason: "", title: "", every: "", count: "5", room: "" });
-      setPicked(patient && !slot.newPatient ? { id: patient.patient_id, name: patient.name, uhid: patient.uhid } : null);
+      setPicked(openId && !slot.newPatient ? { id: openId, name: openName, uhid: openUhid } : null);
       setNp(slot.newPatient ? { ...BLANK_PATIENT } : null);
       setPhoneSeen(false);
       setQ(""); setTerm("");
     }, 0);
     return () => clearTimeout(t);
-  }, [slot, patient]);
+  }, [slot, openId, openName, openUhid]);
   useEffect(() => { const t = setTimeout(() => setTerm(q.trim()), 250); return () => clearTimeout(t); }, [q]);
   const { data: results } = useFetch<PatientSummary[]>(slot && !picked && !np && !isBlock && can("patients.view") && term.length >= 2 ? `/api/patients?q=${encodeURIComponent(term)}` : null);
 

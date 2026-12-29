@@ -15,3 +15,10 @@ export class PatientRequests {
     return () => this.id === id && epoch === this.epoch && number === this.refreshNumber;
   }
 }
+
+/**
+ * Whether a save to this address changes what the open chart shows (Recent history, allergies, alerts). Only these load
+ * the chart again: each load is written to the audit log as a view of the patient, so other saves must not cause one.
+ */
+export const changesChart = (path: string) =>
+  /^\/api\/(appointments|prescriptions|alerts)\//.test(path) || /^\/api\/patients\/[^/]+\/(appointments|prescriptions|discharge|encounters|allergies|alerts)(\/|\?|$)/.test(path);

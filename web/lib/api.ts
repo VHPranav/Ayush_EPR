@@ -61,7 +61,7 @@ export const session = {
 export const UNAUTHORIZED_EVENT = "ayush:unauthorized";
 /** Fired with the 403 body when a record from another location needs a reason before it opens. */
 export const CROSS_LOCATION_EVENT = "ayush:cross-location";
-/** Sent after any change saved through api() (not a read): lets the visit bar look again at where the visit stands. */
+/** Sent after any change saved through api() (not a read), with { path } as detail: lets the visit bar look again at where the visit stands and the open chart catch up. */
 export const DATA_CHANGED_EVENT = "ayush:data-changed";
 
 function authHeaders(): Record<string, string> {
@@ -100,7 +100,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
   const out = await parse<T>(r);
-  if (method !== "GET" && !path.startsWith("/api/auth/") && !path.startsWith("/api/audit/")) window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
+  if (method !== "GET" && !path.startsWith("/api/auth/") && !path.startsWith("/api/audit/")) window.dispatchEvent(new CustomEvent(DATA_CHANGED_EVENT, { detail: { path } }));
   return out;
 }
 

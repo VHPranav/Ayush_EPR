@@ -2,8 +2,8 @@
 // Open patients, like browser tabs: several charts can be open at once and one of them is active. Every patient
 // page works on the active one (`patient`), exactly as before; the tab strip in the app shell switches between them.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, LAST_CLOSED_KEY, PATIENT_KEY, PATIENT_TABS_KEY } from "./api";
-import { PatientRequests } from "./patient-requests";
+import { api, DATA_CHANGED_EVENT, LAST_CLOSED_KEY, PATIENT_KEY, PATIENT_TABS_KEY } from "./api";
+import { changesChart, PatientRequests } from "./patient-requests";
 import type { Patient } from "./types";
 
 /** More open charts than this and the one opened longest ago is closed. */
@@ -113,12 +113,40 @@ export function PatientProvider({ children }: { children: ReactNode }) {
     }
   }, [activate, allowLeave, putTab, switching]);
 
+  // A catch-up of the open chart waiting to run or under way (see below); a full refresh replaces it.
+  const catchUp = useRef<{ timer?: ReturnType<typeof setTimeout>; run: number }>({ run: 0 });
+
   const refresh = useCallback(async () => {
     const id = activeRef.current;
     if (!id) return;
+    clearTimeout(catchUp.current.timer);
+    catchUp.current.run++;
     const current = requests.current.refresh(id);
     const p = await api<Patient>(`/api/patients/${id}`);
     if (current()) putTab(p);
+  }, [putTab]);
+
+  // An appointment, prescription, dispensing or discharge saved on any page: bring the open chart up to date, so Recent
+  // history does not show the old state. The clinical records are left as they were loaded: the clinical forms start
+  // from them, and a new one would restart a form that is being filled in (the pages that save records call refresh).
+  useEffect(() => {
+    const state = catchUp.current;
+    const onSaved = (event: Event) => {
+      const path = (event as CustomEvent<{ path?: string } | null>).detail?.path;
+      if (!path || !changesChart(path)) return;
+      clearTimeout(state.timer);
+      state.timer = setTimeout(() => {
+        const id = activeRef.current;
+        if (!id) return;
+        const run = ++state.run;
+        api<Patient>(`/api/patients/${id}`).then(p => {
+          const shown = tabsRef.current.find(t => t.patient_id === id);
+          if (shown && run === state.run && activeRef.current === id) putTab({ ...p, clinicalRecords: shown.clinicalRecords });
+        }).catch(() => {});
+      }, 300);
+    };
+    window.addEventListener(DATA_CHANGED_EVENT, onSaved);
+    return () => { clearTimeout(state.timer); window.removeEventListener(DATA_CHANGED_EVENT, onSaved); };
   }, [putTab]);
 
   const closeTab = useCallback((id: string) => {
