@@ -336,6 +336,12 @@ reason; **Print** it. Void invoices are left out.
   is `web/public/logo.png` (printouts) and `server/assets/ayush-logo.png` (PDFs); replace both files to change it.
 - **Prescription**: medicines, herbal therapy (elixirs, powders, herbal capsules, herbal tablets, oil capsules and oils) and
   treatments. The pharmacy sees it for dispensing. **Print** in English or Montenegrin on the clinic letterhead.
+  **Labels** (Prescription history) makes the label for mixing the therapy. Numbers in brackets are parts, and each name has
+  one row with its whole amount: 27P(4) in 3 + 5 + 15 + 27P(4) + DRA for 3600 ml is one row of 1800ml. An elixir starts
+  with the amount for the whole course (dose × times a day × days), a powder with 80 gr; change the total and the
+  rows follow. Type only the number in a row: ml or gr is added, and the total at the top follows. The elixir and the
+  powder print together on one label, each under its own heading with a line between them; untick **Print them together
+  on one label** for separate labels. The print gets smaller when there are many rows: a higher label (mm) is easier to read.
 - **Treatments to schedule** (Dashboard, for staff who can see clinical records): what doctors prescribed in the last
   180 days for patients of this location that nobody has booked yet, oldest first: treatment lines with sessions
   still to book ("3 of 6 to book"; "As required" when none is booked) and prescribed programmes not enrolled
@@ -500,6 +506,8 @@ Open the patient → More → **Red flags & privacy**.
   **Your own prescription** is marked "You wrote this prescription": another person should validate it. If nobody else
   can, write the reason; it is saved with the prescription ("Validated by the prescriber: …") and in the audit log.
   Then **Dispense**: pick the batches actually handed over for each prescription line. Stock is deducted at once.
+  "For how long" is always in days (3 to 90, with 15, 30 and 45); one medicine cycle is 30 days. Older prescriptions
+  that say "1 month" are counted as 30 days.
   When the doctor gave a duration ("For how long", for example 14 days), the quantity for the course is suggested
   (dose × times a day × days) with the batch that expires first and has enough stock; check and change it if needed.
   A formula mixed for one patient, such as 3(1) + 27P(3) + 33, is not in the pharmacy stock: choose **Mixed for this

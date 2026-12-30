@@ -22,8 +22,10 @@ const BOX = "h-12 text-[15px]";
 
 const FREQ = ["Once daily", "Twice daily", "Thrice daily", "As required"];
 const DURATION = ["1 day", "3 days", "7 days", "14 days", "21 days", "28 days"];
-/** How long a medicine is taken: printed on the prescription and used to suggest the quantity to dispense. */
-const MED_DURATION = ["3 days", "5 days", "7 days", "10 days", "14 days", "21 days", "28 days", "1 month", "2 months", "3 months"];
+/** How long a medicine is taken: printed on the prescription and used for the quantity to dispense and to bill. Always in
+ *  days: the clinic counts one medicine cycle as 30 days, never as a calendar month. (Older prescriptions may still say
+ *  "1 month"; that is counted as 30 days too.) */
+const MED_DURATION = [3, 5, 7, 10, 14, 15, 21, 28, 30, 45, 60, 90].map(n => `${n} days`);
 const LANGS: [Lang, string][] = [["en", "English"], ["me", "Crnogorski (Montenegrin)"]];
 
 interface TrRow { key: number; treatmentId: string; frequency: string; duration: string }
@@ -305,7 +307,7 @@ function Prescription() {
       </Card>
       {canDispensing && <DispensingHistoryCard data={dispensing} error={dispensingError} />}
       <Modal open={labelsRx !== null} onClose={() => setLabelsRx(null)} title="Labels for making the therapy" width="max-w-3xl"
-        description="One label per powder / elixir for the label maker: the total at the top and the weight of each part.">
+        description="For the label maker: the elixir and the powder with their totals and the amount of each part.">
         {labelsRx && <TherapyLabels key={labelsRx.prescription_id} rx={labelsRx} patientName={patient!.name} onDone={() => setLabelsRx(null)} />}
       </Modal>
       <Modal open={shipping !== null} onClose={() => setShipping(null)} title="DHL documents" width="max-w-3xl"
