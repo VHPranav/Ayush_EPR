@@ -11,7 +11,7 @@ import { fmtDate, fmtDateTime } from "@/lib/format";
 import { AYURVEDA_SECTION, ayurvedaRows, ayurvedaSummaryRows } from "@/lib/ayurveda";
 import { usePatient } from "@/lib/patient";
 import { TREATMENT_PLAN_SECTION, planRows, previousPlan } from "@/lib/treatment-plan";
-import { medicineSentence, treatmentSentence } from "@/lib/prescription-text";
+import { medicineSentence, mixedLines, treatmentSentence } from "@/lib/prescription-text";
 import { usePatientData } from "@/lib/use-patient-data";
 import { INV_STATUS } from "@/lib/investigations";
 import { INTAKE_FIELDS } from "@/lib/intake-form";
@@ -293,7 +293,7 @@ function RxEntry({ rx }: { rx: Prescription }) {
       {rx.diagnosis && <p className="m-0 mb-2 text-sm"><span className="text-xs font-medium text-muted">Diagnosis </span><b className="text-ink">{rx.diagnosis}</b></p>}
       {!!rx.medicines?.length && (
         <ol className="m-0 pl-5 text-sm text-ink-2">
-          {rx.medicines.map((m, i) => { const s = medicineSentence(m, lang); return <li key={i} className="py-0.5"><b className="text-ink">{s.heading}:</b> {s.text}</li>; })}
+          {mixedLines(rx.medicines).map(({ m, powders }, i) => { const s = medicineSentence(m, lang, powders); return <li key={i} className="py-0.5"><b className="text-ink">{s.heading}:</b> {s.text}</li>; })}
         </ol>
       )}
       {!!rx.treatments?.length && (

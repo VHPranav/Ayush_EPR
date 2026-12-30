@@ -12,7 +12,7 @@ import { useAuth } from "@/lib/auth";
 import { patientHome } from "@/lib/permissions";
 import { tabletLock } from "@/lib/tablet-lock";
 import { errMsg, fmtDateEU } from "@/lib/format";
-import { amountValue, blankAnswers, INTAKE_STEPS, intakeProblem, joinPhone, MONTHS, parseAmount, PERIODS, splitPhone, T, visibleAnswers, type Amount, type IntakeAnswers, type IntakeField } from "@/lib/intake-form";
+import { amountValue, blankAnswers, INTAKE_STEPS, intakeProblem, isShown, joinPhone, MONTHS, parseAmount, PERIODS, splitPhone, T, visibleAnswers, type Amount, type IntakeAnswers, type IntakeField } from "@/lib/intake-form";
 import type { Patient, PatientSummary } from "@/lib/types";
 import { Button } from "@/components/ui";
 import { askConfirm } from "@/components/confirm-dialog";
@@ -452,7 +452,7 @@ function PatientForm({ target, position, answers, setAnswers, onExit, onDone }: 
 
       {step < REVIEW ? (
         <div className="space-y-6">
-          {current.fields.filter(f => !f.showIf || answers[f.showIf] === "YES").map(f => (
+          {current.fields.filter(f => isShown(f, answers)).map(f => (
             <div key={f.key} id={`q-${f.key}`} className="scroll-mt-24">
               <Question field={f} value={answers[f.key]} onChange={set(f.key)} invalid={bad?.key === f.key} />
               {bad?.key === f.key && <p className="mt-2 text-base font-medium text-danger"><Bi t={bad.t} /></p>}
@@ -674,7 +674,7 @@ function Review({ answers, onEdit }: { answers: IntakeAnswers; onEdit: (step: nu
             <Button onClick={() => onEdit(i)}>{T.edit[0]} / {T.edit[1]}</Button>
           </div>
           <dl className="divide-y divide-line">
-            {s.fields.filter(f => !f.showIf || answers[f.showIf] === "YES").map(f => (
+            {s.fields.filter(f => isShown(f, answers)).map(f => (
               <div key={f.key} className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[2fr_3fr] sm:gap-4">
                 <dt className="text-sm font-medium text-muted">{f.en} / {f.me}</dt>
                 <dd className="m-0 whitespace-pre-wrap break-words text-base text-ink">{show(f)}</dd>

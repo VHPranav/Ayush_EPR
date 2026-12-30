@@ -101,7 +101,8 @@ and change anything, then sign and save; nothing is recorded until then, and **C
 answers is not used. Once an exam exists, **Fill from intake form** copies the answers in on request instead. The form checks the answers before going on: first and
 last name (letters only), the full date of birth (not in the future) and the mobile number are required; the email (optional, for patients who have none), city,
 weight (2 to 400 kg) and hours of sleep (0 to 24, or a range such as 6-7) must look right when given; answering Yes to allergies, smoking,
-alcohol or drugs needs the details. A problem is shown in red under the question, in English and Montenegrin.
+alcohol or drugs needs the details. Answering No to daily bowel movements opens an optional box for how often, e.g. "once every 7 days, with medicine";
+it shows in the record, on the Doctor page tag, in the initial exam and on the signed PDF. A problem is shown in red under the question, in English and Montenegrin.
 
 **Appointments** has a Calendar view and a List view.
 - **Calendar**: click a day in Month view, or a free slot in Week or Day view, to book with a doctor or a therapist;
@@ -336,6 +337,10 @@ reason; **Print** it. Void invoices are left out.
   is `web/public/logo.png` (printouts) and `server/assets/ayush-logo.png` (PDFs); replace both files to change it.
 - **Prescription**: medicines, herbal therapy (elixirs, powders, herbal capsules, herbal tablets, oil capsules and oils) and
   treatments. The pharmacy sees it for dispensing. **Print** in English or Montenegrin on the clinic letterhead.
+  **Elixir with powder:** write them as two lines (each has its own formula, stock and price). When both have the same time and
+  length, **Mix this powder with the elixir** is ticked and they print as one line: "Take 30 ml of herbal elixir ( … ) and mix
+  with 1 gr of herbal powder ( … ), 4 times a day". Untick it when the powder is taken on its own; read the line shown
+  under the row before saving. Prescriptions saved earlier keep their two separate lines.
   **Labels** (Prescription history) makes the label for mixing the therapy. Numbers in brackets are parts, and each name has
   one row with its whole amount: 27P(4) in 3 + 5 + 15 + 27P(4) + DRA for 3600 ml is one row of 1800ml. An elixir starts
   with the amount for the whole course (dose × times a day × days), a powder with 80 gr; change the total and the

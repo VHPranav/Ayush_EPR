@@ -1061,6 +1061,13 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal(noEmail.status, 201, JSON.stringify(noEmail.body));
       assert.equal((await pool.query('SELECT email FROM patients WHERE patient_id=$1', [noEmail.body.patientId])).rows[0].email, null);
       assert.equal((await call('POST', '/api/intake-forms', { answers: { name: 'Test Bad Email', phone: '+382 67 818 172', email: 'bad@' }, signature: sig })).status, 400);
+      // How often the bowels move is kept after "No" to daily movements, and dropped after "Yes".
+      for (const [n, daily, kept] of [[3, 'NO', 'Once every 7 days, with medicine'], [4, 'YES', '']]) {
+        const r = await call('POST', '/api/intake-forms', { answers: { name: `Test Bowels ${daily}`, phone: `+382 67 818 17${n}`, bowelDaily: daily, bowelOften: ' Once every 7 days, with medicine ' }, signature: sig });
+        assert.equal(r.status, 201, JSON.stringify(r.body));
+        const saved = await pool.query("SELECT payload FROM clinical_records WHERE patient_id=$1 AND section='INTAKE_FORM'", [r.body.patientId]);
+        assert.equal(saved.rows[0].payload.bowelOften, kept);
+      }
       // A different person: no warning.
       const other = await call('POST', '/api/intake-forms', { answers: { name: 'Test Unique Person', phone: '+382 67 999 000', email: 'test.unique@example.com' }, signature: sig });
       assert.equal((await call('GET', `/api/duplicate-flags?patientId=${other.body.patientId}`)).body.length, 0);

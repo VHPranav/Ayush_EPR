@@ -46,7 +46,7 @@ function fromIntake(a: Record<string, string>): Partial<Exam> {
   if (noTo.length) lines.push(`NO to ${noTo.join(" and ")}`);
   for (const [k, w, amount] of habits) if (yes(k)) lines.push(`YES to ${w}${a[amount] ? `: ${a[amount]}` : ""}`);
   if (a.sleepHours || a.sleepInterrupted) lines.push(`Sleeps about ${a.sleepHours || "?"} hrs${yes("sleepInterrupted") ? ", with interruptions" : no("sleepInterrupted") ? ", no interruptions" : ""}`);
-  if (a.bowelDaily) lines.push(yes("bowelDaily") ? "Daily bowels" : "No to daily bowels");
+  if (a.bowelDaily) lines.push(yes("bowelDaily") ? "Daily bowels" : `No to daily bowels${a.bowelOften ? `: ${a.bowelOften}` : ""}`);
   const split = (s: string) => s.split(/\r?\n|,|;/).map(x => x.trim()).filter(Boolean);
   const medicines = [...split(a.therapies ?? "").map(name => ({ ...blankMed("Medicine"), name })), ...split(a.supplements ?? "").map(name => ({ ...blankMed("Supplement"), name }))];
   return { diagnosis: a.diagnosis ?? "", observations: lines.map(l => `• ${l}`).join("\n"), ...(medicines.length ? { medicines: sortMeds(medicines) } : {}) };

@@ -9,7 +9,7 @@
     "lint": "eslint",
     "build:demo": "cross-env NEXT_PUBLIC_DEMO=1 next build",
     "demo": "cross-env NEXT_PUBLIC_DEMO=1 next dev -p 3100",
-    "test": "node --test lib/patient-requests.test.mjs lib/rich-text.test.mjs lib/labels.test.mjs"
+    "test": "node --test lib/patient-requests.test.mjs lib/rich-text.test.mjs lib/labels.test.mjs lib/prescription-text.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.55.0",

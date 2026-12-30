@@ -59,6 +59,7 @@ export const SECTIONS = [
     ['sleepHours', 'How many hours of sleep do you get?', 'Koliko sati sna imate?', 'text'],
     ['sleepInterrupted', 'Is your sleep interrupted?', 'Da li je san sa prekidima?', 'yesno'],
     ['bowelDaily', 'Do you have daily bowel movements?', 'Da li imate stolicu dnevno?', 'yesno'],
+    ['bowelOften', 'If not daily, how often', 'Ako ne svaki dan, koliko često', 'text'],
   ]],
   ['Therapies and supplements', 'Terapije i suplementacija', [
     ['therapies', 'Present therapies in use', 'Trenutne terapije koje koristite', 'long'],
@@ -66,8 +67,12 @@ export const SECTIONS = [
   ]],
 ];
 const FIELDS = SECTIONS.flatMap(([, , f]) => f);
-// An amount is only meaningful after a YES; it is dropped (and hidden on the PDF) otherwise.
-const AMOUNT_OF = { smokingAmount: 'smoking', alcoholAmount: 'alcohol', drugsAmount: 'drugs', allergies: 'allergiesAny' };
+// A follow-up is only meaningful after this answer to its yes/no question; it is dropped (and hidden on the PDF) otherwise.
+const FOLLOW_UPS = {
+  smokingAmount: ['smoking', 'YES'], alcoholAmount: ['alcohol', 'YES'], drugsAmount: ['drugs', 'YES'], allergies: ['allergiesAny', 'YES'],
+  bowelOften: ['bowelDaily', 'NO'],
+};
+const applies = (key, answers) => !FOLLOW_UPS[key] || answers[FOLLOW_UPS[key][0]] === FOLLOW_UPS[key][1];
 
 const MAX_TEXT = 4000;
 const MAX_SIGNATURE_BYTES = 600 * 1024;
@@ -88,7 +93,7 @@ export function cleanAnswers(raw) {
     if (kind === 'date' && s && dobError(s, en)) fail(400, `${en}: choose a valid date`);
     out[key] = s;
   }
-  for (const [amount, toggle] of Object.entries(AMOUNT_OF)) if (out[toggle] !== 'YES') out[amount] = '';
+  for (const key of Object.keys(FOLLOW_UPS)) if (!applies(key, out)) out[key] = '';
   if (!out.name) fail(400, 'Name is required');
   if (!out.phone) fail(400, 'Phone no. is required');
   const phoneProblem = phoneError(out.phone, 'Phone no.');
@@ -181,7 +186,7 @@ export async function renderIntakePdf({ answers, signature, uhid, submittedAt })
     page.drawText(`${en} / ${me}`, { x: M + 8, y, size: 10.5, font: bold, color: rgb(0.09, 0.32, 0.24) });
     y -= 26;
     for (const [key, fen, fme, kind] of fields) {
-      if (AMOUNT_OF[key] && answers[AMOUNT_OF[key]] !== 'YES') continue;
+      if (!applies(key, answers)) continue;
       const labels = [
         ...wrap(fen, bold, 9, labelW).map(t => ({ t, size: 9, font: bold, color: ink })),
         ...wrap(fme, regular, 8.5, labelW).map(t => ({ t, size: 8.5, font: regular, color: muted })),

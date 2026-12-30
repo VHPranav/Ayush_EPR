@@ -11,7 +11,7 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import { usePatientData } from "@/lib/use-patient-data";
 import type { Discharge, Patient, PrescriptionSettings, ProgrammeEnrolment } from "@/lib/types";
-import { medicineSentence, treatmentSentence, type Lang } from "@/lib/prescription-text";
+import { medicineSentence, mixedLines, treatmentSentence, type Lang } from "@/lib/prescription-text";
 import { AreaField, Button, Card, DataList, Field, Input, PageHead, RequirePatient, Select, TextField, ViewOnly } from "@/components/ui";
 import { askConfirm } from "@/components/confirm-dialog";
 
@@ -39,7 +39,7 @@ function fromRecord(p: Patient | null) {
   return {
     ...blank,
     diagnoses: latestDiagnosis(records),
-    medicines: rx ? lines((rx.medicines ?? []).map(m => medicineSentence(m, "en"))) : "",
+    medicines: rx ? lines(mixedLines(rx.medicines ?? []).map(({ m, powders }) => medicineSentence(m, "en", powders))) : "",
     procedures: rx ? lines((rx.treatments ?? []).map(t => treatmentSentence(t, "en"))) : "",
   };
 }

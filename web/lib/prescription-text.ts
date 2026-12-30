@@ -112,13 +112,34 @@ function durationText(d: string | null | undefined, lang: Lang) {
   return `Tokom ${n} ${unit}.`;
 }
 
-/** One therapy line as the clinic writes it: heading, plain text and printable segments. */
-export function medicineSentence(m: RxMedicine, lang: Lang): { heading: string; text: string; segs: Seg[] } {
+/** Saved as a powder's "mix with" when it is taken in the elixir of the same prescription. */
+export const MIX_ELIXIR: Bi = { en: "herbal elixir", me: "biljnim eliksirom" };
+const isElixirMix = (v: string | null | undefined) => /^(herbal )?elixir$|^(biljnim )?eliksirom$/i.test((v ?? "").trim());
+
+/** Each printed therapy line: a powder mixed into an elixir taken at the same times for as long joins the elixir's line. */
+export function mixedLines(meds: RxMedicine[]): { m: RxMedicine; powders: RxMedicine[] }[] {
+  const same = (a: RxMedicine, b: RxMedicine) => (["timing", "frequency", "duration"] as const).every(k => (a[k] ?? "").trim() === (b[k] ?? "").trim());
+  const into = new Map<RxMedicine, RxMedicine>();
+  meds.forEach((p, i) => {
+    if (p.form !== "POWDER" || !isElixirMix(p.anupana)) return;
+    // The elixir written before it, else the first one after it.
+    const e = [...meds.slice(0, i).reverse(), ...meds.slice(i + 1)].find(x => x.form === "ELIXIR" && same(x, p));
+    if (e) into.set(p, e);
+  });
+  return meds.filter(m => !into.has(m)).map(m => ({ m, powders: meds.filter(p => into.get(p) === m) }));
+}
+
+/** One therapy line as the clinic writes it: heading, plain text and printable segments. `powders` are mixed into it. */
+export function medicineSentence(m: RxMedicine, lang: Lang, powders: RxMedicine[] = []): { heading: string; text: string; segs: Seg[] } {
   const f = formOf(m.form);
   const dose = doseText(m.dose, lang);
   const name = m.medicine_name.trim();
-  const mix = m.anupana?.trim();
-  const when = timingSegs(m, dose, lang);
+  const mix = isElixirMix(m.anupana) ? MIX_ELIXIR[lang] : m.anupana?.trim();
+  const when = timingSegs(m, [dose, ...powders.map(p => doseText(p.dose, lang))].join(" + "), lang);
+  const mixed: Seg[][] = [
+    ...(mix ? [[{ t: mix, k: "hl" } as Seg]] : []),
+    ...powders.map((p): Seg[] => [{ t: doseText(p.dose, lang), k: "hlu" }, lang === "en" ? " of herbal powder " : " biljnog praha ", { t: `( ${p.medicine_name.trim()} )`, k: "hl" }]),
+  ];
   const what = (lang === "en"
     ? { ELIXIR: "of herbal elixir", POWDER: "of herbal powder", CAPSULE: "of herbal powder", TABLET: "", OIL_CAPSULE: "of herbal oil capsules", OIL: "of herbal oil", OTHER: "" }
     : { ELIXIR: "biljne tečnosti", POWDER: "biljnog praha", CAPSULE: "biljnog praha", TABLET: "", OIL_CAPSULE: "biljnog ulja", OIL: "biljnog ulja", OTHER: "" })[f.key] ?? "";
@@ -128,13 +149,13 @@ export function medicineSentence(m: RxMedicine, lang: Lang): { heading: string; 
     segs = [{ t: name, k: "hl" }, lang === "en" ? ": apply " : ": nanijeti ", { t: dose, k: "hlu" }, ...(when.length ? [", ", ...when] : []), "."];
   } else {
     segs = [lang === "en" ? "Take " : "Uzeti ", { t: dose, k: "hlu" }, ` ${what} `, formula,
-      ...(mix ? [lang === "en" ? " and mix with " : " pomiješati sa ", { t: mix, k: "hl" } as Seg] : []),
+      ...mixed.flatMap((x, i): Seg[] => [i ? (lang === "en" ? " and " : " i ") : lang === "en" ? " and mix with " : " pomiješati sa ", ...x]),
       ...(when.length ? [", ", ...when] : []), "."];
   }
   const dur = durationText(m.duration, lang);
   if (dur) segs.push(" ", dur);
-  if (m.instructions?.trim()) segs.push(" ", m.instructions.trim());
-  const heading = (mix && f.mixed ? f.mixed : f.label)[lang];
+  for (const x of [m, ...powders]) if (x.instructions?.trim()) segs.push(" ", x.instructions.trim());
+  const heading = (mixed.length && f.mixed ? f.mixed : f.label)[lang];
   return { heading, text: segText(segs), segs };
 }
 
@@ -169,8 +190,8 @@ export function prescriptionItems(rx: Prescription, lang: Lang, oralNote: string
   const L = LABELS[lang];
   const items: RxItem[] = [];
   let noted = false;
-  for (const m of rx.medicines ?? []) {
-    const s = medicineSentence(m, lang);
+  for (const { m, powders } of mixedLines(rx.medicines ?? [])) {
+    const s = medicineSentence(m, lang, powders);
     const segs = [...s.segs];
     // The breathing / fasting note follows the first oral therapy.
     if (!noted && formOf(m.form).oral && oralNote.trim()) { segs.push(" ", ...noteSegs(oralNote.trim())); noted = true; }

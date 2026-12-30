@@ -247,7 +247,7 @@ function intakeFlags(a: Record<string, string>): string[] {
   if (a.alcohol === "YES") out.push(`Drinks alcohol${amt("alcoholAmount")}`);
   if (a.drugs === "YES") out.push(`Takes drugs${amt("drugsAmount")}`);
   if (a.sleepInterrupted === "YES") out.push("Sleep interrupted");
-  if (a.bowelDaily === "NO") out.push("No daily bowel movement");
+  if (a.bowelDaily === "NO") out.push(`No daily bowel movement${a.bowelOften ? `: ${a.bowelOften}` : ""}`);
   return out;
 }
 

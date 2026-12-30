@@ -10,7 +10,7 @@ import { useToast } from "@/lib/toast";
 import { useFetch } from "@/lib/use-fetch";
 import type { DispensingHistory, Medicine, Prescription as Rx, PrescriptionSettings, Programme, RxMedicine as RxLine, StockItem, TreatmentMaster } from "@/lib/types";
 import { printPrescription } from "@/lib/print";
-import { doseValue, FORMS, formOf, medicineSentence, parseDose, TIMINGS, UNITS, type Lang } from "@/lib/prescription-text";
+import { doseValue, FORMS, formOf, medicineSentence, MIX_ELIXIR, mixedLines, parseDose, TIMINGS, UNITS, type Lang } from "@/lib/prescription-text";
 import { TherapyLabels } from "@/components/therapy-labels";
 import { DispensingHistoryCard } from "@/components/dispensing-history";
 import { AreaField, Button, Card, Empty, Field, Input, Modal, PageHead, Pill, RequirePatient, Select, TextField, ViewOnly } from "@/components/ui";
@@ -29,7 +29,9 @@ const MED_DURATION = [3, 5, 7, 10, 14, 15, 21, 28, 30, 45, 60, 90].map(n => `${n
 const LANGS: [Lang, string][] = [["en", "English"], ["me", "Crnogorski (Montenegrin)"]];
 
 interface TrRow { key: number; treatmentId: string; frequency: string; duration: string }
-interface MedRow { key: number; form: string; name: string; amount: string; unit: string; timing: string; customTiming: string; mix: string; instructions: string; duration: string }
+interface MedRow { key: number; form: string; name: string; amount: string; unit: string; timing: string; customTiming: string; mix: string; instructions: string; duration: string;
+  /** A powder taken in the elixir; until the doctor ticks or unticks it, yes when both have the same times and length. */
+  inElixir?: boolean }
 
 let keySeq = 0;
 /** The dose unit a new or re-formed therapy row starts with. */
@@ -104,10 +106,14 @@ function Prescription() {
   const setMedName = (key: number, name: string) => patchM(key, { name });
   const setMedForm = (key: number, form: string) => patchM(key, { form, unit: unitFor(form) });
 
+  const elixirs = medicines.filter(m => m.form === "ELIXIR");
+  const sameCourse = (a: MedRow, b: MedRow) => a.timing === b.timing && a.duration === b.duration && (a.timing !== "CUSTOM" || a.customTiming.trim() === b.customTiming.trim());
+  const inElixir = (m: MedRow) => m.form === "POWDER" && elixirs.length > 0 && (m.inElixir ?? (!m.mix.trim() && !!m.timing && elixirs.some(e => sameCourse(e, m))));
+
   const toLine = (m: MedRow) => ({
     name: m.name.trim(), form: m.form, dose: doseValue(m.amount, m.unit),
     frequency: m.timing === "CUSTOM" ? m.customTiming.trim() : TIMINGS.find(t => t.key === m.timing)?.text.en ?? "",
-    timing: m.timing, anupana: m.mix.trim(), route: formOf(m.form).oral ? "Oral" : "External", instructions: m.instructions.trim(), duration: m.duration,
+    timing: m.timing, anupana: inElixir(m) ? MIX_ELIXIR[language] : m.mix.trim(), route: formOf(m.form).oral ? "Oral" : "External", instructions: m.instructions.trim(), duration: m.duration,
   });
 
   async function save() {
@@ -146,6 +152,10 @@ function Prescription() {
     if (!printPrescription(patient!, rx, settings, lang)) toast("Allow pop-ups for this site to print");
   };
 
+  // The therapy lines as they will print, with a powder that goes into the elixir on the elixir's line.
+  const previewLines = medicines.map(m => ({ ...toLine(m), medicine_name: m.name || "…", dose: m.amount ? doseValue(m.amount, m.unit) : "…" }));
+  const printed = mixedLines(previewLines);
+
   return (
     <>
       {!canWrite && <ViewOnly what="prescriptions" />}
@@ -173,8 +183,9 @@ function Prescription() {
 
       <Card title="Herbal therapy">
         <div className="space-y-3">
-          {medicines.map(m => {
-            const preview = medicineSentence({ ...toLine(m), medicine_name: m.name || "…", dose: m.amount ? doseValue(m.amount, m.unit) : "…", instructions: m.instructions }, language);
+          {medicines.map((m, i) => {
+            const line = printed.find(x => x.m === previewLines[i]);
+            const preview = line && medicineSentence(line.m, language, line.powders);
             const f = formOf(m.form);
             return (
               <div key={m.key} className="rounded-xl bg-subtle p-4">
@@ -198,9 +209,16 @@ function Prescription() {
                 </div>
                 <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-2">
                   {m.timing === "CUSTOM" && <Input className={BOX} placeholder={language === "me" ? "Kada, npr. svako veče u 20.00h" : "When, e.g. at 8pm every night"} aria-label="When (custom)" value={m.customTiming} onChange={e => patchM(m.key, { customTiming: e.target.value })} />}
-                  {f.oral && f.key !== "CAPSULE" && f.key !== "OIL_CAPSULE" && f.key !== "TABLET" && <Input className={BOX} placeholder={language === "me" ? "Pomiješati sa… (npr. eliksirom)" : "Mix with… (e.g. elixir)"} aria-label="Mix with" value={m.mix} onChange={e => patchM(m.key, { mix: e.target.value })} />}
+                  {f.oral && f.key !== "CAPSULE" && f.key !== "OIL_CAPSULE" && f.key !== "TABLET" && !inElixir(m) && <Input className={BOX} placeholder={language === "me" ? "Pomiješati sa… (npr. eliksirom)" : "Mix with… (e.g. elixir)"} aria-label="Mix with" value={m.mix} onChange={e => patchM(m.key, { mix: e.target.value })} />}
                   <Input placeholder={language === "me" ? "Dodatna uputstva" : f.key === "OIL" ? "e.g. use on the vertex/crown of the head; wash or wipe in the morning" : "Extra instructions"} aria-label="Instructions" value={m.instructions} onChange={e => patchM(m.key, { instructions: e.target.value })} className={BOX} />
                 </div>
+                {f.key === "POWDER" && elixirs.length > 0 && (
+                  <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-sm text-ink-2">
+                    <input type="checkbox" checked={inElixir(m)} onChange={e => patchM(m.key, { inElixir: e.target.checked })} className="h-4 w-4 accent-brand" />
+                    Mix this powder with the elixir (printed as one line)
+                  </label>
+                )}
+                {inElixir(m) && preview && <p className="mb-0 mt-2 text-sm text-warn">To print them as one line, choose the same time and length for the powder and the elixir.</p>}
                 {(() => {
                   const l = listed(m.name, m.form);
                   return l ? (
@@ -211,7 +229,7 @@ function Prescription() {
                     </p>
                   ) : null;
                 })()}
-                <p className="mb-0 mt-3 text-[15px] text-ink-2"><b>{preview.heading}:</b> {preview.text}</p>
+                <p className="mb-0 mt-3 text-[15px] text-ink-2">{preview ? <><b>{preview.heading}:</b> {preview.text}</> : "Printed on the elixir's line, as mixed with it."}</p>
               </div>
             );
           })}
@@ -283,7 +301,7 @@ function Prescription() {
             </div>
             {x.medicines?.length ? (
               <ol className="m-0 mt-2 pl-5 text-sm text-ink-2">
-                {x.medicines.map((m, i) => { const s = medicineSentence(m, x.language ?? "en"); return <li key={i} className="py-0.5"><b className="text-ink">{s.heading}:</b> {s.text}</li>; })}
+                {mixedLines(x.medicines).map(({ m, powders }, i) => { const s = medicineSentence(m, x.language ?? "en", powders); return <li key={i} className="py-0.5"><b className="text-ink">{s.heading}:</b> {s.text}</li>; })}
               </ol>
             ) : null}
             {x.treatments?.length ? (

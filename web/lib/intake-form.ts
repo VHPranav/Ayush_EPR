@@ -9,8 +9,9 @@ export interface IntakeField {
   en: string;
   me: string;
   kind: FieldKind;
-  /** Only shown (and kept) when this yes/no field is answered YES. */
+  /** Only shown (and kept) when this yes/no field is answered YES, or NO with `showOn: "NO"`. */
   showIf?: string;
+  showOn?: "NO";
   placeholder?: string;
   /** kind "amount": the units the patient picks from, [English, Montenegrin]; the first is the default. */
   units?: (readonly [string, string])[];
@@ -63,6 +64,7 @@ export const INTAKE_STEPS: IntakeStep[] = [
       { key: "sleepHours", en: "How many hours of sleep do you get?", me: "Koliko sati sna imate?", kind: "range", placeholder: "7 / 6-7" },
       { key: "sleepInterrupted", en: "Is your sleep interrupted?", me: "Da li je san sa prekidima?", kind: "yesno" },
       { key: "bowelDaily", en: "Do you have daily bowel movements?", me: "Da li imate stolicu dnevno?", kind: "yesno" },
+      { key: "bowelOften", en: "If not daily, how often?", me: "Ako ne svaki dan, koliko često?", kind: "text", showIf: "bowelDaily", showOn: "NO", placeholder: "e.g. once every 7 days, with medicine / npr. jednom u 7 dana, uz lijek" },
     ],
   },
   {
@@ -76,12 +78,14 @@ export const INTAKE_STEPS: IntakeStep[] = [
 
 export const INTAKE_FIELDS = INTAKE_STEPS.flatMap(s => s.fields);
 export type IntakeAnswers = Record<string, string>;
+/** Whether a question is asked: always, or for a follow-up when its yes/no question has the answer it belongs to. */
+export const isShown = (f: IntakeField, a: IntakeAnswers) => !f.showIf || a[f.showIf] === (f.showOn ?? "YES");
 export const blankAnswers = (): IntakeAnswers => Object.fromEntries(INTAKE_FIELDS.map(f => [f.key, ""]));
 
 /** Answers with follow-up questions cleared when their yes/no is not YES (the server does the same). */
 export function visibleAnswers(a: IntakeAnswers): IntakeAnswers {
   const out = { ...a };
-  for (const f of INTAKE_FIELDS) if (f.showIf && a[f.showIf] !== "YES") out[f.key] = "";
+  for (const f of INTAKE_FIELDS) if (!isShown(f, a)) out[f.key] = "";
   return out;
 }
 
@@ -256,7 +260,7 @@ const isNum = (v: string) => /^\d+([.,]\d+)?$/.test(v.trim());
  * and scroll to it), or null when the step is fine. Hidden follow-up questions are not checked.
  */
 export function intakeProblem(step: number, a: IntakeAnswers): { key: string; t: readonly [string, string] } | null {
-  const fields = (INTAKE_STEPS[step]?.fields ?? []).filter(f => !f.showIf || a[f.showIf] === "YES");
+  const fields = (INTAKE_STEPS[step]?.fields ?? []).filter(f => isShown(f, a));
   for (const f of fields) {
     const v = (a[f.key] ?? "").trim();
     const bad = (t: readonly [string, string]) => ({ key: f.key, t });
