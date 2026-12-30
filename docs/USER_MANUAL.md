@@ -132,6 +132,9 @@ booking does not offer it). Choose the **Length**; a 60-minute visit fills the w
 every weekday, a number of times. In Week and Day view, **drag** an appointment to another time or day (in Day view, to
 another doctor's column) and drag its **bottom edge** to make it longer or shorter; or open it and use **Edit / move**
 (date, time, length, doctor, type, reason). **No-show** marks a patient who did not come (struck through in red).
+**Cancelled** appointments stay for reference, in red: in Week and Day view in the **Cancelled** row at the bottom of the same day
+(or doctor), in Month view under the day's other appointments. Their time is free to book again and they are not counted;
+click one for its details.
 **Delete** removes a booking made by mistake (with a repeated booking: only this one, or this and the following); a visit
 that took place, has an invoice, or was booked online cannot be deleted — cancel it instead. In the list, **Complete**,
 **No-show** and **Cancel** change status; **History** shows every change to the appointment — moves, change of doctor,

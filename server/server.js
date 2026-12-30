@@ -1315,7 +1315,7 @@ app.get('/api/activity/mine', auth, async (req, res) => {
   res.json(rows);
 });
 
-// Every appointment starting in [from, to) for the calendar view (all statuses; the UI fades cancelled ones).
+// Every appointment starting in [from, to) for the calendar view (all statuses; the UI lists cancelled ones in red under the day).
 app.get('/api/appointments', auth, requirePerm('appointments.read'), async (req, res) => {
   const from = new Date(String(req.query.from || '')), to = new Date(String(req.query.to || ''));
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from || to - from > 100 * 864e5) return res.status(400).json({ error: 'Choose a valid date range (up to 100 days)' });

@@ -86,8 +86,11 @@ const STATUS_LABEL: Record<string, string> = { SCHEDULED: "Scheduled", CHECKED_I
 const statusLabel = (s: string) => STATUS_LABEL[s] ?? titleCase(s.replace("_", " "));
 const statusTone = (s: string): "green" | "gray" | "sky" | "red" | "amber" => (s === "SCHEDULED" ? "green" : s === "COMPLETED" ? "gray" : s === "IN_CONSULTATION" ? "sky" : s === "NO_SHOW" || s === "CANCELLED" ? "red" : "amber");
 const endOf = (a: CalAppt) => new Date(new Date(a.appointment_at).getTime() + a.duration_minutes * 60_000);
-/** Faded and struck through: cancelled, or the patient did not come. */
-const markStyle = (a: CalAppt) => (a.status === "CANCELLED" ? "opacity-40 line-through" : a.status === "NO_SHOW" ? "opacity-60 line-through decoration-danger decoration-2" : a.status === "COMPLETED" ? "opacity-70" : "");
+/** Cancelled appointments stay for reference (the clinic's request), in red under the day's other appointments. */
+const isCancelled = (a: CalAppt) => a.status === "CANCELLED";
+const CANCELLED_CARD = { head: "bg-[#f9c6c6] text-[#a11212]", body: "bg-[#fdeaea] text-[#a11212]" };
+/** Struck through: the patient did not come. Faded: the visit is over. */
+const markStyle = (a: CalAppt) => (a.status === "NO_SHOW" ? "opacity-60 line-through decoration-danger decoration-2" : a.status === "COMPLETED" ? "opacity-70" : "");
 const blockName = (b: CalendarBlock) => b.title || (b.kind === "LUNCH" ? "Lunch" : "Meeting");
 
 /** A meeting or lunch drawn like an appointment, so one layout handles both. */
@@ -109,6 +112,21 @@ function repeatTimes(date: string, time: string, every: string, count: number): 
     out.push(t.toISOString());
   }
   return out;
+}
+
+/** One line of the calendar: the time on its coloured chip, then the name. Red when cancelled. */
+function LineCard({ a, onOpen }: { a: CalAppt; onOpen: (a: CalAppt) => void }) {
+  const card = isCancelled(a) ? CANCELLED_CARD : cardOf(a.type);
+  const note = isCancelled(a) ? "cancelled" : a.status === "NO_SHOW" ? "no-show" : null;
+  const time = hhmm(new Date(a.appointment_at));
+  return (
+    <button type="button" onClick={e => { e.stopPropagation(); onOpen(a); }} title={[`${time} ${a.name}`, a.provider_name, a.room_name, note].filter(Boolean).join(" · ")}
+      className={`flex w-full overflow-hidden rounded-md text-left text-xs leading-tight ring-1 ring-black/5 hover:shadow-xs ${card.body} ${markStyle(a)}`}>
+      <span className={`shrink-0 px-1.5 py-0.5 font-semibold ${card.head}`}>{time}</span>
+      <span className="min-w-0 truncate px-1.5 py-0.5 font-medium">{a.name}</span>
+      {note === "cancelled" && <span className="sr-only">, cancelled</span>}
+    </button>
+  );
 }
 
 type View = "day" | "week" | "month";
@@ -471,6 +489,7 @@ export function AppointmentCalendar() {
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
         {legend.map(t => <span key={t} className={`rounded-md border-l-4 px-2 py-0.5 ${styleOf(t)}`}>{typeLabel(t)}</span>)}
         <span className="rounded-md px-2 py-0.5 text-ink-2 line-through decoration-danger decoration-2">No-show</span>
+        <span className={`rounded-md px-2 py-0.5 ${CANCELLED_CARD.body}`}>Cancelled</span>
         {canWrite && <span className="text-muted">{view === "month" ? "Click a day to book, or the date to see its hours." : "Click an empty slot to book. Drag an appointment to move it; drag its bottom edge to change the length."}</span>}
       </div>
       {error ? <p className="text-sm text-danger">Could not load appointments: {error}</p> : null}
@@ -487,14 +506,15 @@ export function AppointmentCalendar() {
           </div>
           <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))]">
             {Array.from({ length: 42 }, (_, i) => addDays(range[0], i)).flatMap((d, i) => {
-              const dayItems = shown.filter(a => sameDay(new Date(a.appointment_at), d) && a.status !== "CANCELLED").sort((x, y) => +new Date(x.appointment_at) - +new Date(y.appointment_at));
+              const dayItems = shown.filter(a => sameDay(new Date(a.appointment_at), d)).sort((x, y) => Number(isCancelled(x)) - Number(isCancelled(y)) || +new Date(x.appointment_at) - +new Date(y.appointment_at));
               const inMonth = d.getMonth() === cur.getMonth();
               const isToday = ready && sameDay(d, today);
               const weekend = i % 7 > 4;
               // As many appointment lines as the box has room for; the rest behind "+N more".
               const fits = Math.max(1, Math.floor((monthRowH - 40) / 22));
               const visible = dayItems.length > fits ? dayItems.slice(0, fits - 1) : dayItems;
-              const patients = dayItems.filter(a => !a.block).length;
+              const onlyCancelledHidden = dayItems.slice(visible.length).every(isCancelled);
+              const patients = dayItems.filter(a => !a.block && !isCancelled(a)).length;
               const bookable = canWrite; // past days too: staff confirm when saving
               const bookDay = () => book(d, isToday ? Math.max((9 - START_H) * 60, Math.ceil(((today.getHours() - START_H) * 60 + today.getMinutes() + 1) / 30) * 30) : (9 - START_H) * 60, doctor);
               const gutter = i % 7 === 0 ? [<div key={`w${ymd(d)}`} style={{ height: monthRowH }} className={`pt-2.5 text-center text-xs font-medium text-muted ${i >= 7 ? "border-t border-line" : ""}`}>W{isoWeek(d)}</div>] : [];
@@ -519,15 +539,9 @@ export function AppointmentCalendar() {
                     </span>
                   </div>
                   <div className="min-h-0 flex-1 space-y-0.5 px-1.5 pb-1.5 pt-1">
-                    {visible.map(a => (
-                      <button key={a.appointment_id} type="button" onClick={e => { e.stopPropagation(); setSelected(a); }} title={`${hhmm(new Date(a.appointment_at))} ${a.name}${a.provider_name ? ` · ${a.provider_name}` : ""}${a.room_name ? ` · ${a.room_name}` : ""}${a.status === "NO_SHOW" ? " · no-show" : ""}`}
-                        className={`flex w-full overflow-hidden rounded-md text-left text-xs leading-tight ring-1 ring-black/5 hover:shadow-xs ${cardOf(a.type).body} ${markStyle(a)}`}>
-                        <span className={`shrink-0 px-1.5 py-0.5 font-semibold ${cardOf(a.type).head}`}>{hhmm(new Date(a.appointment_at))}</span>
-                        <span className="min-w-0 truncate px-1.5 py-0.5 font-medium">{a.name}</span>
-                      </button>
-                    ))}
+                    {visible.map(a => <LineCard key={a.appointment_id} a={a} onOpen={setSelected} />)}
                     {dayItems.length > visible.length && (
-                      <button type="button" onClick={e => { e.stopPropagation(); setCrowd(dayItems); }} aria-label={`Show ${dayItems.length - visible.length} more appointments`} title={`Show all ${dayItems.length} appointments on this day`} className="whitespace-nowrap rounded-md px-1.5 text-xs font-semibold text-brand hover:bg-brand-soft">+{dayItems.length - visible.length} more</button>
+                      <button type="button" onClick={e => { e.stopPropagation(); setCrowd(dayItems); }} aria-label={`Show ${dayItems.length - visible.length} more appointments`} title={`Show all ${dayItems.length} appointments on this day`} className={`whitespace-nowrap rounded-md px-1.5 text-xs font-semibold ${onlyCancelledHidden ? "text-[#a11212] hover:bg-[#fdeaea]" : "text-brand hover:bg-brand-soft"}`}>+{dayItems.length - visible.length} {onlyCancelledHidden ? "cancelled" : "more"}</button>
                     )}
                   </div>
                 </div>
@@ -544,7 +558,7 @@ export function AppointmentCalendar() {
               <div className="w-14 shrink-0" />
               {columns.map(c => {
                 const isToday = ready && sameDay(c.date, today);
-                const count = c.items.filter(a => a.status !== "CANCELLED" && !a.block).length;
+                const count = c.items.filter(a => !isCancelled(a) && !a.block).length;
                 return view === "week" ? (
                   <button key={c.key} type="button" data-col={ready ? c.date.toLocaleDateString(undefined, { weekday: "short" }) : ""} title="Open this day" onClick={() => { setAnchor(c.date); setView("day"); }}
                     className={`flex flex-1 items-center justify-center gap-1.5 border-l border-line text-xs uppercase tracking-wide hover:bg-hover ${isToday ? "bg-subtle font-bold text-ink" : "font-medium text-muted"}`}>
@@ -589,7 +603,7 @@ export function AppointmentCalendar() {
                     </div>
                   )}
                   {(() => {
-                    const { drawn, more } = visibleLayout(c.items, view === "week" ? 1 : 3);
+                    const { drawn, more } = visibleLayout(c.items.filter(a => !isCancelled(a)), view === "week" ? 1 : 3);
                     const yOf = (t: number) => { const d = new Date(t); return ((d.getHours() * 60 + d.getMinutes() - START_H * 60) / 60) * hourH; };
                     const ghost = drag?.moved ? dropOf(drag) : null;
                     return (
@@ -659,6 +673,22 @@ export function AppointmentCalendar() {
                 </div>
               ))}
             </div>
+            {/* Cancelled appointments, under each day (or doctor); the strip stays in sight while the hours scroll. */}
+            {columns.some(c => c.items.some(isCancelled)) && (
+              <div role="group" aria-label="Cancelled appointments" className="sticky bottom-0 z-20 flex border-t-2 border-[#e5a3a3] bg-white">
+                <div className="flex w-14 shrink-0 items-start justify-center pt-1.5 text-[10px] font-semibold leading-tight text-[#a11212]">Cancelled</div>
+                {columns.map(c => {
+                  const gone = c.items.filter(isCancelled).sort((x, y) => +new Date(x.appointment_at) - +new Date(y.appointment_at));
+                  const lines = gone.length > 3 ? gone.slice(0, 2) : gone;
+                  return (
+                    <div key={c.key} className="min-w-0 flex-1 space-y-0.5 border-l border-line p-1">
+                      {lines.map(a => <LineCard key={a.appointment_id} a={a} onOpen={setSelected} />)}
+                      {gone.length > lines.length && <button type="button" onClick={() => setCrowd(gone)} aria-label={`Show all ${gone.length} cancelled appointments`} className="whitespace-nowrap rounded-md px-1.5 text-xs font-semibold text-[#a11212] hover:bg-[#fdeaea]">+{gone.length - lines.length} more</button>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
         {/* Days (or doctors) outside the window: a fade and a button at that edge that scrolls to them. */}
@@ -676,7 +706,7 @@ export function AppointmentCalendar() {
         </div>
       )}
 
-      <Modal open={!!crowd} onClose={() => setCrowd(null)} title={crowd ? (view === "month" ? `${crowd.length} on ${new Date(crowd[0].appointment_at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}` : `${crowd.length} around ${hhmm(new Date(crowd[0].appointment_at))}`) : ""} description="Pick one to see its details.">
+      <Modal open={!!crowd} onClose={() => setCrowd(null)} title={crowd ? (crowd.every(isCancelled) ? `${crowd.length} cancelled on ${new Date(crowd[0].appointment_at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}` : view === "month" ? `${crowd.length} on ${new Date(crowd[0].appointment_at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}` : `${crowd.length} around ${hhmm(new Date(crowd[0].appointment_at))}`) : ""} description="Pick one to see its details.">
         <ul className="m-0 list-none divide-y divide-line p-0">
           {(crowd ?? []).map(a => (
             <li key={a.appointment_id}>
