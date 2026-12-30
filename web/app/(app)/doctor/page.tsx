@@ -10,6 +10,8 @@ import { usePatient } from "@/lib/patient";
 import { useToast } from "@/lib/toast";
 import { useDraft } from "@/lib/use-draft";
 import { DiscardDraftButton, DraftBanner, DraftStatus } from "@/components/draft-status";
+import type { Mark, TextStyle } from "@/lib/rich-text";
+import { RichField, StyledText } from "@/components/rich-text";
 import type { ClinicalPayload, ClinicalRecord, Patient } from "@/lib/types";
 import { AGNI, AMA, ASHTAVIDHA, KOSHTA, NIDRA, OJAS, PRAKRITI } from "@/lib/ayurveda";
 import { AreaField, Button, Card, Empty, Grid, GrowField, PageHead, Pill, RequirePatient, SelectField, TextField, ViewOnly } from "@/components/ui";
@@ -17,8 +19,8 @@ import { ClinicalDocumentsCard } from "@/components/clinical-documents";
 import { askConfirm } from "@/components/confirm-dialog";
 
 const VITALS = [["bp", "BP"], ["pulse", "Pulse"], ["temp", "Temperature"], ["spo2", "SpO₂"], ["height", "Height"], ["weight", "Weight"], ["bmi", "BMI"], ["rr", "Respiratory rate"]] as const;
-/** Big, comfortable boxes for typing clinical text; in Chrome/Edge they also grow with what is typed. */
-const NOTE_BOX = "min-h-[170px] max-h-[520px] text-[15px] leading-relaxed [field-sizing:content]";
+/** Big, comfortable boxes for typing clinical text; they also grow with what is typed. */
+const NOTE_BOX = "min-h-[170px] max-h-[520px] text-[15px] leading-relaxed";
 /** The Ayurveda Assessment card (Prakriti, Agni, Ashtavidha Pariksha …) is not shown on the Doctor page. */
 const SHOW_AYURVEDA_ASSESSMENT = false as boolean;
 
@@ -103,18 +105,21 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
     return base;
   };
   const [f, setF] = useState<Form>(initial);
+  // Bold, size… of the text boxes, by payload field; the text in `f` stays plain.
+  const [styles, setStyles] = useState<TextStyle>(() => latest?.payload?.textStyle ?? {});
   const [dirty, setDirty] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   // Typing is kept as an unsigned draft on the server, so nothing is lost before signing.
-  const draft = useDraft<{ form: Form }>({
-    patientId: patient.patient_id, section: "INTEGRATED_CLINICAL_ASSESSMENT", value: { form: f }, dirty, enabled: canWrite,
-    signedAt: latest?.created_at, onRestore: d => { if (d.form) { setF({ ...initial(), ...d.form }); setDirty(true); } },
+  const draft = useDraft<{ form: Form; styles?: TextStyle }>({
+    patientId: patient.patient_id, section: "INTEGRATED_CLINICAL_ASSESSMENT", value: { form: f, styles }, dirty, enabled: canWrite,
+    signedAt: latest?.created_at, onRestore: d => { if (d.form) { setF({ ...initial(), ...d.form }); setStyles(d.styles ?? {}); setDirty(true); } },
   });
   async function discardDraft() {
     if (!await askConfirm("Discard your unsigned draft? The form goes back to the last signed record.", { danger: true })) return;
     try {
       await draft.discard();
       setF(initial());
+      setStyles(latest?.payload?.textStyle ?? {});
       setDirty(false);
       toast("Draft discarded");
     } catch (e) { toast(errMsg(e)); }
@@ -132,10 +137,16 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
     });
   };
 
+  const rich = (k: keyof Form, field: string) => ({
+    value: f[k], marks: styles[field], disabled: !canWrite,
+    onChange: (v: string, marks: Mark[]) => { set(k)(v); setStyles(s => ({ ...s, [field]: marks })); },
+  });
+
   async function save() {
     await draft.beforeSign();
+    const textStyle = Object.fromEntries(Object.entries(styles).filter(([, m]) => m.length));
     try {
-      await api(`/api/patients/${patient.patient_id}/clinical-records`, { body: { encounterId: patient!.encounters?.find(e => e.status === "OPEN")?.encounter_id, section: "INTEGRATED_CLINICAL_ASSESSMENT", payload: toPayload(f) } });
+      await api(`/api/patients/${patient.patient_id}/clinical-records`, { body: { encounterId: patient!.encounters?.find(e => e.status === "OPEN")?.encounter_id, section: "INTEGRATED_CLINICAL_ASSESSMENT", payload: { ...toPayload(f), ...(Object.keys(textStyle).length ? { textStyle } : {}) } } });
       draft.signed();
       setDirty(false);
       setSavedAt(new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false }));
@@ -158,19 +169,19 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
       {!canWrite && <ViewOnly what="the clinical record" />}
       <DraftBanner draft={draft} signedBy={latest?.author_name} onDiscard={discardDraft} />
       <Card id="doc-assessment" className={`mb-3 ${JUMP_TARGET}`} title="Clinical Assessment">
-        <AreaField className={NOTE_BOX} label="Chief complaints" value={f.cc} onChange={set("cc")} />
+        <RichField className={NOTE_BOX} label="Chief complaints" {...rich("cc", "chiefComplaints")} />
         <Grid cols={2}>
-          <AreaField className={NOTE_BOX} label="History of Present Illness (HPI)" value={f.hpi} onChange={set("hpi")} />
-          <AreaField className={NOTE_BOX} label="Past medical/surgical history" value={f.past} onChange={set("past")} />
+          <RichField className={NOTE_BOX} label="History of Present Illness (HPI)" {...rich("hpi", "hpi")} />
+          <RichField className={NOTE_BOX} label="Past medical/surgical history" {...rich("past", "pastHistory")} />
         </Grid>
         <Grid cols={4}>
           {VITALS.map(([k, label]) => <TextField key={k} label={k === "height" ? "Height (cm)" : k === "weight" ? "Weight (kg)" : k === "bmi" ? "BMI (auto)" : label} value={f[k]} onChange={set(k)} readOnly={k === "bmi"} />)}
         </Grid>
         <Grid cols={2}>
-          <AreaField className={NOTE_BOX} label="Family/social/lifestyle" value={f.family} onChange={set("family")} />
-          <AreaField className={NOTE_BOX} label="Diagnosis / assessment" value={f.modernDx} onChange={set("modernDx")} />
+          <RichField className={NOTE_BOX} label="Family/social/lifestyle" {...rich("family", "familyHistory")} />
+          <RichField className={NOTE_BOX} label="Diagnosis / assessment" {...rich("modernDx", "modernDiagnosis")} />
         </Grid>
-        <AreaField label="Differential diagnosis (optional)" value={f.diffDx} onChange={set("diffDx")} placeholder="Other conditions considered, and why they are less likely…" />
+        <RichField className="min-h-[88px] max-h-[520px] text-[15px] leading-relaxed" label="Differential diagnosis (optional)" {...rich("diffDx", "differentialDiagnosis")} placeholder="Other conditions considered, and why they are less likely…" />
       </Card>
 
       {/* Hidden at the clinic's request; values saved earlier are kept in the form and saved again unchanged. */}
@@ -202,11 +213,11 @@ function AssessmentForm({ latest, nurseVitals, patient }: { latest?: ClinicalRec
       </Card>}
 
       <Card id="doc-correlation" className={`mb-3 ${JUMP_TARGET}`} title="Clinical Correlation" aside={<Pill>Clinician authored</Pill>}>
-        <AreaField className={NOTE_BOX} label="Findings" value={f.find} onChange={set("find")} />
-        <AreaField className={NOTE_BOX} label="Correlation" value={f.corr} onChange={set("corr")} />
+        <RichField className={NOTE_BOX} label="Findings" {...rich("find", "findings")} />
+        <RichField className={NOTE_BOX} label="Correlation" {...rich("corr", "correlation")} />
         <Grid cols={2}>
-          <AreaField className={NOTE_BOX} label="Impression" value={f.impression} onChange={set("impression")} />
-          <AreaField className={NOTE_BOX} label="Goals / safety / monitoring" value={f.goals} onChange={set("goals")} />
+          <RichField className={NOTE_BOX} label="Impression" {...rich("impression", "integratedImpression")} />
+          <RichField className={NOTE_BOX} label="Goals / safety / monitoring" {...rich("goals", "goalsSafety")} />
         </Grid>
       </Card>
       {canWrite && (
@@ -257,7 +268,7 @@ function IntakeFormCard() {
       <dl className="m-0 mt-2 grid grid-cols-1 gap-x-6 gap-y-1.5 text-sm text-ink-2 md:grid-cols-2">
         {INTAKE_FIELDS.filter(f => a[f.key] && f.key !== "name").map(f => (
           <div key={f.key}>
-            <dt className="inline font-medium text-ink">{f.en}: </dt>
+            <dt className="inline font-bold text-ink">{f.en.replace(/\?$/, "")}: </dt>
             <dd className="inline whitespace-pre-wrap">{f.kind === "yesno" ? (a[f.key] === "YES" ? "Yes" : "No") : f.kind === "date" ? fmtDate(a[f.key]) : a[f.key]}</dd>
           </div>
         ))}
@@ -283,7 +294,7 @@ function IntakeFormCard() {
         <dl className="m-0 mt-2 grid grid-cols-1 gap-x-6 gap-y-1.5 text-sm text-ink-2 md:grid-cols-2">
           {keyRows.map(x => (
             <div key={x.key}>
-              <dt className="inline font-medium text-ink">{x.en.replace(/\?$/, "")}: </dt>
+              <dt className="inline font-bold text-ink">{x.en.replace(/\?$/, "")}: </dt>
               <dd className="inline whitespace-pre-wrap">{a[x.key]}</dd>
             </div>
           ))}
@@ -314,8 +325,8 @@ function PreviousAssessments() {
         <details key={r.record_id} className="border-b border-line py-2 last:border-0">
           <summary className="cursor-pointer text-sm"><b>{fmtDateTime(r.created_at)}</b>{r.author_name ? ` · ${r.author_name}` : ""}{r.payload?.modernDiagnosis ? ` — ${r.payload.modernDiagnosis}` : ""}</summary>
           <dl className="m-0 mt-2 grid grid-cols-1 gap-x-6 gap-y-1 text-sm text-ink-2 md:grid-cols-2">
-            {([["Chief complaints", r.payload?.chiefComplaints], ["History of Present Illness (HPI)", r.payload?.hpi], ["Diagnosis / assessment", r.payload?.modernDiagnosis], ["Differential diagnosis", r.payload?.differentialDiagnosis], ["Prakriti", r.payload?.prakriti], ["Agni", r.payload?.agni], ["Ama", r.payload?.ama], ["Ayurvedic diagnosis", r.payload?.ayurvedaDiagnosis], ["Impression", r.payload?.integratedImpression], ["Goals / safety", r.payload?.goalsSafety]] as const)
-              .filter(([, v]) => v).map(([k, v]) => <div key={k}><dt className="inline font-medium text-ink">{k}: </dt><dd className="inline">{v}</dd></div>)}
+            {([["Chief complaints", "chiefComplaints"], ["History of Present Illness (HPI)", "hpi"], ["Diagnosis / assessment", "modernDiagnosis"], ["Differential diagnosis", "differentialDiagnosis"], ["Prakriti", "prakriti"], ["Agni", "agni"], ["Ama", "ama"], ["Ayurvedic diagnosis", "ayurvedaDiagnosis"], ["Impression", "integratedImpression"], ["Goals / safety", "goalsSafety"]] as const)
+              .filter(([, field]) => r.payload?.[field]).map(([k, field]) => <div key={k}><dt className="inline font-medium text-ink">{k}: </dt><dd className="inline whitespace-pre-wrap"><StyledText text={String(r.payload![field])} marks={r.payload!.textStyle?.[field]} /></dd></div>)}
           </dl>
         </details>
       ))}

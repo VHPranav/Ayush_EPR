@@ -15,6 +15,8 @@ import { medicineSentence, treatmentSentence } from "@/lib/prescription-text";
 import { usePatientData } from "@/lib/use-patient-data";
 import { INV_STATUS } from "@/lib/investigations";
 import { INTAKE_FIELDS } from "@/lib/intake-form";
+import type { Mark } from "@/lib/rich-text";
+import { StyledText } from "@/components/rich-text";
 import type { ClinicalRecord, DispensingHistory, Investigation, Prescription, TreatmentSession } from "@/lib/types";
 import { DispensedLine, dispensingGroups } from "@/components/dispensing-history";
 import { PatientJourney } from "@/components/patient-journey";
@@ -130,13 +132,13 @@ function EntryCard({ kind, at, by, tags, children }: { kind: Kind; at: string; b
 }
 
 /** Label + text rows, only the filled ones; multi-line text keeps its lines. */
-function Rows({ rows, cols = 2 }: { rows: [string, string | null | undefined][]; cols?: 1 | 2 }) {
+function Rows({ rows, cols = 2 }: { rows: [label: string, text: string | null | undefined, marks?: Mark[]][]; cols?: 1 | 2 }) {
   const filled = rows.filter(([, v]) => v && String(v).trim());
   if (!filled.length) return null;
   return (
     <dl className={`grid grid-cols-1 gap-x-6 gap-y-3 text-sm ${cols === 2 ? "lg:grid-cols-2" : ""}`}>
-      {filled.map(([k, v]) => (
-        <div key={k}><dt className="text-xs font-medium text-muted">{k}</dt><dd className="m-0 whitespace-pre-wrap text-ink-2">{String(v).trim()}</dd></div>
+      {filled.map(([k, v, marks]) => (
+        <div key={k}><dt className="text-[13px] font-bold text-ink">{k}</dt><dd className="m-0 whitespace-pre-wrap text-ink-2"><StyledText text={String(v)} marks={marks} /></dd></div>
       ))}
     </dl>
   );
@@ -245,22 +247,23 @@ function AyurvedaEntry({ r }: { r: ClinicalRecord }) {
 
 function DoctorEntry({ r }: { r: ClinicalRecord }) {
   const p = r.payload ?? {};
+  const st = p.textStyle ?? {};
   const v = p.vitals ?? {};
   const vitals = ([["BP", v.bp], ["Pulse", v.pulse], ["Temp", v.temp], ["SpO₂", v.spo2], ["Height", v.height && `${v.height} cm`], ["Weight", v.weight && `${v.weight} kg`], ["BMI", v.bmi], ["RR", v.rr]] as const).filter(([, x]) => x);
   const ayur = [["Prakriti", p.prakriti], ["Vikriti", p.vikriti], ["Agni", p.agni], ["Ama", p.ama]].filter(([, x]) => x);
   return (
     <EntryCard kind="doctor" at={r.created_at} by={r.author_name} tags={r.signed_at ? <Pill>Signed</Pill> : undefined}>
       <div className="space-y-3">
-        <Rows cols={1} rows={[["Chief complaints", p.chiefComplaints]]} />
-        <Rows rows={[["History of Present Illness (HPI)", p.hpi], ["Past medical/surgical history", p.pastHistory]]} />
+        <Rows cols={1} rows={[["Chief complaints", p.chiefComplaints, st.chiefComplaints]]} />
+        <Rows rows={[["History of Present Illness (HPI)", p.hpi, st.hpi], ["Past medical/surgical history", p.pastHistory, st.pastHistory]]} />
         {vitals.length > 0 && <div className="flex flex-wrap gap-2 text-sm">{vitals.map(([k, x]) => <Pill key={k} tone="gray">{k} {x}</Pill>)}</div>}
-        <Rows rows={[["Family/social/lifestyle", p.familyHistory], ["Diagnosis / assessment", p.modernDiagnosis]]} />
-        <Rows cols={1} rows={[["Differential diagnosis", p.differentialDiagnosis]]} />
+        <Rows rows={[["Family/social/lifestyle", p.familyHistory, st.familyHistory], ["Diagnosis / assessment", p.modernDiagnosis, st.modernDiagnosis]]} />
+        <Rows cols={1} rows={[["Differential diagnosis", p.differentialDiagnosis, st.differentialDiagnosis]]} />
         {ayur.length > 0 && <div className="flex flex-wrap gap-2 text-sm">{ayur.map(([k, x]) => <Pill key={k} tone="sky">{k}: {x}</Pill>)}</div>}
         <Rows rows={ayurvedaRows(p)} />
-        <Rows rows={[[Object.values(p.ashtavidhaParts ?? {}).some(Boolean) ? "Ashtavidha notes" : "Ashtavidha Pariksha", p.ashtavidha], ["Ayurvedic diagnosis / assessment", p.ayurvedaDiagnosis], ["Findings", p.findings], ["Modern findings", p.modernFindings], ["Ayurveda findings", p.ayurvedaFindings]]} />
-        <Rows cols={1} rows={[["Correlation", p.correlation]]} />
-        <Rows rows={[["Impression", p.integratedImpression], ["Goals / safety / monitoring", p.goalsSafety]]} />
+        <Rows rows={[[Object.values(p.ashtavidhaParts ?? {}).some(Boolean) ? "Ashtavidha notes" : "Ashtavidha Pariksha", p.ashtavidha], ["Ayurvedic diagnosis / assessment", p.ayurvedaDiagnosis], ["Findings", p.findings, st.findings], ["Modern findings", p.modernFindings], ["Ayurveda findings", p.ayurvedaFindings]]} />
+        <Rows cols={1} rows={[["Correlation", p.correlation, st.correlation]]} />
+        <Rows rows={[["Impression", p.integratedImpression, st.integratedImpression], ["Goals / safety / monitoring", p.goalsSafety, st.goalsSafety]]} />
       </div>
     </EntryCard>
   );

@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PDFDocument, rgb } from 'pdf-lib';
+import { PDFDocument, degrees, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { requirePerm } from './permissions.js';
 import { transactional } from './transaction.js';
@@ -152,6 +152,15 @@ export async function documentTemplates(db) {
 }
 
 const txt = v => (v == null ? '' : String(v).replace(/\r\n/g, '\n').trim());
+/** The doctor's bold, italic, underline and letter sizes (payload.textStyle: [start, end, style]) for a text after `txt`. */
+const marksFor = (payload, key) => {
+  const raw = payload[key], list = payload.textStyle?.[key];
+  if (typeof raw !== 'string' || raw.includes('\r') || !Array.isArray(list)) return undefined;
+  const lead = raw.length - raw.trimStart().length, len = raw.trim().length;
+  const marks = list.filter(m => Array.isArray(m) && Number.isInteger(m[0]) && Number.isInteger(m[1]) && ['b', 'i', 'u', 'l', 'x'].includes(m[2]))
+    .map(([s, e, k]) => [Math.max(0, s - lead), Math.min(len, e - lead), k]).filter(([s, e]) => e > s);
+  return marks.length ? marks : undefined;
+};
 const fmtDay = d => {
   if (!d) return '';
   const iso = d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10);
@@ -207,8 +216,8 @@ export function buildContent(kind, lang, src, notes) {
   const plan = src.plan?.payload ?? null;
   const v = { ...(src.vitals?.payload ?? {}), ...(a.vitals ?? {}) };
   const sections = [];
-  const para = (heading, value) => { const t = txt(value); if (t) sections.push({ heading, text: t }); };
-  const rows = (heading, list) => { const r = list.map(([k, val]) => [k, txt(val)]).filter(([, val]) => val); if (r.length) sections.push({ heading, rows: r }); };
+  const para = (heading, value, marks) => { const t = txt(value); if (t) sections.push({ heading, text: t, ...(marks ? { marks } : {}) }); };
+  const rows = (heading, list) => { const r = list.map(([k, val, marks]) => (marks ? [k, txt(val), marks] : [k, txt(val)])).filter(([, val]) => val); if (r.length) sections.push({ heading, rows: r }); };
 
   const vitalRows = Object.entries(l.vitalNames).map(([k, name]) => [name, v[k]]);
   const allergyText = src.allergies.map(x => [x.allergen, x.reaction, x.severity].filter(Boolean).join(' — ')).join('\n');
@@ -227,35 +236,35 @@ export function buildContent(kind, lang, src, notes) {
     ? null : txt(e.diagnosis) || txt(src.rx?.diagnosis);
 
   if (kind === 'CONSULTATION_REPORT') {
-    para(l.complaints, a.chiefComplaints);
-    para(l.hpi, a.hpi);
-    para(l.past, a.pastHistory);
-    para(l.family, a.familyHistory);
+    para(l.complaints, a.chiefComplaints, marksFor(a, 'chiefComplaints'));
+    para(l.hpi, a.hpi, marksFor(a, 'hpi'));
+    para(l.past, a.pastHistory, marksFor(a, 'pastHistory'));
+    para(l.family, a.familyHistory, marksFor(a, 'familyHistory'));
     para(l.allergies, allergyText);
     rows(l.vitals, vitalRows);
     para(l.observations, e.observations);
     // One findings box since Dec 2026; older assessments still print their two separate boxes.
-    para(l.findings, a.findings);
+    para(l.findings, a.findings, marksFor(a, 'findings'));
     para(l.modernFindings, a.modernFindings);
     para(l.ayurvedaFindings, a.ayurvedaFindings);
-    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.ayurvedaDiagnosis, ay.ayurvedaDiagnosis], [l.diagnosis, diagnosis], [l.differential, a.differentialDiagnosis]]);
-    para(l.impression, a.integratedImpression);
+    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis, marksFor(a, 'modernDiagnosis')], [l.ayurvedaDiagnosis, ay.ayurvedaDiagnosis], [l.diagnosis, diagnosis], [l.differential, a.differentialDiagnosis, marksFor(a, 'differentialDiagnosis')]]);
+    para(l.impression, a.integratedImpression, marksFor(a, 'integratedImpression'));
     medicineTable();
     para(l.therapies, therapyText());
     para(l.diet, src.rx?.diet || e.diet);
     para(l.followUp, followUp);
   } else if (kind === 'CLINICAL_ASSESSMENT') {
     // History, examination, investigation results and diagnosis: no medicines, therapies or plan.
-    para(l.complaints, a.chiefComplaints);
-    para(l.hpi, a.hpi);
-    para(l.past, a.pastHistory);
-    para(l.family, a.familyHistory);
+    para(l.complaints, a.chiefComplaints, marksFor(a, 'chiefComplaints'));
+    para(l.hpi, a.hpi, marksFor(a, 'hpi'));
+    para(l.past, a.pastHistory, marksFor(a, 'pastHistory'));
+    para(l.family, a.familyHistory, marksFor(a, 'familyHistory'));
     para(l.allergies, allergyText);
     para(l.currentMedicines, (Array.isArray(e.medicines) ? e.medicines : []).filter(m => txt(m?.name))
       .map(m => [[txt(m.name), txt(m.generic)].filter(Boolean).join(' · '), txt(m.reason)].filter(Boolean).join(' — ')).join('\n'));
     rows(l.vitals, vitalRows);
     para(l.observations, e.observations);
-    para(l.findings, a.findings);
+    para(l.findings, a.findings, marksFor(a, 'findings'));
     para(l.modernFindings, a.modernFindings);
     para(l.ayurvedaFindings, a.ayurvedaFindings);
     para(l.investigations, (src.investigations ?? []).map(i => {
@@ -264,19 +273,19 @@ export function buildContent(kind, lang, src, notes) {
       const rev = i.status === 'REVIEWED' ? [`${l.reviewedBy} ${txt(i.reviewer)}`.trim(), txt(i.review_note)].filter(Boolean).join(': ') : '';
       return [head, res && `   ${res}`, rev && `   ${rev}`].filter(Boolean).join('\n');
     }).join('\n'));
-    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.diagnosis, diagnosis], [l.differential, a.differentialDiagnosis]]);
-    para(l.impression, a.integratedImpression);
+    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis, marksFor(a, 'modernDiagnosis')], [l.diagnosis, diagnosis], [l.differential, a.differentialDiagnosis, marksFor(a, 'differentialDiagnosis')]]);
+    para(l.impression, a.integratedImpression, marksFor(a, 'integratedImpression'));
   } else if (kind === 'AYURVEDA_ASSESSMENT') {
     rows(l.constitution, Object.entries(l.ayur).map(([k, name]) => [name, ay[k]]));
     const parts = ay.ashtavidhaParts ?? {};
     rows(l.ashtavidha, Object.entries(l.parts).map(([k, name]) => [name, parts[k]]));
     para(l.ashtavidha, Object.values(parts).some(txt) ? '' : ay.ashtavidha);
-    para(l.findings, a.findings);
+    para(l.findings, a.findings, marksFor(a, 'findings'));
     para(l.ayurvedaFindings, a.ayurvedaFindings);
-    rows(l.diagnosis, [[l.ayurvedaDiagnosis, ay.ayurvedaDiagnosis], [l.modernDiagnosis, a.modernDiagnosis], [l.diagnosis, diagnosis]]);
-    para(l.correlation, a.correlation);
-    para(l.differential, a.differentialDiagnosis);
-    para(l.impression, a.integratedImpression);
+    rows(l.diagnosis, [[l.ayurvedaDiagnosis, ay.ayurvedaDiagnosis], [l.modernDiagnosis, a.modernDiagnosis, marksFor(a, 'modernDiagnosis')], [l.diagnosis, diagnosis]]);
+    para(l.correlation, a.correlation, marksFor(a, 'correlation'));
+    para(l.differential, a.differentialDiagnosis, marksFor(a, 'differentialDiagnosis'));
+    para(l.impression, a.integratedImpression, marksFor(a, 'integratedImpression'));
   } else if (plan) {
     // A saved treatment plan: printed with the assessment it was based on, copied into the plan when it was saved.
     const b = plan.basedOn ?? {};
@@ -302,7 +311,7 @@ export function buildContent(kind, lang, src, notes) {
     para(l.allergies, allergyText);
     para(l.followUp, followUp);
   } else {
-    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis], [l.ayurvedaDiagnosis, ay.ayurvedaDiagnosis], [l.diagnosis, diagnosis]]);
+    rows(l.diagnosis, [[l.modernDiagnosis, a.modernDiagnosis, marksFor(a, 'modernDiagnosis')], [l.ayurvedaDiagnosis, ay.ayurvedaDiagnosis], [l.diagnosis, diagnosis]]);
     para(l.goals, a.goalsSafety);
     para(l.programmes, src.programmes.map(p => `${p.name} — ${fmtDay(p.start_date)} ${l.until} ${fmtDay(p.end_date)}`).join('\n'));
     para(l.therapies, therapyText());
@@ -409,6 +418,52 @@ export async function renderClinicalPdf({ lang, template, letterhead, patient, s
     }
   };
 
+  // Text with the doctor's formatting: cut into words that each keep their style, then set line by line.
+  const styledLines = (text, marks, base, width) => {
+    const out = [];
+    let cur = [], used = 0;
+    const flush = () => { out.push({ runs: cur, h: Math.max(base, ...cur.map(r => r.size)) + 4 }); cur = []; used = 0; };
+    const cuts = [...new Set([0, text.length, ...marks.flatMap(([s, e]) => [s, e])])].sort((p, q) => p - q);
+    const pieces = cuts.slice(1).flatMap((end, i) => {
+      const has = k => marks.some(([s, e, m]) => m === k && s <= cuts[i] && e >= end);
+      const style = { font: has('b') ? bold : regular, size: has('x') ? base * 1.7 : has('l') ? base * 1.3 : base, italic: has('i'), underline: has('u') };
+      return (text.slice(cuts[i], end).match(/\n|[^\S\n]+|\S+/g) ?? []).map(t => ({ t, ...style, w: t === '\n' ? 0 : style.font.widthOfTextAtSize(t, style.size) }));
+    });
+    for (let i = 0; i < pieces.length; i++) {
+      const p = pieces[i];
+      if (p.t === '\n') { flush(); continue; }
+      // A word can be made of several styles ("knee" bold + "s"): it moves to the next line as a whole.
+      let word = p.w;
+      const starts = i === 0 || !/\S$/.test(pieces[i - 1].t);
+      if (/\S/.test(p.t) && starts) for (let j = i + 1; j < pieces.length && /^\S/.test(pieces[j].t); j++) word += pieces[j].w;
+      if (used && starts && used + word > width) flush();
+      if (!/\S/.test(p.t) && !used && out.length && pieces[i - 1]?.t !== '\n') continue;
+      let rest = p;
+      while (used + rest.w > width && rest.t.length > 1) {
+        let n = rest.t.length - 1;
+        while (n > 1 && used + rest.font.widthOfTextAtSize(rest.t.slice(0, n), rest.size) > width) n--;
+        cur.push({ ...rest, t: rest.t.slice(0, n), x: used, w: rest.font.widthOfTextAtSize(rest.t.slice(0, n), rest.size) });
+        flush();
+        rest = { ...rest, t: rest.t.slice(n), w: rest.font.widthOfTextAtSize(rest.t.slice(n), rest.size) };
+      }
+      cur.push({ ...rest, x: used });
+      used += rest.w;
+    }
+    flush();
+    return out;
+  };
+  const drawStyled = (list, x, base) => {
+    for (const { runs, h } of list) {
+      ensure(h);
+      const by = y - (h - base - 4); // bigger letters need the room above the line
+      for (const r of runs) {
+        page.drawText(r.t, { x: x + r.x, y: by, size: r.size, font: r.font, color: ink, ...(r.italic ? { ySkew: degrees(12) } : {}) });
+        if (r.underline) page.drawLine({ start: { x: x + r.x, y: by - 1.6 }, end: { x: x + r.x + r.w, y: by - 1.6 }, thickness: r.size / 16, color: ink });
+      }
+      y = by - base - 4;
+    }
+  };
+
   newPage();
   for (const t of wrap(template.title, bold, 14, W - 2 * M)) { centre(t, bold, 14); y -= 19; }
   y -= 4;
@@ -433,8 +488,20 @@ export async function renderClinicalPdf({ lang, template, letterhead, patient, s
     page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 20, color: band });
     page.drawText(s.heading, { x: M + 8, y, size: 10.5, font: bold, color: green });
     y -= 24;
-    if (s.text) lines(s.text, regular, 10, M + 4, W - 2 * M - 8);
-    if (s.rows) for (const [k, val] of s.rows) {
+    if (s.text && s.marks) drawStyled(styledLines(s.text, s.marks, 10, W - 2 * M - 8), M + 4, 10);
+    else if (s.text) lines(s.text, regular, 10, M + 4, W - 2 * M - 8);
+    if (s.rows) for (const [k, val, marks] of s.rows) {
+      if (marks) {
+        const list = styledLines(val, marks, 10, valueW), ks = wrap(k, bold, 9, labelW);
+        const total = Math.max(ks.length * 12, list.reduce((n, q) => n + q.h, 0));
+        ensure(total < H - 200 ? total : 40);
+        const from = page;
+        let ky = y;
+        for (const t of ks) { page.drawText(t, { x: M + 4, y: ky, size: 9, font: bold, color: muted }); ky -= 12; }
+        drawStyled(list, valueX, 10);
+        y = (page === from ? Math.min(y, ky) : y) - 2;
+        continue;
+      }
       const ks = wrap(k, bold, 9, labelW), vs = wrap(val, regular, 10, valueW);
       const rowH = Math.max(ks.length * 12, vs.length * 14);
       if (rowH < H - 200) ensure(rowH);

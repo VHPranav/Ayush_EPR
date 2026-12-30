@@ -36,6 +36,11 @@ function onHand(stock: StockItem[] | null, name: string) {
   return rows.length ? rows.reduce((n, r) => n + Number(r.quantity), 0) : null;
 }
 
+/** The batch choice for a formula mixed for this patient, which is not kept in the pharmacy stock. */
+const MIXED = "MIXED";
+/** A formula written in parts or numbers: "3(1) + 27P(3) + 33", "SD + RA(2)", "27P". */
+const isFormula = (name: string) => /\+/.test(name) || /^\d+\s*[a-z]?\s*(\(\d+\))?$/i.test(name.trim());
+
 /**
  * Prescriptions waiting to be dispensed: the whole clinic's (the Dispensing page), or only one patient's when
  * `patientId` is given (the Dispensing tab of the patient).
@@ -108,7 +113,7 @@ export function DispensingQueue({ patientId, onSaved }: { patientId?: string; on
                     <b className="text-ink">{m.medicine_name}</b>
                     <span className="text-ink-2">{[m.dose, m.frequency].filter(Boolean).join(" · ")}{m.instructions ? ` — ${m.instructions}` : ""}</span>
                     <span className="ml-auto">
-                      {qty === undefined ? null : qty === null ? <Pill tone="red">Not in stock</Pill> : qty <= 0 ? <Pill tone="red">Out of stock</Pill> : <Pill tone="green">{qty} in stock</Pill>}
+                      {qty === undefined ? null : qty === null ? (isFormula(m.medicine_name) ? <Pill tone="gray">Mixed for this patient</Pill> : <Pill tone="red">Not in stock</Pill>) : qty <= 0 ? <Pill tone="red">Out of stock</Pill> : <Pill tone="green">{qty} in stock</Pill>}
                     </span>
                   </li>
                 );
@@ -208,13 +213,15 @@ function DispenseForm({ prescription, stock, onDone }: { prescription: QueueItem
   const batchesFor = (m: RxMedicine) => (stock ?? [])
     .filter(s => !s.expired && Number(s.quantity) > 0 && normalize(s.medicine_name) === normalize(m.medicine_name) && (!m.form || formKey(s.form) === formKey(m.form)))
     .sort((a, b) => (a.expiry_date ?? "9999").localeCompare(b.expiry_date ?? "9999"));
+  // A name that is not in the pharmacy stock at all can be handed over as mixed for this patient (the server checks it too).
+  const canMix = (m: RxMedicine) => !!stock && !stock.some(s => normalize(s.medicine_name) === normalize(m.medicine_name));
   // Suggested: the quantity for the whole course (dose × times a day × days) from the batch that expires first and has
   // enough, else the one that expires first. The pharmacist checks and can change both.
   const suggest = (m: RxMedicine, key: number): Allocation => {
     const qty = suggestedQuantity(m);
     const batches = batchesFor(m);
     const batch = (qty ? batches.find(s => Number(s.quantity) >= qty) : null) ?? batches[0];
-    return { key, medicineId: m.row_id!, stockId: batch?.stock_id ?? "", quantity: qty ? String(qty) : "" };
+    return { key, medicineId: m.row_id!, stockId: batch?.stock_id ?? (canMix(m) && isFormula(m.medicine_name) ? MIXED : ""), quantity: qty ? String(qty) : "" };
   };
   const [rows, setRows] = useState<Allocation[]>(() => prescription.medicines.map((m, key) => suggest(m, key)));
   const patch = (key: number, values: Partial<Allocation>) => setRows(all => all.map(r => r.key === key ? { ...r, ...values } : r));
@@ -228,9 +235,9 @@ function DispenseForm({ prescription, stock, onDone }: { prescription: QueueItem
     setBusy(true);
     try {
       await api(`/api/prescriptions/${prescription.prescription_id}/dispense`, { body: {
-        items: rows.map(r => ({ prescriptionMedicineId: r.medicineId, stockId: r.stockId, quantity: r.quantity })),
+        items: rows.map(r => ({ prescriptionMedicineId: r.medicineId, ...(r.stockId === MIXED ? { mixed: true } : { stockId: r.stockId }), quantity: r.quantity })),
       } });
-      toast(`${prescription.prescription_no} dispensed; stock updated`);
+      toast(`${prescription.prescription_no} dispensed${rows.some(r => r.stockId !== MIXED) ? "; stock updated" : ""}`);
       onDone();
     } catch (e) {
       toast(errMsg(e));
@@ -254,7 +261,8 @@ function DispenseForm({ prescription, stock, onDone }: { prescription: QueueItem
               <div key={r.key} className="grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_140px_auto]">
                 <Field label="Stock batch">
                   <Select disabled={busy} value={r.stockId} onChange={e => patch(r.key, { stockId: e.target.value })}>
-                    <option value="">Choose a batch…</option>
+                    <option value="">{canMix(m) ? "Choose…" : "Choose a batch…"}</option>
+                    {canMix(m) && <option value={MIXED}>Mixed for this patient (not from stock)</option>}
                     {batches.map(s => <option key={s.stock_id} value={s.stock_id}>{[s.batch_no || "No batch number", s.form, s.strength, s.expiry_date ? `expires ${s.expiry_date}` : "No expiry date", `${s.quantity} ${s.unit || "units"} available`].filter(Boolean).join(" · ")}</option>)}
                   </Select>
                 </Field>
@@ -262,8 +270,9 @@ function DispenseForm({ prescription, stock, onDone }: { prescription: QueueItem
                 {allocations.length > 1 && <Button disabled={busy} onClick={() => setRows(all => all.filter(x => x.key !== r.key))}>Remove batch</Button>}
               </div>
             ))}
-            {!stock ? <p className="text-sm text-muted">Loading stock…</p> : !batches.length ? <p className="text-sm text-danger">No matching unexpired stock is available.</p> : null}
-            <Button disabled={busy || !batches.length} onClick={() => setRows(all => [...all, { key: Math.max(-1, ...all.map(r => r.key)) + 1, medicineId: m.row_id!, stockId: "", quantity: "" }])}>+ Another batch</Button>
+            {!stock ? <p className="text-sm text-muted">Loading stock…</p> : canMix(m) ? <p className="text-sm text-muted">Not in the pharmacy stock. Handed over as mixed for this patient; no stock is deducted.</p>
+              : !batches.length ? <p className="text-sm text-danger">No matching unexpired stock is available.</p> : null}
+            {!canMix(m) && <Button disabled={busy || !batches.length} onClick={() => setRows(all => [...all, { key: Math.max(-1, ...all.map(r => r.key)) + 1, medicineId: m.row_id!, stockId: "", quantity: "" }])}>+ Another batch</Button>}
           </div>
         );
       })}

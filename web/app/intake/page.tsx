@@ -512,7 +512,7 @@ function PatientForm({ target, position, answers, setAnswers, onExit, onDone }: 
 }
 
 function Question({ field: f, value, onChange, invalid = false }: { field: IntakeField; value: string; onChange: (v: string) => void; invalid?: boolean }) {
-  const required = f.key === "name" || f.key === "phone" || f.key === "email";
+  const required = f.key === "name" || f.key === "phone";
   const label = <span className="mb-2 block text-lg font-semibold text-ink"><Bi t={[f.en, f.me]} mark={required} /></span>;
   // A field with a problem: red outline around its inputs (the message is shown under it by the form).
   const ring = invalid ? "rounded-2xl ring-2 ring-danger ring-offset-4" : "";
@@ -547,8 +547,9 @@ function Question({ field: f, value, onChange, invalid = false }: { field: Intak
       ) : (
         <input
           value={value}
-          // Numbers (weight, hours of sleep) take digits and one decimal point or comma only.
-          onChange={e => onChange(f.kind === "number" ? e.target.value.replace(/[^0-9.,]/g, "") : e.target.value)}
+          // Weight takes digits and a decimal point or comma only; hours of sleep also a dash ("6-7"), which the
+          // number keypad of some tablets does not have, so that field keeps the full keyboard.
+          onChange={e => onChange(f.kind === "number" ? e.target.value.replace(/[^0-9.,]/g, "") : f.kind === "range" ? e.target.value.replace(/[–—]/g, "-").replace(/[^0-9., -]/g, "") : e.target.value)}
           placeholder={f.placeholder}
           type={f.kind === "email" ? "email" : "text"}
           inputMode={f.kind === "number" ? "decimal" : f.kind === "email" ? "email" : undefined}

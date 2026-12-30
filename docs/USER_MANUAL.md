@@ -99,8 +99,8 @@ Timeline. When the patient has no initial exam yet, the **Initial exam** page op
 (diagnosis, symptoms, history, allergies, habits, sleep, bowels, medicines and supplements), with a note saying so: check
 and change anything, then sign and save; nothing is recorded until then, and **Clear** empties the form. A form with no
 answers is not used. Once an exam exists, **Fill from intake form** copies the answers in on request instead. The form checks the answers before going on: first and
-last name (letters only), the full date of birth (not in the future) and the mobile number are required; the email, city,
-weight (2 to 400 kg) and hours of sleep (0 to 24) must look right when given; answering Yes to allergies, smoking,
+last name (letters only), the full date of birth (not in the future) and the mobile number are required; the email (optional, for patients who have none), city,
+weight (2 to 400 kg) and hours of sleep (0 to 24, or a range such as 6-7) must look right when given; answering Yes to allergies, smoking,
 alcohol or drugs needs the details. A problem is shown in red under the question, in English and Montenegrin.
 
 **Appointments** has a Calendar view and a List view.
@@ -180,8 +180,11 @@ or for what the pharmacy handed over, in the stock's unit, once it is dispensed.
 when the prescribed dose is in another unit (e.g. ml, but the stock is priced per tablet) or the stock has no unit, the
 line gets no price and an amber note says what the pharmacy sells it by. Correct the unit and quantity and enter the
 price. A formula mixed for one patient has no pharmacy price, so it takes the **price of its type**: herbal elixir 25 €
-per litre (3600 ml shows as 3.6 l × 25.00) and herbal powder 0.65 € per gram. A Super Administrator changes these, and
-adds prices for capsules, tablets and oils, under **Billing** in the menu > **Herbal prices by type**. A type without a
+per litre (3600 ml shows as 3.6 l × 25.00), herbal powder 0.65 € per gram, capsules and tablets 0.40 € each and oil
+126 € per litre. **Products with their own price** (Malt-CE, NEW malt and Malt India per jar, DA India, Shirisham syrup
+and Bella oil per litre, Triphala ghee per kilogram) take that price whenever the prescription has their name; for a jar
+the line starts at 1 with a note to enter how many. A Super Administrator changes both lists under **Billing** in the
+menu > **Herbal prices**. A type without a
 price, or a prescription without a number of days, still comes with price 0: enter it. Then **Treatments and other items**: each prescribed
 treatment for the sessions prescribed (once daily for 3 days = 3), therapy sessions given without a prescription and
 retreats at their price. A medicine of an earlier prescription dispensed after the last invoice is added for what was
@@ -200,6 +203,12 @@ patient's Billing).
   right, and the printed invoice shows each line's effective discount. Any discount needs a **Reason** (pick one or type
   your own, for example "Programme package"); the reason is kept on the invoice (Details) and in the audit log but is
   not printed.
+- **Quick discount** (under the lines): tick the kinds (elixirs and powders are ticked to begin with), then press 10, 20,
+  25, 40 % or **Free**. Only those lines change, so elixir and powder can have 25 % while malt, oil, capsules and tablets
+  have none, or powder can be free while elixir is charged.
+- **Final total**: choose **Final total** instead of % or € and type what the patient pays. The difference becomes a
+  discount shared over the lines, so it also needs a reason. **Details** shows the final total and who set it. It cannot
+  be higher than the lines add up to: to charge more, change the price of a line. With VAT the total can differ by a cent.
 - **Take payment · 10.00 €** records a payment (cash, card, bank transfer…) and prints a receipt number (`R n/year`).
   The button shows what is still owed; **Pay from deposit** shows how much the deposit can cover, and **Request
   refund** in the ⋯ menu shows the most that can be paid back. In the receipts, **Ref:** is the reference typed with
@@ -257,6 +266,12 @@ reason; **Print** it. Void invoices are left out.
     findings, impression), **Initial exam history** (every initial exam with its medicines, diet and notes) and a
     **Vitals history** table. The newest entry is open; older ones open on click. It only shows; each part has a link
     to the page where it is edited.
+  - **Bold and bigger letters (Doctor page):** every text box in **Clinical Assessment** and **Clinical Correlation** has a small
+    bar above it: **B** bold, **I** italic, **U** underline, and three **A** buttons for normal, large and extra large
+    letters. Select the words and press a button, or press it first and then type (Ctrl+B, Ctrl+I and Ctrl+U work too).
+    The formatting is kept in the draft and the signed record, and shows in **Record**, **Clinical history summary** and the
+    PDF reports. Text pasted from Word or a web page comes in plain. Letters, the discharge summary and the prescription
+    use the words without the formatting.
   - The Doctor page has an optional **Differential diagnosis** box under **Diagnosis / assessment**. **Clinical
     Correlation** has one **Findings** box and an **Impression** box (modern and Ayurveda findings are not separated; older records that
     had two boxes open with both texts in it).
@@ -487,6 +502,9 @@ Open the patient → More → **Red flags & privacy**.
   Then **Dispense**: pick the batches actually handed over for each prescription line. Stock is deducted at once.
   When the doctor gave a duration ("For how long", for example 14 days), the quantity for the course is suggested
   (dose × times a day × days) with the batch that expires first and has enough stock; check and change it if needed.
+  A formula mixed for one patient, such as 3(1) + 27P(3) + 33, is not in the pharmacy stock: choose **Mixed for this
+  patient (not from stock)** (already chosen for formulas), check the quantity and confirm. No stock is deducted, and the
+  history shows "mixed for this patient" instead of a batch. A medicine the pharmacy stocks always needs its batch.
   A batch whose formulation is written as its name (for example "Herbal powder") matches a prescription line of that
   formulation.
 - **Dispensing history** (patient's Prescription page, under Prescription history): everything the pharmacy handed
@@ -495,7 +513,7 @@ Open the patient → More → **Red flags & privacy**.
   waiting at the pharmacy are listed first with their review state (To check, Checked to dispense, Queried). Prescription
   history shows the date and person next to **Dispensed**. The same dispensings appear in the Patient record
   (filter **Dispensing**) and in the Clinical history summary (**Medicines dispensed**).
-- **Pharmacy → Dispensed**: every medicine line dispensed from this location's stock, newest first: when, the patient
+- **Pharmacy → Dispensed**: every medicine line dispensed at this location, mixed formulas included, newest first: when, the patient
   and number, the prescription, the medicine, batch, expiry, quantity and who dispensed it. Search by patient, number,
   medicine or prescription number, and choose a date range. **Batch trace** (for a recall): type a batch number, or
   click a batch in the list, to see every patient who received that batch. **Export CSV** saves the lines shown.

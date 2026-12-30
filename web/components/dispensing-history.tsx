@@ -26,7 +26,7 @@ export function DispensedLine({ it }: { it: DispensedItem }) {
       <b className="text-ink">{name}</b>
       {it.prescribed_name && it.prescribed_name.toLowerCase() !== it.medicine_name.toLowerCase() ? <span className="text-muted"> (for {it.prescribed_name})</span> : null}
       {` · ${qty(it.quantity)}${it.unit ? ` ${it.unit}` : ""}`}
-      {it.batch_no ? ` · batch ${it.batch_no}` : ""}
+      {it.batch_no ? ` · batch ${it.batch_no}` : it.mixed ? " · mixed for this patient" : ""}
       {it.expiry_date ? <> · <span className={expired ? "font-semibold text-danger" : ""}>exp {fmtDate(it.expiry_date)}</span></> : ""}
     </li>
   );

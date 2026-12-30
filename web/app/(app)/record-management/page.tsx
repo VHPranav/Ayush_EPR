@@ -6,6 +6,7 @@ import { usePatient } from "@/lib/patient";
 import { useFetch } from "@/lib/use-fetch";
 import { useToast } from "@/lib/toast";
 import { errMsg, fmtDateTime } from "@/lib/format";
+import { shiftMarks, type TextStyle } from "@/lib/rich-text";
 import type { Allergy, Problem, ClinicalRecord } from "@/lib/types";
 import { AreaField, Button, Card, Empty, Grid, PageHead, RequirePatient, SelectField, TextField, Pill } from "@/components/ui";
 import { askConfirm } from "@/components/confirm-dialog";
@@ -85,18 +86,26 @@ function Amendment({ mutate }: { mutate: Mutate }) {
     {row && <AmendmentForm key={row.record_id} record={row} mutate={mutate} />}
   </Card>;
 }
+/** The amended payload, with the formatting of the changed text kept on the same words. */
+function restyle(before: Record<string, unknown>, after: Record<string, unknown>, key: string) {
+  const styles = before.textStyle as TextStyle | undefined;
+  const a = before[key], b = after[key];
+  if (!styles?.[key] || typeof a !== "string" || typeof b !== "string") return after;
+  return { ...after, textStyle: { ...styles, [key]: shiftMarks(a, b, styles[key]) } };
+}
 function AmendmentForm({ record, mutate }: { record: ClinicalRecord; mutate: Mutate }) {
   const { patient } = usePatient();
   const [payload, setPayload] = useState<Record<string, unknown>>(() => structuredClone({ ...record.payload }));
   const [reason, setReason] = useState("");
   const [attest, setAttest] = useState(false);
   const label = (k: string) => k.replace(/([A-Z])/g, " $1").replace(/^./, c => c.toUpperCase());
-  const fields = Object.entries(payload).flatMap(([key, value]) => value && typeof value === "object" && !Array.isArray(value)
+  // Bold and letter sizes (textStyle) are not a field to edit; they move along with the corrected text.
+  const fields = Object.entries(payload).filter(([key]) => key !== "textStyle").flatMap(([key, value]) => value && typeof value === "object" && !Array.isArray(value)
     ? Object.entries(value).map(([child, v]) => ({ key, child, value: v })) : [{ key, child: "", value }]);
   const editable = fields.every(f => typeof f.value === "string" || f.value === null || typeof f.value === "number");
   if (!editable || !fields.length) return <Empty>This record format needs a dedicated correction form. Add a dated explanatory note and refer to the original record ID: {record.record_id}.</Empty>;
   return <>
-    {fields.map(f => <AreaField key={`${f.key}.${f.child}`} label={`${label(f.key)}${f.child ? ` — ${label(f.child)}` : ""}`} value={String(f.value ?? "")} onChange={value => setPayload(p => ({ ...p, [f.key]: f.child ? { ...(p[f.key] as object), [f.child]: value } : value }))} />)}
+    {fields.map(f => <AreaField key={`${f.key}.${f.child}`} label={`${label(f.key)}${f.child ? ` — ${label(f.child)}` : ""}`} value={String(f.value ?? "")} onChange={value => setPayload(p => restyle(p, { ...p, [f.key]: f.child ? { ...(p[f.key] as object), [f.child]: value } : value }, f.key))} />)}
     <AreaField label="Reason for amendment" value={reason} onChange={setReason} />
     <label className="my-3 block"><input type="checkbox" checked={attest} onChange={e => setAttest(e.target.checked)} /> I reviewed this amendment and confirm it is accurate for {patient!.name} ({patient!.uhid}).</label>
     <Button variant="primary" disabled={!attest || reason.trim().length < 5} onClick={() => mutate(`/api/patients/${patient!.patient_id}/clinical-records`, { section: record.section, payload, amendedFrom: record.record_id, amendmentReason: reason })}>Sign amendment</Button>

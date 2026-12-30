@@ -16,7 +16,7 @@ import { registerIntake } from './intake.js';
 import { phoneError } from './phone.js';
 import { registerWafloAdmin } from './waflo-admin.js';
 import { registerWaflo } from './waflo.js';
-import { herbalPrices, herbalTypeLine, registerInvoices } from './invoices.js';
+import { herbalItemLine, herbalItems, herbalPrices, herbalTypeLine, registerInvoices } from './invoices.js';
 import { registerPrescriptionSettings } from './prescription-settings.js';
 import { registerShipping } from './shipping.js';
 import { registerPatientImport } from './patient-import.js';
@@ -860,13 +860,13 @@ async (req, res) => {
   if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Patient not found' });
   const { rows: items } = await pool.query(
     `SELECT d.id, d.created_at AS dispensed_at, d.quantity, p.prescription_id, p.prescription_no, p.prescribed_at,
-            pm.medicine_name AS prescribed_name, pm.form AS prescribed_form, pm.dose, pm.frequency, pm.duration,
-            s.medicine_name, s.form, s.strength, s.unit, s.batch_no, to_char(s.expiry_date,'YYYY-MM-DD') AS expiry_date,
+            pm.medicine_name AS prescribed_name, pm.form AS prescribed_form, pm.dose, pm.frequency, pm.duration, d.stock_id IS NULL AS mixed,
+            COALESCE(s.medicine_name,pm.medicine_name) AS medicine_name, COALESCE(s.form,pm.form) AS form, s.strength, COALESCE(s.unit,d.unit) AS unit, s.batch_no, to_char(s.expiry_date,'YYYY-MM-DD') AS expiry_date,
             u.display_name AS dispensed_by_name, l.name AS location_name
        FROM dispensing_items d JOIN prescriptions p ON p.prescription_id=d.prescription_id
        JOIN prescription_medicines pm ON pm.row_id=d.prescription_medicine_id
-       JOIN pharmacy_stock s ON s.stock_id=d.stock_id
-       LEFT JOIN users u ON u.user_id=d.dispensed_by LEFT JOIN locations l ON l.location_id=s.location_id
+       LEFT JOIN pharmacy_stock s ON s.stock_id=d.stock_id
+       LEFT JOIN users u ON u.user_id=d.dispensed_by LEFT JOIN locations l ON l.location_id=COALESCE(s.location_id,d.location_id)
       WHERE p.patient_id=$1 ORDER BY d.created_at DESC, pm.sort_order`, [req.params.id]);
   const { rows: waiting } = await pool.query(
     `SELECT p.prescription_id, p.prescription_no, p.prescribed_at, p.review_status, u.display_name AS prescriber_name,
@@ -1459,7 +1459,7 @@ app.get('/api/patients/:id/timeline/:eventId', auth, requirePerm('clinical.read'
   // Clinical records: what was written (the form's answers), and every earlier version in the history.
   const recordIds = [eventId];
   if (table === 'clinical_records') {
-    for (const [k, v] of Object.entries(row.payload ?? {})) { const value = fieldValue(v); if (value !== null) fields.push([humanLabel(k), value]); }
+    for (const [k, v] of Object.entries(row.payload ?? {})) { if (k === 'textStyle') continue; const value = fieldValue(v); if (value !== null) fields.push([humanLabel(k), value]); }
     const chain = row.section === 'INITIAL_EXAM'
       ? await pool.query("SELECT record_id FROM clinical_records WHERE patient_id=$1 AND section='INITIAL_EXAM'", [id])
       : await pool.query(`WITH RECURSIVE back AS (SELECT record_id, amended_from FROM clinical_records WHERE record_id=$1
@@ -1474,9 +1474,9 @@ app.get('/api/patients/:id/timeline/:eventId', auth, requirePerm('clinical.read'
     for (const t of (await pool.query('SELECT * FROM prescription_treatments WHERE prescription_id=$1 ORDER BY sort_order', [eventId])).rows)
       lines.push({ group: 'Treatments', text: [t.treatment_name, t.frequency, t.duration, t.instructions].filter(Boolean).join(' · ') });
     for (const d of (await pool.query(
-      `SELECT di.quantity, di.created_at, s.medicine_name, s.batch_no, s.unit, u.display_name FROM dispensing_items di
-         JOIN pharmacy_stock s ON s.stock_id=di.stock_id LEFT JOIN users u ON u.user_id=di.dispensed_by WHERE di.prescription_id=$1 ORDER BY di.created_at`, [eventId])).rows)
-      lines.push({ group: 'Dispensed', at: d.created_at, text: [d.medicine_name, `${Number(d.quantity)}${d.unit ? ' ' + d.unit : ''}`, d.batch_no ? `batch ${d.batch_no}` : null, d.display_name].filter(Boolean).join(' · ') });
+      `SELECT di.quantity, di.created_at, COALESCE(s.medicine_name,pm.medicine_name) AS medicine_name, s.batch_no, COALESCE(s.unit,di.unit) AS unit, di.stock_id IS NULL AS mixed, u.display_name FROM dispensing_items di
+         JOIN prescription_medicines pm ON pm.row_id=di.prescription_medicine_id LEFT JOIN pharmacy_stock s ON s.stock_id=di.stock_id LEFT JOIN users u ON u.user_id=di.dispensed_by WHERE di.prescription_id=$1 ORDER BY di.created_at`, [eventId])).rows)
+      lines.push({ group: 'Dispensed', at: d.created_at, text: [d.medicine_name, `${Number(d.quantity)}${d.unit ? ' ' + d.unit : ''}`, d.batch_no ? `batch ${d.batch_no}` : d.mixed ? 'mixed for this patient' : null, d.display_name].filter(Boolean).join(' · ') });
   }
   if (type === 'INVOICE') {
     for (const i of (await pool.query('SELECT * FROM billing_items WHERE account_id=$1 ORDER BY created_at', [eventId])).rows)
@@ -1874,9 +1874,11 @@ app.get('/api/billing/catalog', auth, requirePerm('billing.write'), async (req, 
        LEFT JOIN treatment_location_prices tlp ON tlp.treatment_id=tm.treatment_id AND tlp.location_id=$1
       WHERE tm.active AND NOT EXISTS (SELECT 1 FROM treatment_location_unavailable tu WHERE tu.treatment_id=tm.treatment_id AND tu.location_id=$1) ORDER BY tm.name`, [req.auth.location_id]);
   const m = await pool.query(
-    `SELECT DISTINCT ON (lower(medicine_name)) medicine_name AS name, sale_price AS rate, unit FROM pharmacy_stock
+    `SELECT DISTINCT ON (lower(medicine_name)) medicine_name AS name, sale_price AS rate, unit, form FROM pharmacy_stock
      WHERE active AND location_id=$1 ORDER BY lower(medicine_name), (sale_price IS NULL), updated_at DESC`, [req.auth.location_id]);
-  res.json({ treatments: t.rows, medicines: m.rows });
+  // Products in the clinic's own price list (per jar, litre…) come first and replace a stock entry of the same name.
+  const items = await herbalItems(pool), named = new Set(items.map(i => i.name.toLowerCase()));
+  res.json({ treatments: t.rows, medicines: [...items, ...m.rows.filter(x => !named.has(x.name.trim().toLowerCase()))] });
 });
 
 // What this patient received since their last invoice, so it can be added to a new invoice in one step:
@@ -1905,14 +1907,18 @@ const invoiceUnitOf = kind => (kind === 'ml' || kind === 'gr' ? kind : 'kom');
 
 /** One medicine line for the invoice. The selling price is per stock unit, so it is only used when the quantity is in
  *  that same unit; otherwise the line has no price and `check` says what the pharmacy sells it by. A medicine without a
- *  price of its own (a formula mixed for this patient) takes the price of its type: elixir per litre, powder per gram. */
-function billableMedicine(m, typePrices) {
+ *  price of its own (a formula mixed for this patient) takes the price of its type: elixir per litre, powder per gram.
+ *  A product in the clinic's own price list (Malt-CE per jar, DA India per litre) always takes that price. */
+function billableMedicine(m, typePrices, items) {
   const dispensed = Number(m.dispensed ?? 0) > 0;
   const prices = m.prices ?? [];
   const given = [...new Set((m.dispensed_units ?? []).map(unitKind))];
   const kind = dispensed ? given[0] ?? '' : doseKind(m.dose);
   const price = given.length > 1 ? undefined : prices.find(p => unitKind(p.unit) === kind);
   const amount = m.earlier ? Number(m.dispensed_since) : dispensed ? Number(m.dispensed) : courseQuantity(m.dose, m.timing, m.duration);
+  const own = given.length > 1 ? null : herbalItemLine(items, m.name, kind || doseKind(m.dose), amount);
+  if (own) return { name: m.name, form: m.form, dose: m.dose, duration: m.duration, prescription_no: m.prescription_no, dispensed,
+    unit: invoiceUnitOf(kind || doseKind(m.dose)), quantity: amount ?? 1, ...own };
   const byType = prices.length || given.length > 1 ? null : herbalTypeLine(typePrices, m.form, kind || doseKind(m.dose), amount);
   return {
     name: m.name, form: m.form, dose: m.dose, duration: m.duration, prescription_no: m.prescription_no,
@@ -1935,7 +1941,7 @@ app.get('/api/patients/:id/billable', auth, requirePerm('billing.write'), async 
             (SELECT sum(di.quantity) FROM dispensing_items di WHERE di.prescription_medicine_id=pm.row_id) AS dispensed,
             r.prescribed_at<=$2 AS earlier,
             (SELECT sum(di.quantity) FROM dispensing_items di WHERE di.prescription_medicine_id=pm.row_id AND di.created_at>$2) AS dispensed_since,
-            (SELECT json_agg(DISTINCT COALESCE(s.unit,'')) FROM dispensing_items di JOIN pharmacy_stock s ON s.stock_id=di.stock_id
+            (SELECT json_agg(DISTINCT COALESCE(s.unit,di.unit,'')) FROM dispensing_items di LEFT JOIN pharmacy_stock s ON s.stock_id=di.stock_id
               WHERE di.prescription_medicine_id=pm.row_id AND (r.prescribed_at>$2 OR di.created_at>$2)) AS dispensed_units,
             (SELECT json_agg(json_build_object('unit', s2.unit, 'rate', s2.sale_price) ORDER BY (s2.location_id=$3) DESC, s2.updated_at DESC)
                FROM pharmacy_stock s2 WHERE lower(s2.medicine_name)=lower(pm.medicine_name) AND s2.sale_price IS NOT NULL) AS prices
@@ -1961,10 +1967,10 @@ app.get('/api/patients/:id/billable', auth, requirePerm('billing.write'), async 
      UNION ALL
      -- A retreat or programme is billed once at its price (its sessions are not billed one by one).
      SELECT e.name, 1, 'Retreat / programme', e.price FROM patient_programmes e WHERE e.patient_id=$1 AND e.created_at>$2 AND e.status<>'CANCELLED'`, rx.slice(0, 2));
-  const typePrices = await herbalPrices(pool);
+  const typePrices = await herbalPrices(pool), items = await herbalItems(pool);
   res.json({
     since: last.rows[0].at,
-    medicines: meds.rows.map(m => billableMedicine(m, typePrices)),
+    medicines: meds.rows.map(m => billableMedicine(m, typePrices, items)),
     sessions: [
       ...treatments.rows.map(t => ({
         name: t.name, category: t.category, rate: t.rate, prescription_no: t.prescription_no, frequency: t.frequency, duration: t.duration,
@@ -2008,7 +2014,7 @@ app.get('/api/patients/:id/visit-today', auth, requirePerm('patients.view'), asy
 
 app.get('/api/patients/:id/billing', auth, requirePerm('billing.read'), async (req, res) => {
   const a = await pool.query(
-    `SELECT ba.*, l.name AS location_name,
+    `SELECT ba.*, l.name AS location_name, (SELECT display_name FROM users WHERE user_id=ba.created_by) AS created_by_name,
             COALESCE((SELECT sum(amount) FROM receipts r WHERE r.account_id=ba.id AND r.kind='PAYMENT'),0) AS paid,
             COALESCE((SELECT sum(amount) FROM receipts r WHERE r.account_id=ba.id AND r.kind='REFUND'),0) AS refunded
        FROM billing_accounts ba JOIN locations l ON l.location_id=ba.location_id WHERE ba.patient_id=$1 ORDER BY ba.account_date DESC`, [req.params.id]);

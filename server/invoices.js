@@ -30,7 +30,18 @@ export const VAT_RATES = [0, 7, 15, 21];
 /** What each herbal type is priced by on an invoice: per litre, per gram or per piece. */
 export const HERBAL_PRICE_UNITS = { ELIXIR: 'l', POWDER: 'gr', CAPSULE: 'kom', TABLET: 'kom', OIL_CAPSULE: 'kom', OIL: 'l' };
 /** The clinic's prices per type (its own, given on 29 Dec 2026) until they are changed; null = no price for the type. */
-const DEFAULT_HERBAL_PRICES = { ELIXIR: 25, POWDER: 0.65, CAPSULE: null, TABLET: null, OIL_CAPSULE: null, OIL: null };
+const DEFAULT_HERBAL_PRICES = { ELIXIR: 25, POWDER: 0.65, CAPSULE: 0.4, TABLET: 0.4, OIL_CAPSULE: null, OIL: 126 };
+/** Herbal products with a price of their own whatever their type, by name: per jar, litre, kilogram, gram or piece. */
+export const HERBAL_ITEM_UNITS = ['jar', 'l', 'kg', 'gr', 'kom'];
+const DEFAULT_HERBAL_ITEMS = [
+  { name: 'Malt-CE', form: 'OTHER', unit: 'jar', rate: 30 },
+  { name: 'NEW malt', form: 'OTHER', unit: 'jar', rate: 30 },
+  { name: 'Malt India', form: 'OTHER', unit: 'jar', rate: 45 },
+  { name: 'DA India', form: 'ELIXIR', unit: 'l', rate: 75 },
+  { name: 'Shirisham syrup', form: 'ELIXIR', unit: 'l', rate: 25 },
+  { name: 'Bella oil', form: 'OIL', unit: 'l', rate: 126 },
+  { name: 'Triphala ghee', form: 'OTHER', unit: 'kg', rate: 378 },
+];
 
 const SELLER_KEYS = Object.keys(DEFAULT_INVOICE_SETTINGS.seller);
 const BUYER_KEYS = ['name', 'address', 'city', 'country', 'pib', 'pdv'];
@@ -69,6 +80,36 @@ export async function invoiceSettings(db, locationId = null) {
 export async function herbalPrices(db) {
   const saved = (await db.query("SELECT value FROM app_settings WHERE key='herbal_prices'")).rows[0]?.value ?? {};
   return { ...DEFAULT_HERBAL_PRICES, ...saved };
+}
+
+export async function herbalItems(db) {
+  return (await db.query("SELECT value FROM app_settings WHERE key='herbal_items'")).rows[0]?.value ?? DEFAULT_HERBAL_ITEMS;
+}
+
+function cleanHerbalItems(given) {
+  if (!Array.isArray(given) || given.length > 200) fail(400, 'Provide a list of products with a price');
+  const seen = new Set();
+  return given.map(i => {
+    const name = text(i?.name, 200, 'Product name');
+    if (!name) fail(400, 'Each product needs a name');
+    if (seen.has(name.toLowerCase())) fail(400, `${name} is in the list twice`);
+    seen.add(name.toLowerCase());
+    if (!HERBAL_ITEM_UNITS.includes(i.unit)) fail(400, `${name}: choose what the price is for (jar, litre, kilogram, gram or piece)`);
+    if (!finiteNumber(i.rate) || Number(i.rate) < 0 || Number(i.rate) > 100000) fail(400, `${name}: the price is a number, 0 or more`);
+    return { name, form: HERBAL_PRICE_UNITS[i.form] ? i.form : 'OTHER', unit: i.unit, rate: round2(Number(i.rate)) };
+  });
+}
+
+/** The invoice line of a product with its own price, or null when the name is not one. A jar cannot be worked out from
+ *  a dose, so it is one jar to be checked; an amount that does not fit the price's unit gets no price and a check. */
+export function herbalItemLine(items, name, kind, quantity) {
+  const item = items.find(i => i.name.toLowerCase() === String(name ?? '').trim().toLowerCase());
+  if (!item) return null;
+  const { unit, rate } = item, known = quantity > 0;
+  if (unit === 'jar') return kind === 'jar' && known ? { unit: 'kom', rate, quantity } : { unit: 'kom', rate, quantity: 1, check: { unit, rate, count: true } };
+  if (known && kind === { l: 'ml', kg: 'gr', gr: 'gr', kom: 'piece' }[unit])
+    return { unit, rate, quantity: unit === 'l' || unit === 'kg' ? Math.round(quantity) / 1000 : quantity };
+  return { rate: null, check: { unit, rate } };
 }
 
 /** A prescribed amount (kind: 'ml', 'gr' or 'piece') at the price of its type; null when the type has no price or is
@@ -113,6 +154,29 @@ function cleanSettings(b) {
   };
 }
 
+/** Shares a discount on the whole invoice over the lines in proportion to their net, before PDV; the last takes the cent. */
+function spreadDiscount(lines, amount) {
+  const base = round2(lines.reduce((t, l) => t + l.net, 0));
+  let left = amount;
+  const last = lines.map(l => l.net > 0).lastIndexOf(true);
+  lines.forEach((l, n) => {
+    const share = n === last ? left : round2(base ? amount * l.net / base : 0);
+    const take = Math.min(round2(share), l.net);
+    left = round2(left - take);
+    l.invoiceDiscount = take;
+    l.lineDiscount = round2(l.lineDiscount + take);
+    l.net = round2(l.net - take);
+    l.vat = l.vatRate === null ? 0 : round2(l.net * l.vatRate / 100);
+  });
+}
+/** The discount before PDV that brings the invoice to `target` (PDV included), to the cent where PDV rounding allows. */
+function amountForTotal(lines, target) {
+  const base = round2(lines.reduce((t, l) => t + l.net, 0)), before = lines.reduce((t, l) => t + l.net + l.vat, 0);
+  const first = round2(base - base * target / before);
+  const off = a => { const copy = lines.map(l => ({ ...l })); spreadDiscount(copy, a); return Math.abs(round2(copy.reduce((t, l) => t + l.net + l.vat, 0) - target)); };
+  return [0, 0.01, -0.01, 0.02, -0.02].map(d => round2(first + d)).filter(a => a >= 0 && a <= base).reduce((best, a) => (off(a) < off(best) ? a : best), Math.min(first, base));
+}
+
 /** Validates the lines and works out each line's discount, PDV and the invoice totals. */
 export function priceLines(items, { discount = 0, tax = 0, invoiceDiscount = null } = {}) {
   if (!Array.isArray(items) || !items.length) fail(400, 'Each invoice line needs a description and a positive quantity and non-negative price');
@@ -135,8 +199,20 @@ export function priceLines(items, { discount = 0, tax = 0, invoiceDiscount = nul
   if (!nonNegative(discount) || !nonNegative(tax)) fail(400, 'Discount and tax cannot be negative');
   // A discount on the whole invoice (a % or an amount) is spread over the lines in proportion to their net, before PDV,
   // so every line's PDV stays right. The last line takes the rounding cent.
-  let whole = null;
-  if (invoiceDiscount && invoiceDiscount.value !== undefined && invoiceDiscount.value !== null && invoiceDiscount.value !== '' && Number(invoiceDiscount.value) !== 0) {
+  let whole = null, customTotal = null;
+  if (invoiceDiscount && invoiceDiscount.type === 'TOTAL') {
+    // A final total typed in by staff: what is above it becomes a discount on the whole invoice.
+    if (!finiteNumber(invoiceDiscount.value) || Number(invoiceDiscount.value) < 0) fail(400, 'The final total is a number, 0 or more');
+    const target = round2(Number(invoiceDiscount.value));
+    const before = round2(lines.reduce((t, l) => t + l.net + l.vat, 0));
+    if (target > before) fail(400, `The final total cannot be more than ${before.toFixed(2)}. To charge more, change the price of a line`);
+    if (target < before) {
+      const amount = amountForTotal(lines, target);
+      spreadDiscount(lines, amount);
+      whole = { type: 'AMOUNT', value: amount, amount };
+      customTotal = target;
+    }
+  } else if (invoiceDiscount && invoiceDiscount.value !== undefined && invoiceDiscount.value !== null && invoiceDiscount.value !== '' && Number(invoiceDiscount.value) !== 0) {
     const type = invoiceDiscount.type === 'AMOUNT' ? 'AMOUNT' : invoiceDiscount.type === 'PCT' ? 'PCT' : fail(400, 'Invoice discount is a % or an amount');
     const value = Number(invoiceDiscount.value);
     if (!Number.isFinite(value) || value < 0) fail(400, 'Invoice discount cannot be negative');
@@ -144,17 +220,7 @@ export function priceLines(items, { discount = 0, tax = 0, invoiceDiscount = nul
     if (type === 'PCT' && value > 100) fail(400, 'Invoice discount must be between 0 and 100 %');
     if (type === 'AMOUNT' && value > base + 0.004) fail(400, `The invoice discount cannot be more than ${base.toFixed(2)} (the lines after their own discounts, before PDV)`);
     const amount = round2(type === 'PCT' ? base * value / 100 : value);
-    let left = amount;
-    const last = lines.map(l => l.net > 0).lastIndexOf(true);
-    lines.forEach((l, n) => {
-      const share = n === last ? left : round2(base ? amount * l.net / base : 0);
-      const take = Math.min(round2(share), l.net);
-      left = round2(left - take);
-      l.invoiceDiscount = take;
-      l.lineDiscount = round2(l.lineDiscount + take);
-      l.net = round2(l.net - take);
-      l.vat = l.vatRate === null ? 0 : round2(l.net * l.vatRate / 100);
-    });
+    spreadDiscount(lines, amount);
     whole = { type, value: round2(value), amount };
   }
   for (const l of lines) l.invoiceDiscount ??= 0;
@@ -162,7 +228,7 @@ export function priceLines(items, { discount = 0, tax = 0, invoiceDiscount = nul
   const totalDiscount = round2(lines.reduce((s, l) => s + l.lineDiscount, 0) + Number(discount || 0));
   const totalTax = round2(lines.reduce((s, l) => s + l.vat, 0) + Number(tax || 0));
   if (Number(discount || 0) > subtotal - (totalDiscount - Number(discount || 0)) + totalTax) fail(400, 'Discount cannot exceed the invoice amount');
-  return { lines, subtotal, discount: totalDiscount, tax: totalTax, total: round2(subtotal - totalDiscount + totalTax), whole };
+  return { lines, subtotal, discount: totalDiscount, tax: totalTax, total: round2(subtotal - totalDiscount + totalTax), whole, customTotal };
 }
 
 export function registerInvoices({ app, pool, auth, audit }) {
@@ -189,11 +255,12 @@ export function registerInvoices({ app, pool, auth, audit }) {
 
   // Prices per herbal type (elixir per litre, powder per gram…), used to fill in invoices.
   app.get('/api/settings/herbal-prices', auth, requirePerm('billing.read'), async (_req, res) => {
-    res.json({ prices: await herbalPrices(pool), units: HERBAL_PRICE_UNITS });
+    res.json({ prices: await herbalPrices(pool), units: HERBAL_PRICE_UNITS, items: await herbalItems(pool) });
   });
   app.put('/api/settings/herbal-prices', auth, requirePerm('users.manage'), transactional(pool, async (req, res, c) => {
-    const given = req.body?.prices;
-    if (!given || typeof given !== 'object') fail(400, 'Prices are required');
+    const given = req.body?.prices ?? {};
+    if (typeof given !== 'object' || (!req.body?.prices && !req.body?.items)) fail(400, 'Prices are required');
+    const itemsBefore = await herbalItems(c), items = req.body?.items === undefined ? itemsBefore : cleanHerbalItems(req.body.items);
     const before = await herbalPrices(c);
     const value = Object.fromEntries(Object.keys(HERBAL_PRICE_UNITS).map(k => {
       const v = given[k] === undefined ? before[k] : given[k];
@@ -201,10 +268,11 @@ export function registerInvoices({ app, pool, auth, audit }) {
       if (!finiteNumber(v) || Number(v) < 0 || Number(v) > 100000) fail(400, 'Each price is a number, 0 or more; leave it empty for no price');
       return [k, round2(Number(v))];
     }));
-    await c.query(`INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES('herbal_prices',$1,$2,now())
-      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [JSON.stringify(value), req.auth.user_id]);
-    await audit(req, 'UPDATE_HERBAL_PRICES', 'app_settings', 'herbal_prices', null, { before, after: value });
-    res.json({ prices: value, units: HERBAL_PRICE_UNITS });
+    for (const [key, v] of [['herbal_prices', value], ...(req.body?.items === undefined ? [] : [['herbal_items', items]])])
+      await c.query(`INSERT INTO app_settings(key,value,updated_by,updated_at) VALUES($1,$2,$3,now())
+        ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [key, JSON.stringify(v), req.auth.user_id]);
+    await audit(req, 'UPDATE_HERBAL_PRICES', 'app_settings', 'herbal_prices', null, { before, after: value, ...(req.body?.items === undefined ? {} : { itemsBefore, items }) });
+    res.json({ prices: value, units: HERBAL_PRICE_UNITS, items });
   }));
 
   app.post('/api/patients/:id/billing', auth, requirePerm('billing.write'), transactional(pool, async (req, res, c) => {
@@ -230,19 +298,19 @@ export function registerInvoices({ app, pool, auth, audit }) {
     const { seq, number } = await nextInvoiceNumber(c, prefix, year);
     const a = (await c.query(
       `INSERT INTO billing_accounts(patient_id,payer_type,invoice_number,status,subtotal,discount,tax,total,notes,created_by,
-         seq_year,seq_no,issued_at,due_date,period_from,period_to,place,buyer,seller,location_id,seq_prefix,discount_reason,invoice_discount_type,invoice_discount_value)
-       VALUES($1,$2,$3,'OPEN',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING *`,
+         seq_year,seq_no,issued_at,due_date,period_from,period_to,place,buyer,seller,location_id,seq_prefix,discount_reason,invoice_discount_type,invoice_discount_value,custom_total)
+       VALUES($1,$2,$3,'OPEN',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING *`,
       [patient.patient_id, b.payerType || (given.name ? 'COMPANY' : 'SELF-PAY'), number, priced.subtotal, priced.discount, priced.tax, priced.total,
         text(b.notes, 2000, 'Note') || settings.note || null, req.auth.user_id, year, seq, issuedAt, due, periodFrom, periodTo,
         text(b.place, 100, 'Place') || settings.place, JSON.stringify(buyer), JSON.stringify({ ...settings.seller, place: settings.place }), req.auth.location_id, prefix,
-        priced.discount > 0 ? discountReason : null, priced.whole?.type ?? null, priced.whole?.value ?? null])).rows[0];
+        priced.discount > 0 ? discountReason : null, priced.whole?.type ?? null, priced.whole?.value ?? null, priced.customTotal])).rows[0];
     for (const l of priced.lines) {
       await c.query(
         `INSERT INTO billing_items(account_id,description,category,quantity,unit_price,amount,unit,discount_pct,vat_rate,vat_amount,invoice_discount) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [a.id, l.description, l.category, l.quantity, l.unitPrice, l.net, l.unit, l.discountPct, l.vatRate, l.vat, l.invoiceDiscount]);
     }
     await audit(req, 'CREATE_INVOICE', 'billing_accounts', a.id, patient.patient_id, { invoice: number, total: a.total,
-      ...(priced.discount > 0 ? { discount: priced.discount, discountReason, ...(priced.whole ? { invoiceDiscount: priced.whole } : {}) } : {}) });
+      ...(priced.discount > 0 ? { discount: priced.discount, discountReason, ...(priced.whole ? { invoiceDiscount: priced.whole } : {}), ...(priced.customTotal !== null ? { customTotal: priced.customTotal } : {}) } : {}) });
     res.status(201).json(a);
   }));
 

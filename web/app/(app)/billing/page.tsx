@@ -12,6 +12,7 @@ import { useToast } from "@/lib/toast";
 import { usePatientData } from "@/lib/use-patient-data";
 import type { Billable, BillingAccount, BillingCatalog, BillingItem, CatalogItem, InvoiceParty, InvoiceRow, InvoiceSettings, InvoiceSummary, PatientDeposits, PayMethod, Receipt } from "@/lib/types";
 import { RefundRequests } from "@/components/refund-requests";
+import { QuickDiscounts, discountGroup, type DiscountGroup } from "@/components/quick-discounts";
 import { HerbalPricesCard } from "@/components/herbal-prices-card";
 import { InvoiceSettingsCard, VATS, vatOf, type Vat } from "@/components/invoice-settings-card";
 import { useFetch } from "@/lib/use-fetch";
@@ -33,11 +34,13 @@ const NO_FISCAL = "No fiscal invoice yet. Once it is issued at the fiscal printe
 
 interface Row { description: string; category: string; unit: string; quantity: number; unitPrice: number; discountPct: number; vat: Vat;
   /** Why the price was left out (the pharmacy sells it by another unit); cleared once a price is entered. */
-  check?: string }
+  check?: string;
+  /** The herbal type (ELIXIR, POWDER…), to give a discount by type; absent on lines typed by hand. */
+  form?: string }
 const BASE_CATEGORIES = ["Consultation", "Treatment", "Therapy", "Herbal therapy", "Pharmacy", "Other"];
 /** Herbal therapy lines (medicines) are listed in their own section of the invoice form, apart from treatments. */
 const isHerbal = (category: string) => category === "Herbal therapy" || category === "Pharmacy";
-const UNITS = ["kom", "Sat", "usluga", "pak", "l", "ml", "gr"];
+const UNITS = ["kom", "Sat", "usluga", "pak", "l", "ml", "gr", "kg"];
 /** The invoice unit for a pharmacy stock unit: grams and millilitres as such, anything counted (capsules, tablets,
  *  bottles…) as pieces (kom). The quantity and the selling price are both per stock unit, so they stay matched. */
 function invoiceUnit(stockUnit: string | null | undefined, fallback: string) {
@@ -45,12 +48,14 @@ function invoiceUnit(stockUnit: string | null | undefined, fallback: string) {
   if (!u) return fallback;
   if (/^(g|gr|gm|gram|grams|grama)$/.test(u)) return "gr";
   if (/^(l|lit|litres?|liters?|litara?)$/.test(u)) return "l";
+  if (/^(kg|kilo|kilograms?|kilograma?)$/.test(u)) return "kg";
   if (/^(ml|millilitre|milliliter|millilitres|milliliters)$/.test(u)) return "ml";
   return "kom";
 }
 /** The note on a medicine line whose quantity is not in the unit the pharmacy prices it by. */
 function checkNote(m: Billable["medicines"][number]) {
   if (!m.check) return undefined;
+  if (m.check.count) return `Enter how many: the price is ${money(m.check.rate)} per ${m.check.unit}.`;
   const from = `${m.dispensed ? "Handed over" : "Prescribed"} in ${invoiceUnit(m.unit, "kom")}${m.dose && !m.dispensed ? ` (dose ${m.dose})` : ""}`;
   return m.check.unit?.trim()
     ? `Check the quantity and price. ${from}, but the pharmacy price is ${money(m.check.rate)} per ${m.check.unit.trim()}.`
@@ -84,10 +89,22 @@ const Bi = ({ en, me }: { en: string; me: string }) => <>{en} <span className="f
 const Bi2 = ({ en, me }: { en: string; me: string }) => <>{en}<span className="block text-xs font-normal text-muted" lang="sr-Latn-ME">{me}</span></>;
 
 /** All lines with a discount on the whole invoice spread over them before PDV, as server/invoices.js priceLines does. */
-function pricedAll(rs: Row[], whole: { type: "PCT" | "AMOUNT"; value: number }) {
+function pricedAll(rs: Row[], whole: { type: WholeType; value: number | null }) {
+  const plain = rs.map(priced);
+  const base = round2(plain.reduce((t, p) => t + p.net, 0)), before = round2(plain.reduce((t, p) => t + p.total, 0));
+  if (whole.type === "TOTAL") {
+    // A final total typed in: the discount before VAT that reaches it, to the cent where VAT rounding allows.
+    if (whole.value === null || whole.value < 0 || whole.value >= before) return { ...spread(rs, 0), before };
+    const target = round2(whole.value), first = round2(base - base * target / before);
+    const off = (a: number) => Math.abs(round2(spread(rs, a).lines.reduce((t, p) => t + p.total, 0) - target));
+    const best = [0, 0.01, -0.01, 0.02, -0.02].map(d => round2(first + d)).filter(a => a >= 0 && a <= base).reduce((b, a) => (off(a) < off(b) ? a : b), Math.min(first, base));
+    return { ...spread(rs, best), before };
+  }
+  return { ...spread(rs, !whole.value || whole.value < 0 ? 0 : round2(whole.type === "PCT" ? base * Math.min(whole.value, 100) / 100 : Math.min(whole.value, base))), before };
+}
+function spread(rs: Row[], amount: number) {
   const ps = rs.map(priced);
   const base = round2(ps.reduce((t, p) => t + p.net, 0));
-  const amount = !whole.value || whole.value < 0 ? 0 : round2(whole.type === "PCT" ? base * Math.min(whole.value, 100) / 100 : Math.min(whole.value, base));
   if (amount > 0) {
     let left = amount;
     const last = ps.map(p => p.net > 0).lastIndexOf(true);
@@ -102,6 +119,8 @@ function pricedAll(rs: Row[], whole: { type: "PCT" | "AMOUNT"; value: number }) 
   }
   return { lines: ps, base, wholeAmount: amount };
 }
+/** A discount on the whole invoice: a %, an amount, or the final total the invoice should come to. */
+type WholeType = "PCT" | "AMOUNT" | "TOTAL";
 const DISCOUNT_REASONS = ["Programme package", "Returning patient", "Staff / family", "Goodwill", "Price match", "Charity / hardship"];
 
 /** Link to every invoice in the clinic (the left menu's Billing); inside a patient the page shows only that patient. */
@@ -225,6 +244,7 @@ function Billing() {
   const lineFor = (item: CatalogItem, kind: "treatment" | "medicine", quantity = 1): Row => ({
     ...newRow(), description: item.name, category: kind === "medicine" ? "Herbal therapy" : item.category || "Treatment", quantity, unitPrice: Number(item.rate ?? 0),
     unit: kind === "medicine" ? invoiceUnit(item.unit, defaults.unit) : defaults.unit,
+    ...(kind === "medicine" && item.form ? { form: item.form } : {}),
   });
 
   const [rows, setRows] = useState<Row[]>([]);
@@ -234,7 +254,7 @@ function Billing() {
   const [periodTo, setPeriodTo] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
-  const [wholeType, setWholeType] = useState<"PCT" | "AMOUNT">("PCT");
+  const [wholeType, setWholeType] = useState<WholeType>("PCT");
   const [wholeValue, setWholeValue] = useState("");
   const [discountReason, setDiscountReason] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -260,8 +280,13 @@ function Billing() {
     { title: "", rows: [rows.length] },
   ];
   const filled = rows.filter(r => r.description.trim() || r.unitPrice > 0);
-  const all = pricedAll(filled, { type: wholeType, value: Number(wholeValue) || 0 });
+  const all = pricedAll(filled, { type: wholeType, value: wholeType === "TOTAL" && !wholeValue.trim() ? null : Number(wholeValue) || 0 });
   const sums = all.lines.reduce((s, p) => ({ gross: s.gross + p.gross, discount: s.discount + p.discount, vat: s.vat + p.vat, total: s.total + p.total }), { gross: 0, discount: 0, vat: 0, total: 0 });
+
+  const groupOf = (r: Row) => discountGroup(isHerbal(r.category), r.form);
+  function applyDiscount(groups: DiscountGroup[], pct: number) {
+    setRows(rs => rs.map(r => ((r.description.trim() || r.unitPrice > 0) && groups.includes(groupOf(r)) ? { ...r, discountPct: pct } : r)));
+  }
 
   // Everything that can be billed, by name, so typing or picking a known item fills in its category and rate.
   const known = new Map<string, Row>();
@@ -331,6 +356,8 @@ function Billing() {
     const wv = Number(wholeValue) || 0;
     if (wv < 0 || (wholeType === "PCT" && wv > 100)) return toast("Invoice discount must be between 0 and 100 %");
     if (wholeType === "AMOUNT" && wv > all.base + 0.004) return toast(`The invoice discount cannot be more than ${money(all.base)}`);
+    const finalTotal = wholeType === "TOTAL" && !!wholeValue.trim();
+    if (finalTotal && wv > all.before) return toast(`The final total cannot be more than ${money(all.before)}. To charge more, change the price of a line`);
     if (sums.discount > 0 && !discountReason.trim()) return toast("Give the reason for the discount");
     if (billTo === "company" && !buyer.name.trim()) return toast("Enter the company name, or bill the patient");
     if (periodFrom && periodTo && periodTo < periodFrom) return toast("The service period ends before it starts");
@@ -338,7 +365,7 @@ function Billing() {
       items: filled.map(r => ({ description: r.description, category: r.category, unit: r.unit, quantity: r.quantity, unitPrice: r.unitPrice, discountPct: r.discountPct, vatRate: r.vat === "EXEMPT" ? null : Number(r.vat) })),
       buyer: billTo === "company" ? buyer : undefined,
       periodFrom: periodFrom || undefined, periodTo: periodTo || undefined, dueDate: dueDate || undefined, notes: notes || undefined,
-      invoiceDiscount: wv ? { type: wholeType, value: wv } : undefined,
+      invoiceDiscount: wv || finalTotal ? { type: wholeType, value: wv } : undefined,
       discountReason: sums.discount > 0 ? discountReason.trim() : undefined,
     };
     if (await post(body, "Invoice saved. Print it, enter it in the fiscal software, then record the fiscal codes.")) {
@@ -432,6 +459,8 @@ function Billing() {
             </div>
           ))}
 
+          <QuickDiscounts present={filled.map(groupOf)} onApply={applyDiscount} />
+
           <div className="mt-4 grid grid-cols-1 gap-x-6 lg:grid-cols-[1fr_320px]">
             <div>
               <Grid cols={3}>
@@ -441,11 +470,11 @@ function Billing() {
               </Grid>
               <AreaField label="Note on the invoice · Napomena" value={notes} onChange={setNotes} placeholder={settings?.note || "Optional"} />
               <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-                <Field label="Discount on the whole invoice">
+                <Field label={wholeType === "TOTAL" ? "Final total to pay" : "Discount on the whole invoice"}>
                   <div className="flex gap-2">
-                    <Input type="number" min={0} step="0.01" aria-label="Invoice discount" value={wholeValue} onChange={e => setWholeValue(e.target.value)} placeholder="0" />
-                    <Select aria-label="Invoice discount type" value={wholeType} onChange={e => setWholeType(e.target.value as "PCT" | "AMOUNT")} className="w-24">
-                      <option value="PCT">%</option><option value="AMOUNT">€</option>
+                    <Input type="number" min={0} step="0.01" aria-label="Invoice discount" value={wholeValue} onChange={e => setWholeValue(e.target.value)} placeholder={wholeType === "TOTAL" ? all.before.toFixed(2) : "0"} />
+                    <Select aria-label="Invoice discount type" value={wholeType} onChange={e => setWholeType(e.target.value as WholeType)} className="w-36">
+                      <option value="PCT">% off</option><option value="AMOUNT">€ off</option><option value="TOTAL">Final total</option>
                     </Select>
                   </div>
                 </Field>
@@ -511,6 +540,7 @@ function Billing() {
                   ))}
                   <div className="mt-1 flex justify-between border-t border-line pt-1 text-muted"><span><Bi en="Total excl. VAT" me="Iznos bez PDV-a" /></span><span>{money(a.subtotal)}</span></div>
                   {Number(a.discount) > 0 && <div className="flex justify-between text-muted"><span>Discount{a.invoice_discount_type ? ` (incl. ${a.invoice_discount_type === "PCT" ? `${Number(a.invoice_discount_value)} %` : money(a.invoice_discount_value)} on the whole invoice)` : ""}</span><span>−{money(a.discount)}</span></div>}
+                  {a.custom_total != null && <div className="text-xs text-muted">Final total of {money(a.custom_total)} set by {a.created_by_name ?? "—"}</div>}
                   {Number(a.discount) > 0 && a.discount_reason && <div className="text-xs text-muted">Discount reason: {a.discount_reason}</div>}
                   {Number(a.tax) > 0 && <div className="flex justify-between text-muted"><span><Bi en="VAT" me="PDV" /></span><span>{money(a.tax)}</span></div>}
                   <div className="flex justify-between font-semibold"><span><Bi en="Total" me="Ukupno" /></span><span>{money(a.total)}</span></div>

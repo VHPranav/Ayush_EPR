@@ -56,6 +56,8 @@ export interface ClinicalPayload {
   findings?: string;
   correlation?: string; integratedImpression?: string; goalsSafety?: string;
   differentialDiagnosis?: string;
+  /** Bold, letter size… of the text fields above, by field name (lib/rich-text.ts). */
+  textStyle?: import("./rich-text").TextStyle;
   /** Ashtavidha Pariksha, one entry per examination (nadi, mutra, mala, jihwa, shabda, sparsha, drik, akriti). */
   ashtavidhaParts?: Partial<Record<"nadi" | "mutra" | "mala" | "jihwa" | "shabda" | "sparsha" | "drik" | "akriti", string>>;
   koshta?: string; dhatu?: string; srotas?: string; ojas?: string; nidra?: string;
@@ -212,6 +214,8 @@ export interface BillingAccount {
   notes?: string | null; issued_at?: string | null; due_date?: string | null; period_from?: string | null; period_to?: string | null; place?: string | null;
   buyer?: InvoiceParty | null; seller?: InvoiceSeller | null; seq_no?: number | null;
   discount_reason?: string | null; invoice_discount_type?: "PCT" | "AMOUNT" | null; invoice_discount_value?: number | string | null;
+  /** The final total typed in by staff, when the discount was given that way, and who made the invoice. */
+  custom_total?: number | string | null; created_by_name?: string | null;
   paid?: number | string; refunded?: number | string; location_name?: string;
   fiscal_number?: string | null; fiscal_ikof?: string | null; fiscal_jikr?: string | null; created_at?: string;
 }
@@ -259,14 +263,14 @@ export interface TreatmentMaster {
   offered_here?: boolean;
 }
 /** One pick-list entry for invoices: a treatment/consultation or a medicine, at its fixed rate. */
-export interface CatalogItem { name: string; category?: string | null; rate: number | string | null; /** Medicines: the pharmacy stock unit (g, ml, capsules…). */ unit?: string | null }
+export interface CatalogItem { name: string; category?: string | null; rate: number | string | null; /** Medicines: the pharmacy stock unit (g, ml, capsules…). */ unit?: string | null; form?: string | null }
 export interface BillingCatalog { treatments: CatalogItem[]; medicines: CatalogItem[] }
 /** What the next invoice is filled in from: the prescriptions written since the last invoice (see GET /billable). */
 export interface Billable {
   since: string | null;
   medicines: (CatalogItem & { quantity: number | string; form?: string | null; dose?: string | null; duration?: string | null; prescription_no?: string; dispensed?: boolean;
     /** The quantity is not in the unit the pharmacy prices it by, so there is no rate: what it is sold by, at what price. */
-    check?: { unit: string | null; rate: number | string } })[];
+    check?: { unit: string | null; rate: number | string; /** The price is known; how many (jars) is not. */ count?: boolean } })[];
   sessions: (CatalogItem & { quantity: number | string; prescription_no?: string; frequency?: string | null; duration?: string | null })[];
 }
 export interface FollowUp { provider_user?: string | null; provider_name?: string | null; room_name?: string | null; appointment_id?: string; patient_id?: string; appointment_at: string; name: string; uhid: string; type: string | null; reason: string | null }
@@ -404,6 +408,8 @@ export interface DispensedItem {
   prescription_id: string; prescription_no: string; prescribed_at: string;
   prescribed_name: string; prescribed_form: string | null; dose: string | null; frequency: string | null; duration: string | null;
   medicine_name: string; form: string | null; strength: string | null; unit: string | null; batch_no: string | null; expiry_date: string | null;
+  /** Mixed for this patient, so not from a stock batch. */
+  mixed?: boolean;
   dispensed_by_name: string | null; location_name: string | null;
 }
 export interface DispensingHistory {
@@ -414,6 +420,6 @@ export interface DispensingHistory {
 /** One line of the pharmacy's dispensing log, from GET /api/pharmacy/dispensed. */
 export interface DispensedLogLine {
   id: string; dispensed_at: string; quantity: string | number; prescription_id: string; prescription_no: string;
-  patient_id: string; patient_name: string; uhid: string | null; stock_id: string; medicine_name: string; form: string | null;
+  patient_id: string; patient_name: string; uhid: string | null; stock_id: string | null; medicine_name: string; form: string | null;
   strength: string | null; unit: string | null; batch_no: string | null; expiry_date: string | null; prescribed_name: string; dispensed_by_name: string | null;
 }

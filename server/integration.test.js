@@ -474,14 +474,14 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
         const l = await lines();
         assert.deepEqual(l['3(1) + 27P(3) + 33'], [3.6, 'l', 25]);
         assert.deepEqual(l['SD + Chandra(2) + DWNT'], [120, 'gr', 0.65]);
-        assert.deepEqual(l['Formula caps'], [120, 'kom', null]);
+        assert.deepEqual(l['Formula caps'], [120, 'kom', 0.4]);
         assert.equal(l['Formula drops'][2], null); // priced per litre, not per drop
         assert.equal(l['Formula no length'][2], null); // the amount is not known, so no price is guessed
         assert.equal((await call('PUT', '/api/settings/herbal-prices', { prices: { ELIXIR: -1 } })).status, 400);
-        assert.equal((await call('PUT', '/api/settings/herbal-prices', { prices: { ELIXIR: 30, CAPSULE: 0.4 } })).status, 200);
+        assert.equal((await call('PUT', '/api/settings/herbal-prices', { prices: { ELIXIR: 30, CAPSULE: 0.5 } })).status, 200);
         const changed = await lines();
-        assert.deepEqual([changed['3(1) + 27P(3) + 33'][2], changed['Formula caps'][2], changed['SD + Chandra(2) + DWNT'][2]], [30, 0.4, 0.65]);
-        assert.equal((await call('PUT', '/api/settings/herbal-prices', { prices: { ELIXIR: 25, CAPSULE: null } })).status, 200);
+        assert.deepEqual([changed['3(1) + 27P(3) + 33'][2], changed['Formula caps'][2], changed['SD + Chandra(2) + DWNT'][2]], [30, 0.5, 0.65]);
+        assert.equal((await call('PUT', '/api/settings/herbal-prices', { prices: { ELIXIR: 25, CAPSULE: 0.4 } })).status, 200);
         const inv = await call('POST', `/api/patients/${p}/billing`, { items: [{ description: 'Elixir', unit: 'l', quantity: 3.6, unitPrice: 25 }, { description: 'Powder', unit: 'gr', quantity: 120, unitPrice: 0.65 }, { description: 'Small', unit: 'l', quantity: 0.105, unitPrice: 25 }] });
         assert.equal(inv.status, 201, JSON.stringify(inv.body));
         assert.equal(Number(inv.body.total), 170.63); // 90 + 78 + 2.63
@@ -512,6 +512,66 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       const handed = await call('POST', `/api/prescriptions/${powder.body.prescription_id}/dispense`, { items: [{ prescriptionMedicineId: churna, stockId: churnaStock, quantity: 100 }] });
       assert.equal(handed.status, 200, JSON.stringify(handed.body));
       assert.deepEqual((await billLines())['Bill churna'], [100, 'gr', 0.3, null]);
+    });
+    await t.test('products with their own price, a final total, and formulas mixed for one patient', async () => {
+      const p = (await call('POST', '/api/patients', { name: 'Own Prices' })).body.patient_id;
+      const med = (name, form, dose) => ({ name, form, dose, frequency: 'Twice daily', timing: '2X', duration: '30 days' });
+      const rx = await call('POST', `/api/patients/${p}/prescriptions`, { medicines: [med('Malt-CE', 'OTHER', '10 gr'), med('da india', 'ELIXIR', '15 ml'), med('Triphala ghee', 'OTHER', '5 gr'),
+        med('Bella oil', 'OIL', '5 drops'), med('Some oil', 'OIL', '5 ml'), med('27P(3) + 33', 'ELIXIR', '30 ml')] });
+      assert.equal(rx.status, 201, JSON.stringify(rx.body));
+      const lines = async () => Object.fromEntries((await call('GET', `/api/patients/${p}/billable`)).body.medicines.map(m => [m.name, [m.quantity, m.unit, m.rate, m.check ?? null]]));
+      const l = await lines();
+      assert.deepEqual(l['Malt-CE'], [1, 'kom', 30, { unit: 'jar', rate: 30, count: true }]); // how many jars is not known
+      assert.deepEqual(l['da india'], [0.9, 'l', 75, null]);
+      assert.deepEqual(l['Triphala ghee'], [0.3, 'kg', 378, null]);
+      assert.deepEqual(l['Bella oil'].slice(2), [null, { unit: 'l', rate: 126 }]); // drops are not litres
+      assert.deepEqual(l['Some oil'], [0.3, 'l', 126, null]);
+      const catalog = (await call('GET', '/api/billing/catalog')).body.medicines;
+      assert.deepEqual([catalog.find(m => m.name === 'Malt India')?.rate, catalog.find(m => m.name === 'Malt India')?.unit], [45, 'jar']);
+      const before = (await call('GET', '/api/settings/herbal-prices')).body.items;
+      for (const bad of [[{ name: '', unit: 'l', rate: 1 }], [{ name: 'X', unit: 'spoon', rate: 1 }], [{ name: 'X', unit: 'l', rate: -1 }], [{ name: 'X', unit: 'l', rate: 1 }, { name: 'x', unit: 'l', rate: 2 }]])
+        assert.equal((await call('PUT', '/api/settings/herbal-prices', { items: bad })).status, 400, JSON.stringify(bad));
+      assert.equal((await call('PUT', '/api/settings/herbal-prices', { items: before.map(i => (i.name === 'DA India' ? { ...i, rate: 80 } : i)) })).status, 200);
+      assert.equal((await lines())['da india'][2], 80);
+      assert.equal((await call('GET', '/api/settings/herbal-prices')).body.prices.POWDER, 0.65); // the prices by type are kept
+
+      // A final total becomes a discount on the whole invoice, to the cent, also with VAT; it needs a reason.
+      const two = [{ description: 'Elixir', quantity: 3.6, unitPrice: 25 }, { description: 'Powder', quantity: 120, unitPrice: 0.65 }];
+      const bill = (items, value, extra = { discountReason: 'Goodwill' }) => call('POST', `/api/patients/${p}/billing`, { items, invoiceDiscount: { type: 'TOTAL', value }, ...extra });
+      assert.equal((await bill(two, 150, {})).status, 400);
+      assert.equal((await bill(two, 200)).status, 400);
+      assert.equal((await bill(two, -1)).status, 400);
+      const cut = await bill(two, 150);
+      assert.equal(cut.status, 201, JSON.stringify(cut.body));
+      assert.deepEqual([cut.body.total, cut.body.discount, cut.body.custom_total, cut.body.invoice_discount_type].map(String), ['150.00', '18.00', '150.00', 'AMOUNT']);
+      assert.equal(Number((await bill(two, 0)).body.total), 0);
+      const same = await bill(two, 168, {});
+      assert.deepEqual([Number(same.body.total), same.body.custom_total], [168, null]);
+      for (const target of [99.99, 100, 123.45]) {
+        const vat = await bill([{ description: 'A', quantity: 1, unitPrice: 77.7, vatRate: 21 }, { description: 'B', quantity: 3, unitPrice: 20, vatRate: 7 }, { description: 'C', quantity: 1, unitPrice: 10 }], target);
+        assert.ok(Math.abs(Number(vat.body.total) - target) < 0.015, `${vat.body.total} for ${target}`);
+      }
+      assert.ok((await call('GET', `/api/patients/${p}/billing`)).body.accounts.find(x => x.id === cut.body.id).created_by_name);
+
+      // Not in the pharmacy stock: handed over as mixed, without a batch; a stocked medicine still needs its batch.
+      assert.equal((await call('POST', '/api/pharmacy/stock', { medicineName: 'Mixed test stocked', form: 'POWDER', quantity: 100, unit: 'g', batchNo: 'MIX-1' })).status, 201);
+      const dose = (name, form, d) => ({ name, form, dose: d, frequency: '4 times a day', timing: '4X', duration: '30 days' });
+      const order = async medicines => {
+        const r = (await call('POST', `/api/patients/${p}/prescriptions`, { medicines })).body.prescription_id;
+        assert.equal((await call('POST', `/api/prescriptions/${r}/review`, { decision: 'VALIDATED', selfReason: 'Test: one user' })).status, 200);
+        return { r, rows: (await pool.query('SELECT row_id FROM prescription_medicines WHERE prescription_id=$1 ORDER BY sort_order', [r])).rows.map(x => x.row_id) };
+      };
+      const stocked = await order([dose('mixed test stocked', 'POWDER', '1 gr')]);
+      assert.equal((await call('POST', `/api/prescriptions/${stocked.r}/dispense`, { items: [{ prescriptionMedicineId: stocked.rows[0], mixed: true, quantity: 5 }] })).status, 409);
+      const f = await order([dose('5(1) + 28P(3)', 'ELIXIR', '30 ml'), dose('SD + RA(2)', 'POWDER', '1 gr')]);
+      assert.equal((await call('POST', `/api/prescriptions/${f.r}/dispense`, { items: [{ prescriptionMedicineId: f.rows[0], mixed: true, quantity: 3000 }] })).status, 400); // both lines
+      const done = await call('POST', `/api/prescriptions/${f.r}/dispense`, { items: [{ prescriptionMedicineId: f.rows[0], mixed: true, quantity: 3000 }, { prescriptionMedicineId: f.rows[1], mixed: true, quantity: 120 }] });
+      assert.equal(done.status, 200, JSON.stringify(done.body));
+      const handed = (await call('GET', `/api/patients/${p}/dispensing`)).body.items;
+      assert.deepEqual(handed.map(i => [i.medicine_name, Number(i.quantity), i.unit, i.mixed, i.batch_no]), [['5(1) + 28P(3)', 3000, 'ml', true, null], ['SD + RA(2)', 120, 'gr', true, null]]);
+      assert.equal((await call('GET', '/api/pharmacy/dispensed?q=28P')).body.length, 1);
+      const b = await lines(); // billed for what was handed over
+      assert.deepEqual([b['5(1) + 28P(3)'], b['SD + RA(2)']], [[3, 'l', 25, null], [120, 'gr', 0.65, null]]);
     });
     await t.test('dispensing accepts a batch whose formulation is written as its label (Herbal powder for POWDER)', async () => {
       const p = await call('POST', `/api/patients/${a}/prescriptions`, { medicines: [{ name: 'Label form medicine', form: 'POWDER', dose: '3 g', frequency: 'Once daily' }] });
@@ -996,6 +1056,11 @@ test('API integrity on an isolated PostgreSQL database', { timeout: 120000 }, as
       assert.equal(flags.length, 1);
       assert.deepEqual(flags[0].matches.map(m => m.patient_id), [existing.patient_id]);
       assert.ok(flags[0].matches[0].reasons.includes('same phone'));
+      // Email is optional (older patients may have none), but one that is given must look right.
+      const noEmail = await call('POST', '/api/intake-forms', { answers: { name: 'Test No Email', phone: '+382 67 818 171' }, signature: sig });
+      assert.equal(noEmail.status, 201, JSON.stringify(noEmail.body));
+      assert.equal((await pool.query('SELECT email FROM patients WHERE patient_id=$1', [noEmail.body.patientId])).rows[0].email, null);
+      assert.equal((await call('POST', '/api/intake-forms', { answers: { name: 'Test Bad Email', phone: '+382 67 818 172', email: 'bad@' }, signature: sig })).status, 400);
       // A different person: no warning.
       const other = await call('POST', '/api/intake-forms', { answers: { name: 'Test Unique Person', phone: '+382 67 999 000', email: 'test.unique@example.com' }, signature: sig });
       assert.equal((await call('GET', `/api/duplicate-flags?patientId=${other.body.patientId}`)).body.length, 0);

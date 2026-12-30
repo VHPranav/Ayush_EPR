@@ -178,8 +178,8 @@ async function buildReport(pool, loc, from, to, settings) {
                     count(*) FILTER (WHERE upper(status)<>'CANCELLED') AS total FROM treatment_sessions WHERE enrolment_id=e.enrolment_id) s ON true
           WHERE e.location_id=$1 AND e.start_date <= $3 AND e.end_date >= $2`),
       // Medicines dispensed in the period, valued at the stock's selling price, and pharmacy lines invoiced.
-      q(`SELECT (SELECT count(DISTINCT di.prescription_id)::int FROM dispensing_items di JOIN pharmacy_stock ps ON ps.stock_id=di.stock_id WHERE ps.location_id=$1 AND di.created_at >= $2::date AND di.created_at < $3::date + 1) AS prescriptions,
-                (SELECT COALESCE(sum(di.quantity),0)::float FROM dispensing_items di JOIN pharmacy_stock ps ON ps.stock_id=di.stock_id WHERE ps.location_id=$1 AND di.created_at >= $2::date AND di.created_at < $3::date + 1) AS units,
+      q(`SELECT (SELECT count(DISTINCT di.prescription_id)::int FROM dispensing_items di LEFT JOIN pharmacy_stock ps ON ps.stock_id=di.stock_id WHERE COALESCE(ps.location_id,di.location_id)=$1 AND di.created_at >= $2::date AND di.created_at < $3::date + 1) AS prescriptions,
+                (SELECT COALESCE(sum(di.quantity),0)::float FROM dispensing_items di LEFT JOIN pharmacy_stock ps ON ps.stock_id=di.stock_id WHERE COALESCE(ps.location_id,di.location_id)=$1 AND di.created_at >= $2::date AND di.created_at < $3::date + 1) AS units,
                 (SELECT COALESCE(sum(di.quantity * COALESCE(ps.sale_price,0)),0)::float FROM dispensing_items di JOIN pharmacy_stock ps ON ps.stock_id=di.stock_id
                   WHERE ps.location_id=$1 AND di.created_at >= $2::date AND di.created_at < $3::date + 1) AS value,
                 (SELECT COALESCE(sum(bi.amount + COALESCE(bi.vat_amount,0)),0)::float FROM billing_items bi JOIN billing_accounts ba ON ba.id=bi.account_id

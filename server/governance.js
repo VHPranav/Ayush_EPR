@@ -80,9 +80,9 @@ export async function settingsOverview(db, permissions) {
   await add('users.manage', async () => {
     const p = await herbalPrices(db);
     const n = Object.values(p).filter(v => v !== null).length;
-    return { group: 'Services and prices', id: 'herbal-prices', title: 'Herbal prices by type', href: '/billing?view=all',
+    return { group: 'Services and prices', id: 'herbal-prices', title: 'Herbal prices', href: '/billing?view=all',
       summary: [p.ELIXIR === null ? '' : `elixir ${p.ELIXIR} per litre`, p.POWDER === null ? '' : `powder ${p.POWDER} per gram`, `${n} of ${Object.keys(p).length} types priced`].filter(Boolean).join(' · '),
-      where: 'Billing > Herbal prices by type', ...(await changed('herbal_prices')) };
+      where: 'Billing > Herbal prices', ...(await changed('herbal_prices')) };
   });
   await add('treatments.read', async () => {
     const r = await one('SELECT count(*) FILTER (WHERE active)::int AS n FROM treatment_rooms');

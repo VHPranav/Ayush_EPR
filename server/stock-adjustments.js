@@ -69,7 +69,7 @@ export function registerStockAdjustments({ app, pool, auth, audit }) {
     res.json(rows);
   });
 
-  // GET /api/pharmacy/dispensed?from&to&q&batch: every medicine line dispensed from this location's stock, newest first.
+  // GET /api/pharmacy/dispensed?from&to&q&batch: every medicine line dispensed at this location (from stock or mixed), newest first.
   // q matches the patient (name or number), the medicine or the prescription number; batch finds every patient who
   // received a batch (recall). Up to 2000 lines.
   app.get('/api/pharmacy/dispensed', auth, requirePerm('pharmacy.read'), async (req, res) => {
@@ -79,12 +79,12 @@ export function registerStockAdjustments({ app, pool, auth, audit }) {
     const batch = typeof req.query.batch === 'string' ? req.query.batch.trim().slice(0, 100) : '';
     const { rows } = await pool.query(
       `SELECT d.id, d.created_at AS dispensed_at, d.quantity, p.prescription_id, p.prescription_no, pt.patient_id, pt.name AS patient_name, pt.uhid,
-              s.stock_id, s.medicine_name, s.form, s.strength, s.unit, s.batch_no, to_char(s.expiry_date,'YYYY-MM-DD') AS expiry_date,
+              s.stock_id, COALESCE(s.medicine_name,pm.medicine_name) AS medicine_name, COALESCE(s.form,pm.form) AS form, s.strength, COALESCE(s.unit,d.unit) AS unit, s.batch_no, to_char(s.expiry_date,'YYYY-MM-DD') AS expiry_date,
               pm.medicine_name AS prescribed_name, u.display_name AS dispensed_by_name
          FROM dispensing_items d JOIN prescriptions p ON p.prescription_id=d.prescription_id JOIN patients pt ON pt.patient_id=p.patient_id
-         JOIN prescription_medicines pm ON pm.row_id=d.prescription_medicine_id JOIN pharmacy_stock s ON s.stock_id=d.stock_id
+         JOIN prescription_medicines pm ON pm.row_id=d.prescription_medicine_id LEFT JOIN pharmacy_stock s ON s.stock_id=d.stock_id
          LEFT JOIN users u ON u.user_id=d.dispensed_by
-        WHERE s.location_id=$1 AND ($2::date IS NULL OR d.created_at >= $2::date) AND ($3::date IS NULL OR d.created_at < $3::date + 1)
+        WHERE COALESCE(s.location_id,d.location_id)=$1 AND ($2::date IS NULL OR d.created_at >= $2::date) AND ($3::date IS NULL OR d.created_at < $3::date + 1)
           AND ($4 = '' OR pt.name ILIKE '%'||$4||'%' OR pt.uhid ILIKE '%'||$4||'%' OR s.medicine_name ILIKE '%'||$4||'%'
                OR pm.medicine_name ILIKE '%'||$4||'%' OR p.prescription_no ILIKE '%'||$4||'%')
           AND ($5 = '' OR lower(s.batch_no) = lower($5))

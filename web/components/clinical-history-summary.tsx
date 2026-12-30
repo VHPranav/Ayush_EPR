@@ -10,6 +10,8 @@ import { TREATMENT_PLAN_SECTION, planRows, previousPlan, readPlan } from "@/lib/
 import { usePatient } from "@/lib/patient";
 import { SESSION_TYPES, detailRows, sessionTypeLabel } from "@/lib/session-types";
 import { INV_STATUS } from "@/lib/investigations";
+import type { Mark, TextStyle } from "@/lib/rich-text";
+import { StyledText } from "@/components/rich-text";
 import type { ClinicalRecord, DispensingHistory, Investigation, MedRec, TreatmentSession } from "@/lib/types";
 import { DispensedLine, dispensingGroups } from "@/components/dispensing-history";
 import type { SavedLetter } from "@/lib/print";
@@ -144,15 +146,15 @@ function Entry({ r, title, open, children }: { r: ClinicalRecord; title?: string
 }
 
 /** Label / text pairs; empty ones are left out. */
-function Fields({ rows }: { rows: [string, unknown][] }) {
-  const shown = rows.filter(([, v]) => typeof v === "string" && v.trim()) as [string, string][];
+function Fields({ rows }: { rows: [label: string, text: unknown, marks?: Mark[]][] }) {
+  const shown = rows.filter(([, v]) => typeof v === "string" && v.trim()) as [string, string, Mark[]?][];
   if (!shown.length) return <None>Nothing written in this record.</None>;
   return (
     <dl className="m-0 grid grid-cols-1 gap-x-8 gap-y-3 text-sm md:grid-cols-2">
-      {shown.map(([k, v]) => (
+      {shown.map(([k, v, marks]) => (
         <div key={k} className="min-w-0">
           <dt className="font-medium text-ink">{k}</dt>
-          <dd className="m-0 whitespace-pre-wrap text-ink-2">{v}</dd>
+          <dd className="m-0 whitespace-pre-wrap text-ink-2"><StyledText text={v} marks={marks} /></dd>
         </div>
       ))}
     </dl>
@@ -164,16 +166,17 @@ function AssessmentHistory({ records }: { records: ClinicalRecord[] }) {
     <Card title="Complaint and medical history" aside={<span className="flex items-center gap-3"><Pill tone="gray">{records.length}</Pill><Link href="/doctor" className="text-xs font-semibold text-brand hover:underline">Open Doctor page</Link></span>}>
       {!records.length ? <None>No doctor assessment saved yet.</None> : records.map((r, i) => {
         const p = (r.payload ?? {}) as Record<string, unknown>;
+        const st = (p.textStyle ?? {}) as TextStyle;
         // Older records kept modern and Ayurveda findings apart; show both under Findings.
         const findings = p.findings ?? [p.modernFindings, p.ayurvedaFindings].filter(x => typeof x === "string" && x.trim()).join("\n\n");
         return (
           <Entry key={r.record_id} r={r} title={typeof p.modernDiagnosis === "string" ? p.modernDiagnosis : undefined} open={i === 0}>
             <Fields rows={[
-              ["Chief complaints", p.chiefComplaints], ["History of Present Illness (HPI)", p.hpi],
-              ["Past medical/surgical history", p.pastHistory], ["Family/social/lifestyle", p.familyHistory],
-              ["Diagnosis / assessment", p.modernDiagnosis], ["Differential diagnosis", p.differentialDiagnosis],
-              ["Findings", findings], ["Correlation", p.correlation],
-              ["Impression", p.integratedImpression], ["Goals / safety / monitoring", p.goalsSafety],
+              ["Chief complaints", p.chiefComplaints, st.chiefComplaints], ["History of Present Illness (HPI)", p.hpi, st.hpi],
+              ["Past medical/surgical history", p.pastHistory, st.pastHistory], ["Family/social/lifestyle", p.familyHistory, st.familyHistory],
+              ["Diagnosis / assessment", p.modernDiagnosis, st.modernDiagnosis], ["Differential diagnosis", p.differentialDiagnosis, st.differentialDiagnosis],
+              ["Findings", findings, st.findings], ["Correlation", p.correlation, st.correlation],
+              ["Impression", p.integratedImpression, st.integratedImpression], ["Goals / safety / monitoring", p.goalsSafety, st.goalsSafety],
             ]} />
           </Entry>
         );

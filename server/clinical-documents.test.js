@@ -37,6 +37,19 @@ test('the clinical assessment report has history, exam, investigations and diagn
   assert.ok(me.includes('Rezultati pretraga') && me.includes('Trenutni lijekovi'));
 });
 
+test('bold, underline and letter sizes of the assessment boxes reach the report', async () => {
+  const cc = '  TEST knee pain\nsince May', long = 'TEST ' + 'word '.repeat(900) + 'x'.repeat(300);
+  const styled = { ...src, assessment: { payload: { chiefComplaints: cc, hpi: long, modernDiagnosis: 'TEST osteoarthritis',
+    textStyle: { chiefComplaints: [[2, 11, 'b'], [7, 16, 'x'], [0, 5, 'zz'], null], hpi: [[0, 4000, 'l'], [10, 60, 'i']], modernDiagnosis: [[5, 19, 'u']], findings: 'bad' } } } };
+  const s = buildContent('CLINICAL_ASSESSMENT', 'en', styled, '');
+  assert.deepEqual(s.find(x => x.heading === 'Chief complaints'), { heading: 'Chief complaints', text: 'TEST knee pain\nsince May', marks: [[0, 9, 'b'], [5, 14, 'x']] });
+  assert.deepEqual(s.find(x => x.heading === 'Diagnosis').rows[0], ['Diagnosis / assessment', 'TEST osteoarthritis', [[5, 19, 'u']]]);
+  const pdf = await renderClinicalPdf({ lang: 'en', template: DEFAULT_TEMPLATES.CLINICAL_ASSESSMENT.en, letterhead: 'AYUSH TEST CENTRE', patient: src.patient, sections: s, doctor: 'Dr. Test', createdAt: new Date('2026-12-15T10:00:00Z') });
+  assert.equal(Buffer.from(pdf).subarray(0, 5).toString(), '%PDF-');
+  // Unformatted text is laid out exactly as before.
+  assert.ok(buildContent('CLINICAL_ASSESSMENT', 'en', src, '').every(x => !x.marks));
+});
+
 test('the clinical assessment report needs an exam or assessment', () => {
   assert.match(missingSource('CLINICAL_ASSESSMENT', { ...src, assessment: null, exam: null }), /clinical assessment report needs/);
   assert.equal(missingSource('CLINICAL_ASSESSMENT', { ...src, assessment: null }), null);

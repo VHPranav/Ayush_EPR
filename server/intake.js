@@ -91,7 +91,6 @@ export function cleanAnswers(raw) {
   for (const [amount, toggle] of Object.entries(AMOUNT_OF)) if (out[toggle] !== 'YES') out[amount] = '';
   if (!out.name) fail(400, 'Name is required');
   if (!out.phone) fail(400, 'Phone no. is required');
-  if (!out.email) fail(400, 'Email is required');
   const phoneProblem = phoneError(out.phone, 'Phone no.');
   if (phoneProblem) fail(400, phoneProblem);
   if (out.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email)) fail(400, 'Email: check the address');

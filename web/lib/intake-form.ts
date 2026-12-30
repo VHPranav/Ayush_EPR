@@ -3,7 +3,7 @@
 // form's wording. The questions here are phrased for a patient filling them in on a tablet.
 
 import { phoneCountryMismatch } from "./phone";
-export type FieldKind = "text" | "long" | "yesno" | "date" | "email" | "tel" | "number" | "amount";
+export type FieldKind = "text" | "long" | "yesno" | "date" | "email" | "tel" | "number" | "range" | "amount";
 export interface IntakeField {
   key: string;
   en: string;
@@ -60,7 +60,7 @@ export const INTAKE_STEPS: IntakeStep[] = [
       { key: "alcoholAmount", en: "How much?", me: "Koliko?", kind: "amount", showIf: "alcohol", units: [["glasses", "čaša"], ["bottles", "flaša"], ["ml", "ml"]], note: ["Which drink? (wine, beer, rakija …)", "Koje piće? (vino, pivo, rakija …)"] },
       { key: "drugs", en: "Do you take drugs?", me: "Da li konzumirate droge?", kind: "yesno" },
       { key: "drugsAmount", en: "How much?", me: "Koliko?", kind: "amount", showIf: "drugs", units: [["times", "puta"], ["grams", "grama"], ["pills", "tableta"]], note: ["Which drugs?", "Koje droge?"] },
-      { key: "sleepHours", en: "How many hours of sleep do you get?", me: "Koliko sati sna imate?", kind: "number" },
+      { key: "sleepHours", en: "How many hours of sleep do you get?", me: "Koliko sati sna imate?", kind: "range", placeholder: "7 / 6-7" },
       { key: "sleepInterrupted", en: "Is your sleep interrupted?", me: "Da li je san sa prekidima?", kind: "yesno" },
       { key: "bowelDaily", en: "Do you have daily bowel movements?", me: "Da li imate stolicu dnevno?", kind: "yesno" },
     ],
@@ -220,7 +220,6 @@ export const T = {
   needSign: ["Please sign the form.", "Molimo potpišite upitnik."],
   needConsent: ["Please tick the confirmation.", "Molimo označite potvrdu."],
   needPhone: ["Please enter your phone number.", "Molimo unesite broj telefona."],
-  needEmail: ["Please enter your email address.", "Molimo unesite email adresu."],
   badPhone: ["Please check the phone number (7 to 15 digits).", "Molimo provjerite broj telefona (7 do 15 cifara)."],
   badEmail: ["Please check the email address.", "Molimo provjerite email adresu."],
   badDate: ["Please choose the full date of birth.", "Molimo izaberite cijeli datum rođenja."],
@@ -245,7 +244,7 @@ export const T = {
   needAllergies: ["Please write which allergies you have.", "Molimo navedite koje alergije imate."],
   needAmount: ["Please tell us how much.", "Molimo navedite koliko."],
   badAmount: ["Please enter a number greater than 0.", "Molimo unesite broj veći od 0."],
-  badSleep: ["Hours of sleep must be a number from 0 to 24.", "Sati sna moraju biti broj od 0 do 24."],
+  badSleep: ["Hours of sleep: write a number from 0 to 24, or a range such as 6-7.", "Sati sna: upišite broj od 0 do 24, ili raspon, npr. 6-7."],
   tooLong: ["This answer is too long.", "Ovaj odgovor je predug."],
 } as const;
 
@@ -280,8 +279,8 @@ export function intakeProblem(step: number, a: IntakeAnswers): { key: string; t:
         break;
       }
       case "email":
-        if (!v) return bad(T.needEmail);
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(v)) return bad(T.badEmail);
+        // Optional: many older patients have no email address.
+        if (v && !/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(v)) return bad(T.badEmail);
         break;
       case "city":
         if (v && !/^[\p{L}\p{M}' .()-]+$/u.test(v)) return bad(T.badCity);
@@ -290,7 +289,8 @@ export function intakeProblem(step: number, a: IntakeAnswers): { key: string; t:
         if (v && (!isNum(v) || num(v) < 2 || num(v) > 400)) return bad(T.badWeight);
         break;
       case "sleepHours":
-        if (v && (!isNum(v) || num(v) > 24)) return bad(T.badSleep);
+        // One number, or a range: "7", "6-7", "6,5 - 7".
+        if (v && (v.split("-").length > 2 || v.split("-").some(x => !isNum(x) || num(x) > 24))) return bad(T.badSleep);
         break;
       case "allergies":
         if (!v) return bad(T.needAllergies);
